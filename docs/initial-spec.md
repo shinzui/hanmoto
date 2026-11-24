@@ -239,8 +239,9 @@ Two kinds of signing exist and both are Nagare-managed:
 
 ### 7.1 Roles and permissions
 
-Hanmoto adds a publication object to Kikan's relationship schema. Final names belong to
-`mori://shinzui/kikan-en`; the provisional shape is:
+Hanmoto adds a publication object to Kikan's relationship schema, requested as
+`mori://shinzui/kikan-en/okf/improvement-requests/concepts/IR-6`. Final names belong to `mori://shinzui/kikan-en`; the
+provisional shape is:
 
 | Relation | Grants |
 |---|---|
@@ -326,7 +327,7 @@ mori://<ns>/<project>/publications/<slug>/revisions/<n>     one revision
 
 Mori owns the grammar, resolution, and CLI output. Mori's table-driven reference grammar
 (`mori://shinzui/mori/masterplans/21-support-mori-uris-for-extension-entities`) is the intended
-mechanism, and a Mori improvement request will ask for the kind. Mori learns about associations
+mechanism; `mori://shinzui/mori/okf/improvement-requests/concepts/IR-74` requests the kind. Mori learns about associations
 from Hanmoto's events or list API. Resolving a URI returns the Hanmoto reference and viewer URL; it
 never grants viewing. Unassociated publications are referenced by their Hanmoto identity (§12).
 
@@ -349,9 +350,10 @@ declares, as typed Nagare managed resources:
 - the API, gateway, and sweep workloads, and the database the event store uses;
 - the view-grant key set as a managed secret, with rotation.
 
-Missing Nagare capabilities, such as a managed GCS bucket resource for applications, a separate
-wildcard content domain, or scheduled secret rotation, become Nagare improvement requests rather
-than Hanmoto-local workarounds.
+`mori://shinzui/nagare/okf/improvement-requests/concepts/IR-55` requests the missing Nagare capabilities: an application-declared bucket with
+per-workload access and `signBlob`, a wildcard content domain on a separate registrable domain, and
+a generated, rotating signing key set. Gaps are filed with Nagare rather than worked around in
+Hanmoto.
 
 ## 10. Discussion on publications (designed now, delivered later)
 
