@@ -1,0 +1,76 @@
+---
+id: 2
+slug: model-publication-manifests-and-revision-history
+title: "Model publication manifests and revision history"
+kind: exec-plan
+created_at: 2026-11-24T19:07:19Z
+intention: "intention_01m87f6xr0eeh8rhc8eehe3tzd"
+master_plan: "docs/masterplans/1-bootstrap-the-hanmoto-publication-service.md"
+provenance:
+  created_by:
+    model: "gpt-6.2-astra"
+    harness: "codex-cli"
+    at: 2026-11-24T19:07:19Z
+---
+
+# Model publication manifests and revision history
+
+This ExecPlan is a living document. The sections Progress, Surprises & Discoveries,
+Decision Log, and Outcomes & Retrospective must be kept up to date as work proceeds.
+If durable project context changes, update or create ADRs in docs/adr/ in the same change.
+Record friction met while implementing in the friction-log bundle as it occurs (see FRICTION.md).
+
+
+## Purpose / Big Picture
+
+Publishing gives a page a stable identity, immutable history and a movable current revision. This child supplies the canonical bytes, domain decisions and PostgreSQL replay proof used by the publisher and gateway. See §§3–5 and 10–11 of the [initial specification](../initial-spec.md).
+
+## Progress
+
+- [ ] M1. A single canonical manifest codec and stable identity types pass cross-component golden fixtures.
+- [ ] M2. Publication commands survive restart, conflicts, replay and projection rebuild against migrated PostgreSQL.
+
+## Surprises & Discoveries
+
+## Decision Log
+
+## Outcomes & Retrospective
+
+## Context and Orientation
+
+Start from the seed and migrated fixture of [docs/plans/1-seed-the-keiro-service-and-migrate-postgresql.md](1-seed-the-keiro-service-and-migrate-postgresql.md). The checked DSL workspace is domain/hanmoto.keiro-workspace. A publication aggregate is the consistency boundary that serializes decisions about one publication. An operation key identifies a caller’s retry, a revision ID identifies immutable content in history, and a content digest identifies canonical manifest bytes. These serve different purposes. Follow mori://shinzui/keiro-runtime-patterns/okf/adrs/concepts/ADR-2 and mori://shinzui/keiro-runtime-patterns/okf/adrs/concepts/ADR-4 for generated contracts, hand-owned decisions and concept modules. No local ADR existed at creation.
+
+## Plan of Work
+
+M1. In hanmoto-core/src/Hanmoto/Publication define TypeID-backed publication, revision and share identities and validated path, digest, size, media type, sequence, entry path and manifest types. Use one UTF-8 canonical JSON encoder with specified key order, files sorted by normalized path, fixed numeric and escaping rules. Require the HTML entry to exist, default to index.html, reject duplicates after NFC normalization, forbidden path components and control characters. Validate configured file count, individual and aggregate sizes before accepting staging. Keep byte sniffing in the storage implementation. Declare the core manifest interface and commit fixtures including exact canonical bytes and SHA-256. Test reordered inputs, Unicode equivalents and distinct case-sensitive paths.
+
+M2. Add complete Publication members to the workspace, scaffold into hanmoto-core and implement hand-owned decisions next to the generated modules. Retitle, create draft, publish, change current, label/move, withdraw with reason/replacement, archive/restore and erase. Preserve creator, author, agent session, message, provenance and event time. Current may be absent. Compare expectedCurrent before a new command, return actual current on conflict, honor setCurrent=false and suppress an identical-to-current publish. Persist operation result/identity with the commit so a retry returns its original response after current changes. Bind keys to command intent and scope. Store one ordered revision sequence per publication and serialize concurrent writes by stream version. Enforce label and replacement targets belong to the same publication and are eligible.
+
+Build current/history/labels/lifecycle and blob reference projections in the hanmoto schema with migrations and rebuild checks. Model the committed references from digest metadata without retaining authored text or bytes in immutable public events. Keep text/DOM maps and descriptive fields that must be erased in removable storage and ensure rebuilding after erasure produces only the tombstone. Extend public commands and projections in their owning verticals when share and association behavior is introduced. Publish an internal typed commit seam for a verified manifest, its recovery operation and reference changes. Only storage coordination may submit it in the running service.
+
+## Concrete Steps
+
+In the repository root, enter the seed shell. Install the matching released keiro-dsl at the path used by the generated recipes. Include the emitted conformance package in cabal.project when the first aggregate exists.
+
+```bash
+nix develop
+just keiro-check
+just keiro-scaffold
+just build
+just keiro-conformance
+just keiro-diff
+cabal test hanmoto-core
+just test
+```
+
+## Validation and Acceptance
+
+M1 acceptance requires a checked-in bundle whose known digest can be reproduced by the CLI and gateway. For M2 run a command-level integration test on a fresh database, replay the same key after a later publish, roll back to revision one, withdraw the current revision and rebuild projections. Two writers with the same expectedCurrent and distinct changes yield exactly one winner. Confirm a no-op adds no event, previously published revisions remain addressable by id, sequence and label, and rebuild of an erased publication restores only identity, actor and time. Re-scaffolding and running the DSL diff against a committed baseline must preserve the hand-owned behavior. Follow mori://shinzui/keiro-runtime-patterns/docs/architecture-spec-and-scaffolding.
+
+## Idempotence and Recovery
+
+Append versioned events and forward migrations. Retry a conflicted command with its original operation key to discover a committed result before deciding whether a new command is appropriate. Rebuild disposable projections from the event log, retaining the old projection until comparisons pass.
+
+## Interfaces and Dependencies
+
+Hard prerequisite is [docs/plans/1-seed-the-keiro-service-and-migrate-postgresql.md](1-seed-the-keiro-service-and-migrate-postgresql.md) complete. Hanmoto.Publication owns manifest, revision, lifecycle, expected-current and private event types. The acceptance fixture is the handoff to local/GCS storage. The committed reference and consistent history reads are the handoff to workers, authorization and the CLI. Dependency sources are mori://shinzui/keiro and mori://shinzui/kiroku.

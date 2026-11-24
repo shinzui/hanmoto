@@ -1,0 +1,74 @@
+---
+id: 5
+slug: serve-isolated-revisions-and-revocable-guest-links
+title: "Serve isolated revisions and revocable guest links"
+kind: exec-plan
+created_at: 2026-11-24T19:07:19Z
+intention: "intention_01m87f6xr0eeh8rhc8eehe3tzd"
+master_plan: "docs/masterplans/1-bootstrap-the-hanmoto-publication-service.md"
+provenance:
+  created_by:
+    model: "gpt-6.2-astra"
+    harness: "codex-cli"
+    at: 2026-11-24T19:07:19Z
+---
+
+# Serve isolated revisions and revocable guest links
+
+This ExecPlan is a living document. The sections Progress, Surprises & Discoveries,
+Decision Log, and Outcomes & Retrospective must be kept up to date as work proceeds.
+If durable project context changes, update or create ADRs in docs/adr/ in the same change.
+Record friction met while implementing in the friction-log bundle as it occurs (see FRICTION.md).
+
+
+## Purpose / Big Picture
+
+A member can open one authorized revision and a guest can open an expiring link to just the shared page. The browser loads authored HTML and relative assets on an isolated origin. See §§6–7 and 10 of the [initial specification](../initial-spec.md).
+
+## Progress
+
+- [ ] M1. A locally signed grant loads exactly one revision through a read-only gateway and passes browser isolation checks.
+- [ ] M2. Pinned and follow-current guest links enforce audience, expiry, revocation and lifecycle bounds through the real gateway.
+
+## Surprises & Discoveries
+
+## Decision Log
+
+## Outcomes & Retrospective
+
+## Context and Orientation
+
+Start with the authorized actor and revision lookup accepted at [docs/plans/4-authorize-management-commands-and-ship-the-publishing-cli.md](4-authorize-management-commands-and-ship-the-publishing-cli.md) M1, the committed manifest reader, and local publication fixtures. The viewer shell is trusted UI. The content origin runs untrusted HTML. A view grant is a short-lived signature bound to one resolved revision. A share token is a longer-lived random secret redeemed at the share host. Use separate routes, purposes, key material and logs. The role schema belongs to mori://shinzui/kikan-en/okf/improvement-requests/concepts/IR-6. mori://shinzui/keiro-runtime-patterns/okf/adrs/concepts/ADR-4 permits separate executables under the six-package service layout. mori://shinzui/keiro-runtime-patterns/okf/adrs/concepts/ADR-5 governs deployment settings. No local ADR existed at creation.
+
+## Plan of Work
+
+M1. Add principal grant issuance to the API after the target-revision En check. Sign Ed25519 claims for publication, revision, subject, exact content origin, key ID and expiry, default ten minutes. Give the gateway only the active/previous verification keys, allowed shell origins, bounded cache settings and read-only storage credentials. Provide a dedicated hanmoto-gateway executable with its own boot path. Resolve /~g/<grant>/<file-path> against the request host and verified manifest. Use HTTPS, per-publication subdomains on a separate registrable domain, and reject malformed or undeclared paths. Enforce the <=30 second manifest cache including cached blobs and revalidation paths. Bound browser freshness by both withdrawal and grant expiry and test reloads. Never promise to retract bytes already delivered. Stream the declared type. Apply the §6.3 headers on success, denial, expiry and errors, including the explicit CSP, Permissions-Policy and private caching rules. Protect direct top-level loads as well as framed pages. Keep grants and share URLs out of access logs and referrers.
+
+Integrate with the member shell contract owned by mori://shinzui/kikan. Exercise sandbox allow-scripts on a separate domain, with external network, forms, popups, top navigation and same-origin privileges disabled by default. Validate actual relative scripts/styles/fonts under opaque iframe origins and restrictive resource headers. Record effective CSP, sandbox/PSL choices and necessary compatibility decisions in a local ADR. Use an expiry page/refresh exchange that requires the shell to reauthorize. Establish the §10 selection bridge protocol against the canonical text fixture, verifying sender window and trusted origins in both directions. Address opaque sandbox origins explicitly, for example with a shell-initiated, per-frame channel carrying no credentials. Treat bridge messages as untrusted selections. Injected bridge bytes must leave the revision digest stable. Discussion UI is later work.
+
+M2. After [docs/plans/4-authorize-management-commands-and-ship-the-publishing-cli.md](4-authorize-management-commands-and-ship-the-publishing-cli.md) completes, implement share create/revoke, hash lookup and guest shell in the management workload. Mint 256 random bits, show base64url token once and store only SHA-256. Keep raw tokens out of events, logs and operation receipts. Resolve ambiguous creation retries through the identified share or an explicit revoke/reissue flow. Require can_share_internal or can_share_external as appropriate. Bind issuer, audience, scope, note and expiry, default 7 days and maximum 90 days, configurable. Pin by default. Explicitly following current selects a concrete revision at redemption. Report active external follow-current links when publishing. Rate-limit /s/<token>, verify hash, lifecycle, expiry and the En decision for share_link:<id> before signing. Guest shell shows title/revision, no listing/history and no comments. Expose hanmoto share via the typed client. Cover archiving, withdrawal, erasure, expiry, bounded open-page revocation and key rotation. State revocation bounds in the UI.
+
+## Concrete Steps
+
+In the repo root development shell implement these local targets. Use test hostnames spanning two registrable domains, trusted test TLS, a clock under test control and a real browser. Run both shell and gateway processes and use distinct principals and publications.
+
+```bash
+just openapi
+just openapi-check
+just gateway-test
+just share-test
+just browser-isolation-test
+cabal run hanmoto -- share --help
+```
+
+## Validation and Acceptance
+
+Exercise a signed page and relative asset, direct full-screen page, unknown path, expired/wrong-host/wrong-revision grant, previous key during rotation and removed key. Check headers on every status. Verify that scripts cannot read session cookies, use the viewer’s API credentials or read a second publication’s storage. Verify normalized text selection and rejection of wrong-frame messages. A pinned guest remains on revision 1 after revision 2, a follow-current link advances, and a viewer lacks external-share authority. Revoked, expired and unknown links are indistinguishable. New visits fail immediately after revocation, fresh loads with old grants stop within one grant lifetime, and withdrawn manifests stop within cache lifetime. Distinguish denied or unavailable from missing bytes and never render a successful blank page.
+
+## Idempotence and Recovery
+
+Use public test verification keys and disposable local signing keys. Roll out a new verification key before signing with it and retain the prior verifier through the longest accepted grant and clock allowance. Retry idempotent revocation and audit cleanup. Never persist bearer values as acceptance artifacts.
+
+## Interfaces and Dependencies
+
+Hard prerequisite is [docs/plans/4-authorize-management-commands-and-ship-the-publishing-cli.md](4-authorize-management-commands-and-ship-the-publishing-cli.md) M1. This plan owns grant wire format, verified-key overlap, shell messaging, share state, share HTTP/CLI and the external-follow count in publish responses. Use the core canonical manifest and local/GCS restricted reader. The gateway needs neither an En connection nor a database connection. Deployed wildcard DNS/TLS, signing key custody and browser proof are [docs/plans/7-deploy-hanmoto-and-prove-the-publication-use-cases.md](7-deploy-hanmoto-and-prove-the-publication-use-cases.md).

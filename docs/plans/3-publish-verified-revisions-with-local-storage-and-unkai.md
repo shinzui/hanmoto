@@ -1,0 +1,80 @@
+---
+id: 3
+slug: publish-verified-revisions-with-local-storage-and-unkai
+title: "Publish verified revisions with local storage and Unkai"
+kind: exec-plan
+created_at: 2026-11-24T19:07:19Z
+intention: "intention_01m87f6xr0eeh8rhc8eehe3tzd"
+master_plan: "docs/masterplans/1-bootstrap-the-hanmoto-publication-service.md"
+provenance:
+  created_by:
+    model: "gpt-6.2-astra"
+    harness: "codex-cli"
+    at: 2026-11-24T19:07:19Z
+---
+
+# Publish verified revisions with local storage and Unkai
+
+This ExecPlan is a living document. The sections Progress, Surprises & Discoveries,
+Decision Log, and Outcomes & Retrospective must be kept up to date as work proceeds.
+If durable project context changes, update or create ADRs in docs/adr/ in the same change.
+Record friction met while implementing in the friction-log bundle as it occurs (see FRICTION.md).
+
+
+## Purpose / Big Picture
+
+An authorized caller can stage a bundle, verify its bytes and publish once. A reader gets only a committed revision. Hanmoto uses the same storage contract on a local filesystem and on GCS through Unkai. This implements §§3–5 and 10 of the [initial specification](../initial-spec.md).
+
+## Progress
+
+- [ ] M1. The filesystem adapter and adapter conformance suite implement the manifest contract.
+- [ ] M2. Publish, withdrawal and sweep converge correctly across PostgreSQL and the filesystem, including crashes and concurrent publishes.
+- [ ] M3. The Unkai adapter passes object-operation and V4 upload-signing contract tests and builds from a reproducible dependency selection.
+
+## Surprises & Discoveries
+
+On 2026-11-24 Hackage returned 404 for both unkai and unkai-storage and the upstream remote advertised no release tags. The source includes streaming upload/download and generated object requests. The registered package inventory does not establish IAM Credentials or V4 signing support.
+
+## Decision Log
+
+## Outcomes & Retrospective
+
+## Context and Orientation
+
+Start after [docs/plans/2-model-publication-manifests-and-revision-history.md](2-model-publication-manifests-and-revision-history.md) M1 delivers its canonical manifest and golden bytes. The database commit seam comes with that child’s M2. Place concept-owned port and adapters in a dedicated internal library component available to server and workers within the six-package tree. Keep the restricted reader available to the gateway without linking a running database client or acquiring a writer identity. See mori://shinzui/keiro-runtime-patterns/okf/adrs/concepts/ADR-4. No local ADR existed at creation.
+
+## Plan of Work
+
+M1. Define a read-only port for manifest lookup and blob streaming plus a writer for missing-digest lookup, staged upload, generation-bound verify/promote, conditional manifest create/delete and sweep inventory. Use blobs/sha256/<hex>, manifests/<pub-id>/<rev-id>.json and staging/<upload-id>/. Separate user paths from storage keys. Use a temporary directory, bounded reads and atomic create-if-absent operations for the filesystem adapter. Reuse the canonical manifest to resolve files. Bind staged objects to an upload attempt and the exact generation read during verification. Missing uploads, contradictory media declarations, digest and size errors must name the failure.
+
+M2. With the domain child complete, implement PrepareRevision and PublishRevision orchestration. Verify the declared and actual byte limits and media types, promote validated bytes immutably, then persist the canonical manifest before appending the domain event. Extract normalized text from the entry HTML in document order, skipping script, style, template and hidden subtrees. Associate offsets with DOM positions on that revision and test quote/prefix/suffix selection. Store that material privately, separately from authored digests. Use a durable attempt record keyed by operation, unique revision allocation, conditional writes and retry reconciliation. A request that loses expectedCurrent or fails verification leaves no manifest or visible revision. A crash between stores may leave an uncommitted object. Fence readers/grant minting to committed data, reconcile abandoned attempts and remove only their matching manifest generation. A timeout after a successful DB commit must return the original result on retry.
+
+Implement immediate manifest invalidation/removal on withdrawal and erasure with durable retry on storage failure. Queue cleanup of unshared bytes and private text. A periodic worker computes candidates from the event-derived reference set, protects in-flight promotions and rechecks reference/lease state under a per-digest serialization rule before deletion. A grace period alone cannot protect a concurrent reference. Test restart and shared blobs.
+
+M3. Look up mori://shinzui/unkai/packages/unkai, mori://shinzui/unkai/packages/unkai-storage and mori://shinzui/unkai/packages/unkai-core. Inspect credential discovery, streaming media, conditional insert/rewrite/get/delete and IAM support. Verify Hackage and upstream tags again. If still unreleased, select a verified reachable immutable upstream commit, pin all three subdirectories together for both Cabal and Nix, and document the transition to a release. Exercise a streaming write/read/conditional promotion first. Test pagination or rewrite continuation wherever the selected operation needs it. Implement keyless, short-lived V4 PUTs scoped to one staging key with the workload identity’s IAM signBlob. For missing generic capabilities add a focused Unkai test and upstream change, then consume the tested revision. Keep bucket naming, lifecycle, expiry policy and error mapping in Hanmoto.
+
+## Concrete Steps
+
+From the root inspect upstream availability, then run the proposed storage acceptance targets in the development shell. Implement these recipes as part of this child.
+
+```bash
+mori registry show shinzui/unkai --full
+git ls-remote --tags https://github.com/shinzui/unkai.git
+curl -sS -w '%{http_code}\n' https://hackage.haskell.org/package/unkai-storage.json
+nix develop
+just storage-local-test
+just publish-recovery-test
+just storage-unkai-test
+```
+
+## Validation and Acceptance
+
+Run identical object-behavior cases against the filesystem and an isolated GCS endpoint/HTTP fixture through the actual Unkai client. Assert streamed bytes, missing vs unavailable, create conflicts, stale generations and resumable cleanup. Check signed request canonicalization against a known V4 fixture and inspect the signBlob request using a test signer. A live GCS PUT using actual workload identity is the deployment gate. Inject failure before and after manifest creation, commit, cleanup and sweep. Repeat with concurrent publishes of the same blob and verify surviving references still stream. Confirm an identical retry causes no extra event, and changed/withdrawn content has the specified object visibility. Treat read failures as errors.
+
+## Idempotence and Recovery
+
+Give every test a fresh object prefix or filesystem root and disposable migrated database. Persist operation outcomes and retry only generation-matched cleanup. Never recursively clean a shared bucket. An unavailable signer can fail preparation of a signed target explicitly while the independently tested API streaming path remains available.
+
+## Interfaces and Dependencies
+
+Hard prerequisite to start is [docs/plans/2-model-publication-manifests-and-revision-history.md](2-model-publication-manifests-and-revision-history.md) M1. M2 additionally requires [docs/plans/2-model-publication-manifests-and-revision-history.md](2-model-publication-manifests-and-revision-history.md) complete. M2 exposes the verified publish command, private text map and restricted reader used by the HTTP API and gateway. M3 owns Unkai dependency selection and adapter behavior. GCS access and signing with the actual deployed identity are verified in [docs/plans/7-deploy-hanmoto-and-prove-the-publication-use-cases.md](7-deploy-hanmoto-and-prove-the-publication-use-cases.md).

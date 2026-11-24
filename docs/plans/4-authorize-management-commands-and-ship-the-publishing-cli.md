@@ -1,0 +1,76 @@
+---
+id: 4
+slug: authorize-management-commands-and-ship-the-publishing-cli
+title: "Authorize management commands and ship the publishing CLI"
+kind: exec-plan
+created_at: 2026-11-24T19:07:19Z
+intention: "intention_01m87f6xr0eeh8rhc8eehe3tzd"
+master_plan: "docs/masterplans/1-bootstrap-the-hanmoto-publication-service.md"
+provenance:
+  created_by:
+    model: "gpt-6.2-astra"
+    harness: "codex-cli"
+    at: 2026-11-24T19:07:19Z
+---
+
+# Authorize management commands and ship the publishing CLI
+
+This ExecPlan is a living document. The sections Progress, Surprises & Discoveries,
+Decision Log, and Outcomes & Retrospective must be kept up to date as work proceeds.
+If durable project context changes, update or create ADRs in docs/adr/ in the same change.
+Record friction met while implementing in the friction-log bundle as it occurs (see FRICTION.md).
+
+
+## Purpose / Big Picture
+
+People and agents can publish and manage revision history under their real authority. The agent-facing CLI returns machine-readable identities and a viewer URL. See §§4, 7, 8 and 12 of the [initial specification](../initial-spec.md).
+
+## Progress
+
+- [ ] M1. The typed management API accepts authorized identities, publishes locally and denies unauthorized detail and listings.
+- [ ] M2. The CLI publishes a single HTML file or directory, reports precondition failures and can inspect or roll back history.
+
+## Surprises & Discoveries
+
+## Decision Log
+
+## Outcomes & Retrospective
+
+## Context and Orientation
+
+Begin with [docs/plans/3-publish-verified-revisions-with-local-storage-and-unkai.md](3-publish-verified-revisions-with-local-storage-and-unkai.md) M2, which supplies the verified local publisher and migrated PostgreSQL history. Put wire types in hanmoto-api, handlers in hanmoto-server, and Servant client and CLI in hanmoto-client. Keep the route tree and OpenAPI export authoritative for all later extensions. Consult mori://shinzui/haskell-jitsurei/docs/api-servant-routes, mori://shinzui/haskell-jitsurei/docs/api-rfc9457-problem-details and mori://shinzui/keiro-runtime-patterns/okf/adrs/concepts/ADR-5. The trust boundary is mori://shinzui/kikan/docs/architecture-atlas and the role schema request is mori://shinzui/kikan-en/okf/improvement-requests/concepts/IR-6. No local ADR existed at creation.
+
+## Plan of Work
+
+M1. Read the current Shomei, Meibo and En client contracts through Mori before binding. Verify the Shomei bearer and Kikan’s short-lived X-En-Biscuit together for forwarded actions, binding subject, target, permission, audience, expiry and schema as the front-door contract specifies. For direct agent calls validate the Shomei machine/delegation token and obtain the En decision. Resolve principal and acting session. Use Meibo’s accountable owner for an agent-created publication, grant that owner the owner relation and the agent editor. Handle retired agents, teams and ownership transfer using the owner schema. Persist audit intent for role changes and reconcile retryable En writes. Keep a partially provisioned publication inaccessible until its relationships are established.
+
+Expose create/prepare/upload/publish, current/history/labels, role management, withdrawal, archive/restore, erase, and detail/list queries. Use mori://shinzui/kikan-en as the service that evaluates the Kikan relationship schema. Verify a scoped decision at each boundary, including retry/result reads. Ask Kikan-En directly for a new target/action, a direct call or a revocation-sensitive operation. Use lookup to constrain the authorized set before count, paging or title projection. Check history/current/label eligibility for the target revision. Require can_erase for erasure. Treat unavailable authorization as an explicit dependency error. Return a typed published result including identities, sequence, digest, viewer URL and optional association, and typed conflict with actual current. Add the minimal publisher/client round trip in this milestone. Use a trusted configurable shell base to form the URL.
+
+M2. Implement hanmoto publish <path>, --publication, --title, --message, --expected-current and --no-set-current. Keep project/slug flags for the association extension described below. Traverse directory assets beneath the input root, reject escaping symlinks and duplicate canonical paths, and package a single HTML file with an explicit entry. Reuse the canonical codec, upload only missing digests and keep an operation key across network retries. Implement hanmoto revisions and hanmoto current set. Use Settei CLI precedence for endpoint/credentials and separate JSON stdout from errors on stderr. Ship an agent skill showing the commands, revision conflict recovery, and the grant-based viewer flow. The share and association owners extend this same CLI.
+
+## Concrete Steps
+
+From the repo root in nix develop, add management acceptance fixtures to the seeded HTTP workspace and an isolated CLI test runner. Use a disposable migrated database, temporary storage and test identity/authorization services.
+
+```bash
+just build
+just openapi
+just openapi-check
+just management-test
+just cli-publish-test
+cabal run hanmoto -- publish --help
+cabal run hanmoto -- revisions --help
+cabal run hanmoto -- current set --help
+```
+
+## Validation and Acceptance
+
+The CLI suite publishes one file and a multi-asset directory, reads an older labelled revision, rolls back, retries an identical request, and reports the actual current on a stale precondition. Check JSON types and that input or API limits identify the rejected limit. The HTTP suite tests direct and forwarded callers, an untrusted forwarded header, team access, missing owner, denied history, failed En writes and unavailable En. An unauthorized detail leaks no title and pagination leaks no hidden totals. Confirm the recorded agent and session survive projection rebuild. Final real identity-provider and browser evidence belongs to deployment.
+
+## Idempotence and Recovery
+
+Use durable command receipts and replay-safe relationship mutations. Reconcile interrupted owner provisioning before exposing the object. Retry uncertain uploads with the same operation key. Never print credential material in debug output or fixture transcripts.
+
+## Interfaces and Dependencies
+
+Hard prerequisite is [docs/plans/3-publish-verified-revisions-with-local-storage-and-unkai.md](3-publish-verified-revisions-with-local-storage-and-unkai.md) M2. Keep an authorized actor and target-revision decision interface in Hanmoto.Publication handlers for the grant and project extensions. En owns permissions, mori://shinzui/meibo owns principals, and mori://shinzui/shomei authenticates callers. [docs/plans/5-serve-isolated-revisions-and-revocable-guest-links.md](5-serve-isolated-revisions-and-revocable-guest-links.md) adds share commands and the guest URL. [docs/plans/6-associate-mori-projects-and-deliver-publication-events.md](6-associate-mori-projects-and-deliver-publication-events.md) supplies --project, --slug and the optional Mori result.
