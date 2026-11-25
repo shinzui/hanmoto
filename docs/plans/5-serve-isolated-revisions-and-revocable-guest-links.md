@@ -11,6 +11,12 @@ provenance:
     model: "gpt-6.2-astra"
     harness: "codex-cli"
     at: 2026-11-24T19:07:19Z
+  revisions:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-25T05:38:33Z
+      mode: "implement"
+      note: "Implement locally signed revision grants and the isolated gateway"
 ---
 
 # Serve isolated revisions and revocable guest links
@@ -27,14 +33,22 @@ A member can open one authorized revision and a guest can open an expiring link 
 
 ## Progress
 
-- [ ] M1. A locally signed grant loads exactly one revision through a read-only gateway and passes browser isolation checks.
+- [x] M1. A locally signed grant loads exactly one revision through a read-only gateway and passes Chromium isolation checks.
 - [ ] M2. Pinned and follow-current guest links enforce audience, expiry, revocation and lifecycle bounds through the real gateway.
 
 ## Surprises & Discoveries
 
+Chromium blocked same-site CORP on scripts and styles loaded by the opaque sandbox. The gateway applies a grant-bound exception for declared assets. Documents and errors keep same-site CORP. See [FRIC-8](../friction-log/8-same-site-resource-policy-blocks-relative-assets-in-the-opaque-iframe.md).
+
 ## Decision Log
 
+- 2026-11-25. Use the Ed25519 view grant and dedicated read-only gateway described in [ADR 006](../adr/006-bind-view-grants-to-isolated-origins.md). Cap manifest freshness at 30 seconds. Keep the frame opaque and use a parent-initiated message port for selection.
+
 ## Outcomes & Retrospective
+
+Local HTTP tests cover host and revision binding, expiry, key overlap and retirement, undeclared paths, security headers, author-byte digest stability and withdrawal at the cache boundary. Chromium loads relative scripts, styles and fonts across the fixture TLS domains. The browser checks block shell-cookie and application API access, cross-publication DOM access, local storage, popups and untrusted parent framing. The selection bridge returns the normalized quote only through the bound frame channel. Reloads demonstrate withdrawal and the expiry signal.
+
+The separate `hanmoto-gateway` executable takes `HANMOTO_CONTENT_DOMAIN`, `HANMOTO_SHELL_ORIGINS` and `HANMOTO_VIEW_VERIFY_KEYS_FILE`. The key file is an array of `[key ID, unpadded base64url public key]` pairs for the active and optional previous key. Choose `HANMOTO_GATEWAY_FS_ROOT` or `HANMOTO_GATEWAY_BUCKET`. EP-7 supplies production TLS, origins and credentials. Guest links wait for the released management authority contract under EP-4.
 
 ## Context and Orientation
 

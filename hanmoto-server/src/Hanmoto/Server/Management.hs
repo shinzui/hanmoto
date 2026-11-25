@@ -1,5 +1,6 @@
 module Hanmoto.Server.Management
   ( Management (..),
+    ViewGrantConfig (..),
     DatabaseEffects,
     managementServer,
     authorizedRevision,
@@ -21,10 +22,12 @@ import Data.Ord (Down (..))
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Time (UTCTime)
 import Effectful (Eff, IOE)
 import Effectful.Error.Static (Error)
 import Hanmoto.Api.Publication
 import Hanmoto.Api.Result
+import Hanmoto.Publication.Grant qualified as Grant
 import Hanmoto.Publication.Identity
 import Hanmoto.Publication.Manifest qualified as Manifest
 import Hanmoto.Publication.Revision qualified as Domain
@@ -50,7 +53,15 @@ data Management = Management
     publisher :: !Storage.Publisher,
     database :: forall a. Eff DatabaseEffects a -> IO (Either StoreError a),
     viewerBase :: !Text,
-    directUpload :: !(Maybe (Storage.UploadId -> Manifest.ManifestFile -> IO (Either Storage.SigningFailure Storage.SignedUpload)))
+    directUpload :: !(Maybe (Storage.UploadId -> Manifest.ManifestFile -> IO (Either Storage.SigningFailure Storage.SignedUpload))),
+    viewGrants :: !(Maybe ViewGrantConfig)
+  }
+
+data ViewGrantConfig = ViewGrantConfig
+  { signer :: !Grant.GrantSigner,
+    domain :: !Grant.ContentDomain,
+    lifetime :: !Int,
+    clock :: !(IO UTCTime)
   }
 
 data Failure
@@ -103,6 +114,11 @@ publicationServer settings raw =
           publication <- parsePublication raw
           selected <- Store.ById <$> parseRevision identifier
           authorizedRevision environment caller publication selected >>= revisionView environment publication,
+      viewGrant = \identifier bearer proof ->
+        route settings bearer proof $ \environment caller -> do
+          publication <- parsePublication raw
+          revision <- parseRevision identifier
+          issueViewGrant environment caller publication revision,
       labelled = revisionRoute . Store.ByLabel,
       setLabel = \label ->
         write Auth.Manage Auth.ExistingPublication $ \environment caller publication key request -> do
@@ -195,17 +211,29 @@ providerFailure = \case
 -- Check authorization before loading a title or revision. Current and labelled
 -- revisions are eligible with View. Every other revision needs ViewHistory.
 authorizedRevision :: Management -> Auth.VerifiedCaller -> PublicationId -> Store.RevisionSelector -> Operation Domain.RevisionRecord
-authorizedRevision environment caller publication selector = do
-  authorize environment False caller Auth.View target
+authorizedRevision = resolveAuthorizedRevision False
+
+resolveAuthorizedRevision :: Bool -> Management -> Auth.VerifiedCaller -> PublicationId -> Store.RevisionSelector -> Operation Domain.RevisionRecord
+resolveAuthorizedRevision fresh environment caller publication selector = do
+  authorize environment fresh caller Auth.View target
   (state, _) <- publicationState environment publication
   unless (state.status == Domain.Active) (throwError Hidden)
   revision <- db environment (Store.resolveRevision publication selector) >>= maybe (throwError Hidden) pure
   when (revision.withdrawnAt /= Nothing) (throwError Hidden)
   unless (state.current == Just revision.revisionId || revision.revisionId `elem` Map.elems state.labels) $
-    authorize environment False caller Auth.ViewHistory target
+    authorize environment fresh caller Auth.ViewHistory target
   pure revision
   where
     target = Auth.ExistingPublication publication
+
+issueViewGrant :: Management -> Auth.VerifiedCaller -> PublicationId -> RevisionId -> Operation ViewGrant
+issueViewGrant environment caller publication revision = do
+  _ <- resolveAuthorizedRevision True environment caller publication (Store.ById revision)
+  config <- maybe (throwError (DependencyDown "view_signing")) pure environment.viewGrants
+  now <- liftIO config.clock
+  let subject = Grant.PrincipalGrant (actor caller).principal
+  (token, claims) <- liftEither (const (DependencyDown "view_signing")) (Grant.mintGrant config.signer config.domain now config.lifetime publication revision subject)
+  pure (ViewGrant (Grant.grantUrl token claims) (Grant.grantExpiry claims))
 
 publicationState :: Management -> PublicationId -> Operation (Domain.PublicationState, Maybe Domain.PublicationMetadata)
 publicationState environment publication = do

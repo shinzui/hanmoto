@@ -24,6 +24,7 @@ module Hanmoto.Api.Publication
     PublicationView (..),
     PublicationPage (..),
     RevisionView (..),
+    ViewGrant (..),
   )
 where
 
@@ -64,6 +65,7 @@ data PublicationRoutes mode = PublicationRoutes
     setCurrent :: mode :- "current" :> Retriable (ReqBody '[JSON] MoveCurrent :> Reply 'PUT "Current revision set" MutationResult),
     history :: mode :- "revisions" :> Credentials (Reply 'GET "Revision history" [RevisionView]),
     revision :: mode :- "revisions" :> Capture "revision" Text :> Credentials (Reply 'GET "Requested revision" RevisionView),
+    viewGrant :: mode :- "revisions" :> Capture "revision" Text :> "view-grant" :> Credentials (Reply 'POST "Revision view grant" ViewGrant),
     labelled :: mode :- "labels" :> Capture "label" Text :> Credentials (Reply 'GET "Labelled revision" RevisionView),
     setLabel :: mode :- "labels" :> Capture "label" Text :> Retriable (ReqBody '[JSON] LabelRevision :> Reply 'PUT "Revision labelled" MutationResult),
     withdraw :: mode :- "revisions" :> Capture "revision" Text :> "withdraw" :> Retriable (ReqBody '[JSON] WithdrawRequest :> Reply 'POST "Revision withdrawn" MutationResult),
@@ -231,4 +233,11 @@ data RevisionView = RevisionView
     viewerUrl :: !Text
   }
   deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+data ViewGrant = ViewGrant
+  { url :: !Text,
+    expiresAt :: !UTCTime
+  }
+  deriving stock (Eq, Generic)
   deriving anyclass (FromJSON, ToJSON, ToSchema)

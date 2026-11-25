@@ -82,7 +82,8 @@ permissioned pages, which is a different granularity from a site.
 ## Status
 
 The local service has PostgreSQL-backed revision history, verified filesystem and GCS
-storage adapters, and management HTTP and CLI acceptance tests. Live management depends
+storage adapters, management HTTP and CLI acceptance tests, and a signed content gateway
+with Chromium isolation tests. Live management depends
 on the publication authorization contract and accountable-owner lookup. The
 [bootstrap MasterPlan](docs/masterplans/1-bootstrap-the-hanmoto-publication-service.md)
 tracks the publication and deployment milestones for the [initial specification](docs/initial-spec.md).

@@ -8,18 +8,21 @@ import Data.KindID qualified as KindID
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Time (getCurrentTime)
 import Hanmoto.Api (ServiceApi (..))
 import Hanmoto.Api.Publication
 import Hanmoto.Api.Result
 import Hanmoto.Client (publicationClient, serviceClient)
 import Hanmoto.Migrations.TestSupport (withHanmotoSuite)
+import Hanmoto.Publication.Grant qualified as Grant
 import Hanmoto.Publication.Manifest (defaultManifestLimits, digestText, hashBytes)
 import Hanmoto.Publication.Storage.Filesystem (filesystemReader, filesystemWriter)
 import Hanmoto.Publication.Storage.Publish (Publisher (..))
 import Hanmoto.Publication.Store (rebuildPublicationProjection)
 import Hanmoto.Server.App (mkAppWithManagement)
 import Hanmoto.Server.Authority qualified as Auth
-import Hanmoto.Server.Management (Management (..))
+import Hanmoto.Server.Management (Management (..), ViewGrantConfig (..))
 import Hasql.Connection.Settings qualified as Settings
 import Keiro.Test.Postgres (StoreRunner (..), withFreshResourceStoresSameDatabaseWithConnection)
 import Network.HTTP.Client (defaultManagerSettings, newManager)
@@ -40,6 +43,8 @@ main = withHanmotoSuite $ \fixture ->
           publication <- KindID.genKindID @"pub"
           hidden <- KindID.genKindID @"pub"
           orphan <- KindID.genKindID @"pub"
+          domain <- maybe (assertFailure "bad fixture domain") pure (Grant.contentDomain "content.fixture")
+          signer <- requireRight (Grant.newSigner "fixture" (Bytes.replicate 32 1))
           roles <- newIORef Map.empty
           failProvision <- newIORef True
           outage <- newIORef False
@@ -96,7 +101,7 @@ main = withHanmotoSuite $ \fixture ->
                       interrupted <- readIORef failProvision
                       pure (if interrupted then Left Auth.AuthorityUnavailable else Right ())
                   }
-              settings = Management authority publisher runStore "https://shell.fixture" Nothing
+              settings = Management authority publisher runStore "https://shell.fixture" Nothing (Just (ViewGrantConfig signer domain 600 getCurrentTime))
           testWithApplication (mkAppWithManagement settings (pure Healthy) (pure Healthy)) $ \port -> do
             manager <- newManager defaultManagerSettings
             let environment = mkClientEnv manager (BaseUrl Http "127.0.0.1" port "")
@@ -145,11 +150,14 @@ main = withHanmotoSuite $ \fixture ->
             second <- publishPage (Just "second") "<p>Two</p>" (Just (CurrentPrecondition (Just first.revision)))
             second.sequence @?= 2
             call (api.revision first.revision member (Just "member-proof")) >>= assertProblem "permission_denied"
+            call (api.viewGrant first.revision member (Just "member-proof")) >>= assertProblem "permission_denied"
             call (api.history member (Just "member-proof")) >>= assertProblem "permission_denied"
             _ <- call (api.setLabel "reviewed" owner (Just "owner-proof") (Just "label") (LabelRevision first.revision)) >>= success
             labelled <- call (api.labelled "reviewed" member (Just "member-proof")) >>= success
             labelled.revision @?= first.revision
             labelled.agentSession @?= Just "agent-session"
+            grantedView <- call (api.viewGrant first.revision member (Just "member-proof")) >>= success
+            assertBool "grant binds the per-publication content origin" $ (Grant.publicationOrigin domain publication <> "/~g/") `Text.isPrefixOf` grantedView.url
             stale <- call (api.setCurrent owner (Just "owner-proof") (Just "rollback") (MoveCurrent first.revision (Just (CurrentPrecondition (Just first.revision)))))
             case stale of
               Conflict problem -> problem.actualCurrent @?= Just second.revision
@@ -168,6 +176,7 @@ main = withHanmotoSuite $ \fixture ->
             writeIORef outage True
             call (api.detail author Nothing) >>= assertProblem "authorization_unavailable"
             _ <- call (api.detail member (Just "member-proof")) >>= success
+            call (api.viewGrant first.revision member (Just "member-proof")) >>= assertProblem "authorization_unavailable"
             writeIORef outage False
             exerciseCli port $ \published -> do
               identifier <- requireRight (KindID.parseText @"pub" published.publication)

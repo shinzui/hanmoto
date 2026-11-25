@@ -2,6 +2,12 @@
 
 ## 2026-11-25
 
+* **Update**: FRIC-8 accepted: Adopt the narrow asset response policy defined by ADR 006 and verified by the Chromium, font and expiry acceptance checks.
+
+
+* **Addition**: FRIC-8 records detour interface friction with mori://shinzui/hanmoto/docs/initial-spec: Same-site resource policy blocks relative assets in the opaque iframe
+
+
 * **Addition**: FRIC-7 records detour interface friction with mori://shinzui/haskell-jitsurei/docs/api-rfc9457-problem-details: Generated MultiVerb clients reject an unlisted problem media type
 
 

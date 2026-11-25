@@ -99,3 +99,11 @@ management-test:
     cabal test hanmoto-server:hanmoto-server-management
 
 cli-publish-test: management-test
+
+gateway-test:
+    cabal test hanmoto-server:hanmoto-server-gateway
+
+browser-isolation-test:
+    npm install --prefix .dev/hanmoto-browser --no-save --package-lock=false playwright@1.65.1
+    .dev/hanmoto-browser/node_modules/.bin/playwright install --only-shell chromium
+    HANMOTO_PLAYWRIGHT_MODULE="$PWD/.dev/hanmoto-browser/node_modules/playwright/index.mjs" HANMOTO_BROWSER_ENTRY="$PWD/hanmoto-server/test/browser-isolation.mjs" cabal test hanmoto-server:hanmoto-server-gateway

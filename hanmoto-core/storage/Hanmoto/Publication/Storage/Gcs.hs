@@ -2,6 +2,7 @@
 
 module Hanmoto.Publication.Storage.Gcs
   ( GcsEnvironment,
+    GcsReadEnvironment,
     gcsReader,
     gcsWriter,
   )
@@ -33,7 +34,9 @@ import Unkai.Storage qualified as Storage
 
 type GcsEnvironment = Unkai.Env '[Storage.CloudPlatform'FullControl]
 
-gcsReader :: GcsEnvironment -> Text -> ObjectReader
+type GcsReadEnvironment = Unkai.Env '[Storage.Devstorage'ReadOnly]
+
+gcsReader :: (Unkai.AllowRequest Storage.StorageObjectsGet scopes) => Unkai.Env scopes -> Text -> ObjectReader
 gcsReader environment bucket =
   ObjectReader
     { inspectObject = inspect,

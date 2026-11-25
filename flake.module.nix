@@ -87,8 +87,13 @@
       packages = {
         hanmoto = executables config.haskellProject.applicationScope.hanmoto-client;
         hanmoto-server = executables config.haskellProject.applicationScope.hanmoto-server;
+        hanmoto-gateway = executables config.haskellProject.applicationScope.hanmoto-server;
         hanmoto-migrate = executables config.haskellProject.applicationScope.hanmoto-migrations;
         default = config.packages.hanmoto-server;
+      };
+      apps = {
+        hanmoto = { type = "app"; program = "${config.packages.hanmoto}/bin/hanmoto"; };
+        hanmoto-gateway = { type = "app"; program = "${config.packages.hanmoto-gateway}/bin/hanmoto-gateway"; };
       };
     };
 }
