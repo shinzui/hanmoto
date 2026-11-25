@@ -26,7 +26,7 @@ import Hanmoto.Publication.Storage.Publish (Publisher (..))
 import Hanmoto.Publication.Storage.SignedUpload (iamSignBlob, signStagedPut)
 import Hanmoto.Server.Authority (AuthorityFailure (..))
 import Hanmoto.Server.En (bindStandaloneEn)
-import Hanmoto.Server.Management (DatabaseEffects, Management (..), ShareConfig (..), ViewGrantConfig (..))
+import Hanmoto.Server.Management (AssociationLookup (..), DatabaseEffects, Management (..), ShareConfig (..), ViewGrantConfig (..))
 import Hanmoto.Server.Shomei (ShomeiPolicy (..), authenticateShomei)
 import Hasql.Connection.Settings qualified as Settings
 import Hasql.Decoders qualified as Dec
@@ -201,7 +201,8 @@ withStandalone connection config action = do
         runDatabase = runEff . runKirokuStoreWith store . runErrorNoCallStack . runStoreResource
         authority = bindStandaloneEn manager en (authenticateShomei manager shomei config.shomeiPolicy) (persistDelegation runDatabase config.shomeiPolicy.issuer)
         grants = ViewGrantConfig signer config.contentDomain 600 getCurrentTime
-    action (Management authority publisher runDatabase config.viewerBase upload (Just grants) shares)
+    -- The project association projection will supply this lookup.
+    action (Management authority publisher runDatabase config.viewerBase upload (Just grants) shares (const (pure AssociationUnavailable)))
   where
     credential = urlEncode True . encodeUtf8
 

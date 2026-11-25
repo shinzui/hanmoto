@@ -1,5 +1,6 @@
 module Hanmoto.Server.Management
   ( Management (..),
+    AssociationLookup (..),
     ViewGrantConfig (..),
     ShareConfig (..),
     GuestView (..),
@@ -11,7 +12,7 @@ module Hanmoto.Server.Management
 where
 
 import Control.Monad (forM, unless, when)
-import Control.Monad.Except (ExceptT (..), runExceptT, throwError)
+import Control.Monad.Except (ExceptT (..), runExceptT, throwError, withExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Crypto.Random (getRandomBytes)
 import Data.Aeson (ToJSON, encode)
@@ -22,7 +23,7 @@ import Data.Foldable (toList)
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.Int (Int64)
 import Data.KindID qualified as KindID
-import Data.List (sortOn)
+import Data.List (find, sortOn)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isNothing)
 import Data.Ord (Down (..))
@@ -42,6 +43,7 @@ import Hanmoto.Publication.Revision qualified as Domain
 import Hanmoto.Publication.Storage qualified as Storage
 import Hanmoto.Publication.Storage.Publish qualified as Storage
 import Hanmoto.Publication.Storage.SignedUpload qualified as Storage
+import Hanmoto.Publication.Storage.TextMap qualified as TextMap
 import Hanmoto.Publication.Store qualified as Store
 import Hanmoto.Server.Authority qualified as Auth
 import Hanmoto.Server.RoleJournal qualified as Roles
@@ -64,8 +66,12 @@ data Management = Management
     viewerBase :: !Text,
     directUpload :: !(Maybe (Storage.UploadId -> Manifest.ManifestFile -> IO (Either Storage.SigningFailure Storage.SignedUpload))),
     viewGrants :: !(Maybe ViewGrantConfig),
-    shareLinks :: !(Maybe ShareConfig)
+    shareLinks :: !(Maybe ShareConfig),
+    publicationAssociation :: !(PublicationId -> IO AssociationLookup)
   }
+
+-- The owner supplies the unpinned, normalized Mori reference for this publication.
+data AssociationLookup = AssociationUnavailable | AssociationMissing | Associated !Text
 
 data ViewGrantConfig = ViewGrantConfig
   { signer :: !Grant.GrantSigner,
@@ -95,6 +101,7 @@ data Failure
   | PermissionDenied
   | MissingOwner
   | Hidden
+  | SourceMissing !Text !Text
   | Rejected !Text !Text
   | StaleCurrent !(Maybe RevisionId)
   | Limit !Text !Text
@@ -144,6 +151,33 @@ publicationServer settings raw =
           publication <- parsePublication raw
           revision <- parseRevision identifier
           issueViewGrant environment caller publication revision,
+      discussionSource = \bearer proof reference number digest ->
+        route settings bearer proof $ \environment caller -> do
+          publication <- parsePublication raw
+          (state, details, revision, canonical) <- discussionRevision environment caller publication reference number digest
+          pure $
+            DiscussionSource
+              { canonicalRef = reference,
+                title = details.title,
+                revision = discussionRevisionToken revision,
+                revisionId = revisionIdText revision.revisionId,
+                isCurrent = state.current == Just revision.revisionId,
+                contentFormat = "text/html",
+                canonicalTextVersion = discussionTextVersion,
+                canonicalText = canonical.text,
+                selectorCapabilities = ["text_position", "text_quote", "whole_document"],
+                deepLink = viewerUrl environment publication revision.revisionId
+              },
+      validatePassage = \bearer proof reference body ->
+        route settings bearer proof $ \environment caller -> do
+          publication <- parsePublication raw
+          request <- liftEither (const malformedSelector) body
+          validateDiscussionPassage environment caller publication reference request,
+      resolvePassage = \bearer proof reference body ->
+        route settings bearer proof $ \environment caller -> do
+          publication <- parsePublication raw
+          original <- liftEither (const malformedSelector) body
+          resolveDiscussionPassage environment caller publication reference original,
       createShare = \bearer proof rawKey request ->
         route settings bearer proof $ \environment caller -> do
           publication <- parsePublication raw
@@ -255,11 +289,140 @@ resolveAuthorizedRevision fresh environment caller publication selector = do
   unless (state.status == Domain.Active) (throwError Hidden)
   revision <- db environment (Store.resolveRevision publication selector) >>= maybe (throwError Hidden) pure
   when (revision.withdrawnAt /= Nothing) (throwError Hidden)
-  unless (state.current == Just revision.revisionId || revision.revisionId `elem` Map.elems state.labels) $
-    authorize environment fresh caller Auth.ViewHistory target
+  authorizeRevisionHistory environment fresh caller publication state revision
   pure revision
   where
     target = Auth.ExistingPublication publication
+
+authorizeRevisionHistory :: Management -> Bool -> Auth.VerifiedCaller -> PublicationId -> Domain.PublicationState -> Domain.RevisionRecord -> Operation ()
+authorizeRevisionHistory environment fresh caller publication state revision =
+  unless (state.current == Just revision.revisionId || revision.revisionId `elem` Map.elems state.labels) $
+    authorize environment fresh caller Auth.ViewHistory (Auth.ExistingPublication publication)
+
+discussionRevision ::
+  Management ->
+  Auth.VerifiedCaller ->
+  PublicationId ->
+  Text ->
+  Maybe Int64 ->
+  Maybe Text ->
+  Operation (Domain.PublicationState, Domain.PublicationMetadata, Domain.RevisionRecord, TextMap.CanonicalText)
+discussionRevision environment caller publication reference number digest = do
+  hideDenied (authorize environment True caller Auth.View target)
+  lookupResult <- liftIO (environment.publicationAssociation publication)
+  case lookupResult of
+    AssociationUnavailable -> throwError (DependencyDown "reference")
+    Associated canonical | canonical == reference -> pure ()
+    _ -> throwError unresolved
+  (state, stored) <- hideDenied (publicationState environment publication)
+  unless (state.status == Domain.Active) (throwError unresolved)
+  selected <- case number of
+    Nothing -> pure (state.current >>= Domain.lookupRevision state)
+    Just value -> do
+      when (value <= 0) (throwError (Invalid "revision_number" "A revision number must be positive"))
+      pure (find ((== value) . (.sequence)) (Map.elems state.revisions))
+  revision <- case selected of
+    Just record -> pure record
+    Nothing -> do
+      when (number /= Nothing) (hideDenied (authorize environment True caller Auth.ViewHistory target))
+      throwError revisionUnavailable
+  hideDenied (authorizeRevisionHistory environment True caller publication state revision)
+  when (revision.withdrawnAt /= Nothing) $
+    throwError (Rejected "revision_withdrawn" "The requested revision was withdrawn")
+  when (maybe False (/= (discussionRevisionToken revision).token) digest) $
+    throwError (Rejected "revision_digest_mismatch" "The manifest digest does not match the requested revision")
+  details <- maybe (throwError unresolved) pure stored
+  canonical <- db environment (Storage.readCanonicalText publication revision.revisionId) >>= maybe (throwError revisionUnavailable) pure
+  pure (state, details, revision, canonical)
+  where
+    target = Auth.ExistingPublication publication
+    unresolved = SourceMissing "reference_unresolved" "The publication reference is unavailable"
+    revisionUnavailable = SourceMissing "revision_unavailable" "The requested revision is unavailable"
+    hideDenied = withExceptT $ \case
+      PermissionDenied -> unresolved
+      Hidden -> unresolved
+      failure -> failure
+
+discussionRevisionToken :: Domain.RevisionRecord -> DiscussionRevision
+discussionRevisionToken revision = DiscussionRevision revision.sequence ("sha256:" <> revision.digest)
+
+discussionTextVersion :: Text
+discussionTextVersion = "hanmoto-canonical-text/1"
+
+validateDiscussionPassage :: Management -> Auth.VerifiedCaller -> PublicationId -> Text -> PassageCapture -> Operation ValidatedPassage
+validateDiscussionPassage environment caller publication reference request = do
+  let captured = request.revision
+  checkPassage captured request.selector
+  (_, details, revision, canonical) <-
+    withExceptT captureFailure $
+      discussionRevision environment caller publication reference (Just captured.number) (Just captured.token)
+  unless (passageMatches canonical request.selector) (throwError passageMismatch)
+  pure (ValidatedPassage reference (discussionRevisionToken revision) request.selector (passageSnapshot details.title request.selector))
+  where
+    captureFailure (Rejected "revision_digest_mismatch" _) = passageMismatch
+    captureFailure (Rejected "revision_withdrawn" _) = SourceMissing "revision_unavailable" "The captured revision is unavailable"
+    captureFailure failure = failure
+
+resolveDiscussionPassage :: Management -> Auth.VerifiedCaller -> PublicationId -> Text -> ValidatedPassage -> Operation PassageResolution
+resolveDiscussionPassage environment caller publication reference original = do
+  (_, _, current, canonical) <- discussionRevision environment caller publication reference Nothing Nothing
+  unless (original.canonicalRef == reference) (throwError passageMismatch)
+  let selector = original.selector
+  checkPassage original.revision selector
+  unless (original.snapshot == passageSnapshot original.snapshot.title selector) (throwError passageMismatch)
+  let checked = discussionRevisionToken current
+      quote = selector.quote
+      quoteLength = Text.length quote.exact
+      positionAt start = PassagePosition start (start + quoteLength)
+      result state position candidates via =
+        PassageResolution original checked state position candidates via
+  if checked.token == original.revision.token
+    then do
+      unless (passageMatches canonical selector) (throwError passageMismatch)
+      pure (result Unchanged (Just selector.position) Nothing Revision)
+    else pure $ case TextMap.locateQuote canonical selector.position.start quote.exact (fromMaybe "" quote.prefix) (fromMaybe "" quote.suffix) of
+      TextMap.QuoteFound start -> result Unchanged (Just (positionAt start)) Nothing Quote
+      TextMap.QuoteMoved start -> result Relocated (Just (positionAt start)) Nothing Quote
+      TextMap.QuoteContext start -> result Relocated (Just (positionAt start)) Nothing QuoteContext
+      TextMap.QuoteAmbiguous starts -> result Ambiguous Nothing (Just (map positionAt starts)) QuoteContext
+      TextMap.QuoteMissing -> result Orphaned Nothing Nothing Quote
+
+checkPassage :: DiscussionRevision -> PassageSelector -> Operation ()
+checkPassage revision selector = do
+  when (revision.number <= 0 || isNothing digest || selector.canonicalTextVersion /= discussionTextVersion) $
+    throwError malformedSelector
+  when (selector.blockId /= Nothing) $
+    throwError (Invalid "selector_unsupported" "Publication selectors do not support block IDs")
+  let position = selector.position
+      quote = selector.quote
+      tooLong = maybe False ((> 32) . Text.length)
+  unless
+    ( position.start >= 0
+        && position.end > position.start
+        && position.end - position.start == Text.length quote.exact
+        && not (tooLong quote.prefix || tooLong quote.suffix)
+    )
+    (throwError passageMismatch)
+  where
+    digest = Text.stripPrefix "sha256:" revision.token >>= Manifest.sha256
+
+passageMatches :: TextMap.CanonicalText -> PassageSelector -> Bool
+passageMatches canonical selector =
+  TextMap.matchesPassage canonical selector.position.start selector.position.end quote.exact (fromMaybe "" quote.prefix) (fromMaybe "" quote.suffix)
+  where
+    quote = selector.quote
+
+passageSnapshot :: Text -> PassageSelector -> PassageSnapshot
+passageSnapshot title selector =
+  PassageSnapshot title quote.exact (fromMaybe "" quote.prefix) (fromMaybe "" quote.suffix)
+  where
+    quote = selector.quote
+
+passageMismatch :: Failure
+passageMismatch = Rejected "selector_revision_mismatch" "The passage does not match the captured revision"
+
+malformedSelector :: Failure
+malformedSelector = Invalid "selector_malformed" "The selector needs a positive revision number, manifest digest, supported text version, position and exact quote"
 
 issueViewGrant :: Management -> Auth.VerifiedCaller -> PublicationId -> RevisionId -> Operation ViewGrant
 issueViewGrant environment caller publication revision = do
@@ -684,6 +847,7 @@ failureResponse = \case
   PermissionDenied -> Forbidden (problem 403 "permission_denied" "Permission required" "The caller has no permission for this operation" False Nothing)
   MissingOwner -> Forbidden (problem 403 "owner_required" "Accountable owner required" "The agent needs an active accountable owner" False Nothing)
   Hidden -> NotFound (problem 404 "publication_unavailable" "Publication or revision unavailable" "The requested resource is unavailable" False Nothing)
+  SourceMissing code detail -> NotFound (problem 404 code "Discussion source unavailable" detail False Nothing)
   Rejected code detail -> Conflict (problem 409 code "Conflict" detail False Nothing)
   StaleCurrent current -> Conflict (problem 409 "current_conflict" "Current revision changed" "The supplied current revision precondition failed" False (revisionIdText <$> current))
   Limit code detail -> LimitExceeded (problem 413 code "Publication limit exceeded" detail False Nothing)

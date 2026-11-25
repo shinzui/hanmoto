@@ -33,6 +33,20 @@ main =
               responses = at "responses" (at "post" path)
           assertBool "typed success" (at "application/json" (at "content" (at "200" responses)) /= Null)
           assertBool "typed conflict" (at "application/problem+json" (at "content" (at "409" responses)) /= Null),
+        testCase "discussion routes declare typed requests and responses" $ do
+          let paths = at "paths" doc
+              descriptor = at "get" (at "/v1/publications/{publication}/discussion-source" paths)
+              validate = at "post" (at "/v1/publications/{publication}/discussion-source/validate-passage" paths)
+              resolve = at "post" (at "/v1/publications/{publication}/discussion-source/resolve-passage" paths)
+              jsonResponse status media operation = at media (at "content" (at status (at "responses" operation)))
+          mapM_
+            ( \operation -> do
+                assertBool "typed authorized result" (jsonResponse "200" "application/json" operation /= Null)
+                assertBool "typed denial" (jsonResponse "404" "application/problem+json" operation /= Null)
+            )
+            [descriptor, validate, resolve]
+          assertBool "typed captured selector" (at "requestBody" validate /= Null)
+          assertBool "typed attachment to resolve" (at "requestBody" resolve /= Null),
         testCase "library probe properties and nullable timestamp" $ do
           let schema = at "ProbeStatus" (at "schemas" (at "components" doc))
               props = at "properties" schema

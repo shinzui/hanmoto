@@ -40,10 +40,20 @@ on documents and errors. Grant-checked scripts, styles, images, fonts and media
 use cross-origin CORP so browsers can load them from an opaque frame. Eligible
 CORS responses permit the opaque origin without credentials. See [FRIC-8](../friction-log/8-same-site-resource-policy-blocks-relative-assets-in-the-opaque-iframe.md).
 
-Append the selection bridge when serving the entry. The bridge accepts a port
-from its configured parent origin and authorized window. The shell binds its
-port to the current frame and revision. Selection text is untrusted and must be
-resolved against the stored canonical text before use.
+Serve the verified UTF-8 entry with an explicit charset and append the selection
+bridge after manifest hashing. The bridge accepts a port from its configured
+parent origin and authorized window. The shell binds its port to the active
+frame and authorized revision. It sends the candidate's Unicode scalar
+positions and quote to the authenticated Hanmoto API.
+
+The discussion source checks fresh publication authority and the owner-held
+Mori association. The descriptor uses the unpinned association for discovery
+and returns the exact revision number, authored manifest digest and grant-free
+viewer link. Capture validation compares the candidate with the private text
+map for that number and digest. Danwa owns the original snapshot after
+attachment. Later resolution checks permission on current and uses the saved
+quote and context even after withdrawal of the original. Multiple matches
+remain ambiguous unless the saved context identifies one occurrence.
 
 ## Consequences
 

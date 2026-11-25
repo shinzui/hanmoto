@@ -5,6 +5,7 @@ module Hanmoto.Publication.Storage.TextMap
     TextSpan (..),
     canonicalText,
     QuoteMatch (..),
+    matchesPassage,
     locateQuote,
   )
 where
@@ -109,19 +110,47 @@ appendSpan path start end value builder =
           spans = TextSpan builder.offset next path start end : builder.spans
         }
 
-data QuoteMatch = QuoteFound !Int | QuoteMoved !Int | QuoteMissing
+data QuoteMatch
+  = QuoteFound !Int
+  | QuoteMoved !Int
+  | QuoteContext !Int
+  | QuoteAmbiguous ![Int]
+  | QuoteMissing
   deriving stock (Eq, Show)
+
+matchesPassage :: CanonicalText -> Int -> Int -> Text -> Text -> Text -> Bool
+matchesPassage canonical start end quote prefix suffix =
+  start >= 0
+    && end > start
+    && end <= Text.length canonical.text
+    && Text.take (end - start) after == quote
+    && prefix `Text.isSuffixOf` before
+    && suffix `Text.isPrefixOf` Text.drop (end - start) after
+  where
+    (before, after) = Text.splitAt start canonical.text
 
 locateQuote :: CanonicalText -> Int -> Text -> Text -> Text -> QuoteMatch
 locateQuote canonical original quote prefix suffix
   | Text.null quote = QuoteMissing
-  | original `elem` matches = QuoteFound original
-  | [offset] <- matches = QuoteMoved offset
-  | otherwise = QuoteMissing
+  | otherwise = case occurrences 0 "" canonical.text of
+      [] -> QuoteMissing
+      [(start, _)]
+        | start == original -> QuoteFound start
+        | otherwise -> QuoteMoved start
+      matches -> case [start | (start, True) <- matches] of
+        [start] -> QuoteContext start
+        _ -> QuoteAmbiguous (map fst matches)
   where
-    matches =
-      [ Text.length before
-      | (before, after) <- Text.breakOnAll quote canonical.text,
-        prefix `Text.isSuffixOf` before,
-        suffix `Text.isPrefixOf` Text.drop (Text.length quote) after
-      ]
+    quoteLength = Text.length quote
+    contextLength = Text.length prefix
+    -- Advance one scalar from each match to include overlapping occurrences.
+    occurrences offset previous remaining =
+      let (gap, atQuote) = Text.breakOn quote remaining
+       in case Text.uncons atQuote of
+            Nothing -> []
+            Just (first, rest) ->
+              let !start = offset + Text.length gap
+                  before = Text.takeEnd contextLength (previous <> Text.takeEnd contextLength gap)
+                  matchesContext = before == prefix && suffix `Text.isPrefixOf` Text.drop quoteLength atQuote
+                  nextContext = Text.takeEnd contextLength (Text.snoc before first)
+               in (start, matchesContext) : occurrences (start + 1) nextContext rest

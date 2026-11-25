@@ -2,6 +2,15 @@
 
 ## 2026-11-25
 
+* **Update**: FRIC-11 accepted: Record the canonical reference for the composed runtime proof.
+
+
+* **Update**: FRIC-11 accepted: Keep the composed gate pending under the existing Kikan coordination plan.
+
+
+* **Addition**: FRIC-11 records blocked interface friction with mori://shinzui/kikan/plans/52-prove-inline-discussions-on-project-associated-hanmoto-publications: The publication gate has no composed runtime binding
+
+
 * **Update**: FRIC-10 promoted: The existing Nagare resource request tracks the typed render and workload identity gaps.
 
 

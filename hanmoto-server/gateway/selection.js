@@ -21,49 +21,48 @@ function normalizedRange(range) {
     acceptNode(node) {
       for (let element = node.parentElement; element; element = element.parentElement) {
         if (element.matches('head,script,style,template,[hidden]')
-          || element.getAttribute("aria-hidden")?.trim().toLowerCase() === "true"
-          || element.style?.display === "none"
-          || element.style?.visibility === "hidden"
-          || element.style?.contentVisibility === "hidden") return NodeFilter.FILTER_REJECT;
+          || normalize(element.getAttribute("aria-hidden") ?? "").replace(/^ +| +$/g, "").toLowerCase() === "true"
+          || hiddenStyle(element.getAttribute("style"))) return NodeFilter.FILTER_REJECT;
       }
       return NodeFilter.FILTER_ACCEPT;
     },
   });
-  const start = range.startContainer;
-  const end = range.endContainer;
-  let before = "", selected = "", after = "", inside = false, finished = false, found = false;
+  let before = "", selected = "", after = "";
   for (let node; (node = walk.nextNode());) {
     const text = node.data;
-    if (finished) {
+    if (range.comparePoint(node, text.length) < 0) {
+      before += text;
+    } else if (range.comparePoint(node, 0) > 0) {
       after += text;
-      if (after.length > 1024) break;
-    } else if (node === start && node === end) {
-      before += text.slice(0, range.startOffset);
-      selected += text.slice(range.startOffset, range.endOffset);
-      after += text.slice(range.endOffset);
-      found = finished = true;
-    } else if (node === start) {
-      before += text.slice(0, range.startOffset);
-      selected += text.slice(range.startOffset);
-      inside = found = true;
-    } else if (node === end && inside) {
-      selected += text.slice(0, range.endOffset);
-      after += text.slice(range.endOffset);
-      inside = false;
-      finished = true;
-    } else if (inside) {
-      selected += text;
     } else {
-      before = (before + text).slice(-1024);
+      const start = node === range.startContainer ? range.startOffset : 0;
+      const end = node === range.endContainer ? range.endOffset : text.length;
+      before += text.slice(0, start);
+      selected += text.slice(start, end);
+      after += text.slice(end);
     }
     if (selected.length > 4096) return null;
   }
-  if (!found || !finished) return null;
-  const normalize = (value) => value.replace(/\s+/gu, " ");
+
   const normalized = normalize(selected);
-  const quote = normalized.trim();
-  if (!quote) return null;
-  const prefix = normalize(before + (normalized.startsWith(" ") ? " " : "")).trimStart().slice(-128);
-  const suffix = normalize((normalized.endsWith(" ") ? " " : "") + after).trimEnd().slice(0, 128);
-  return {quote, prefix, suffix};
+  const quote = normalized.replace(/^ +| +$/g, "");
+  if (!quote || /[\uD800-\uDFFF]/u.test(quote)) return null;
+
+  const leading = normalize(before + (normalized.startsWith(" ") ? " " : "")).replace(/^ +/, "");
+  const trailing = normalize((normalized.endsWith(" ") ? " " : "") + after).replace(/ +$/, "");
+  const prefix = Array.from(leading).slice(-32).join("");
+  const suffix = Array.from(trailing).slice(0, 32).join("");
+  const start = Array.from(leading).length;
+  const end = start + Array.from(quote).length;
+  return {canonicalTextVersion: "hanmoto-canonical-text/1", start, end, quote, prefix, suffix};
+}
+
+// Match Data.Char.isSpace in the stored map, including Unicode space separators.
+function normalize(value) {
+  return value.replace(/[\u0009-\u000d\p{Zs}]+/gu, " ");
+}
+
+function hiddenStyle(value) {
+  return normalize(value ?? "").replaceAll(" ", "").toLowerCase().split(";").some(declaration =>
+    ["display:none", "visibility:hidden", "content-visibility:hidden"].includes(declaration.replace(/!important$/, "")));
 }

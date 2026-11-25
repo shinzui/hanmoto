@@ -30,6 +30,7 @@ try {
 
   let grants;
   let apiRequests = 0;
+  const selectorRequests = [];
   let contentCookies = false;
   server = https.createServer({key: readFileSync(key), cert: certificate}, (req, res) => {
     const host = req.headers.host?.split(":")[0] ?? "";
@@ -53,11 +54,22 @@ try {
       res.end("session data");
       return;
     }
+    if (req.url === "/fixture-selection" && req.method === "POST") {
+      let body = "";
+      req.setEncoding("utf8");
+      req.on("data", chunk => { body += chunk; });
+      req.on("end", () => {
+        selectorRequests.push(JSON.parse(body));
+        res.writeHead(req.headers.authorization === "Bearer viewer-fixture-token" ? 204 : 401);
+        res.end();
+      });
+      return;
+    }
     res.writeHead(200, {
       "Content-Type": "text/html; charset=utf-8",
       "Set-Cookie": "kikan_session=fixture-session; Secure; SameSite=Lax; Path=/",
     });
-    res.end(shell(grants.entry, grants.other));
+    res.end(shell(grants));
   });
   await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
   const port = server.address().port;
@@ -133,15 +145,28 @@ try {
     });
   });
   assert.equal(bridgedIllegally, false);
+  await renderedFrame.evaluate(() => {
+    addEventListener("message", event => {
+      if (event.data?.type === "hanmoto.selection.connect.v1") window.fixtureOldPort = event.ports[0];
+    });
+  });
   await renderedFrame.locator("#quote").evaluate(node => {
     const range = document.createRange();
-    range.setStart(node.firstChild, 0);
-    range.setEnd(node.firstChild, node.firstChild.length);
+    range.selectNodeContents(node);
     getSelection().removeAllRanges();
     getSelection().addRange(range);
   });
   const selection = await page.evaluate(() => window.readPublicationSelection());
-  assert.equal(selection.quote, "Serving HTML");
+  assert.deepEqual(selection, {
+    type: "hanmoto.selection.v1", canonicalTextVersion: "hanmoto-canonical-text/1",
+    start: 2, end: 14, quote: "Serving HTML", prefix: "🧭 ", suffix: " tail",
+  });
+  assert.deepEqual(selectorRequests, [{revision: grants.revision, candidate: selection}]);
+  await page.evaluate(() => window.replacePublicationFrame());
+  await page.frameLocator("#publication").locator("#quote").filter({hasText: "New revision"}).waitFor();
+  await renderedFrame.evaluate(candidate => window.fixtureOldPort.postMessage(candidate), selection);
+  await page.waitForFunction(() => window.ignoredSelection === true);
+  assert.equal(selectorRequests.length, 1);
 
   const direct = await browser.newPage();
   await direct.goto(grants.entry);
@@ -199,9 +224,11 @@ try {
   const withdrawn = await direct.reload();
   assert.equal(withdrawn.status(), 404);
   assert.equal((await fetch(`http://127.0.0.1:${internalPort}/.fixture/advance/601`)).status, 204);
-  await renderedFrame.goto(grants.entry);
+  const nextFrame = page.frames().find(frame => frame.url() === grants.nextEntry + "guide/index.html");
+  assert.ok(nextFrame);
+  await nextFrame.goto(grants.nextEntry);
   await page.waitForFunction(() => window.publicationExpired === true);
-  assert.match(await renderedFrame.locator("body").innerText(), /Return to the viewer to refresh it/);
+  assert.match(await nextFrame.locator("body").innerText(), /Return to the viewer to refresh it/);
 } catch (error) {
   process.stderr.write(String(error.stack ?? error).replace(/\/~g\/[^/\s"']+/gu, "/~g/[grant]") + "\n");
   process.exitCode = 1;
@@ -211,33 +238,61 @@ try {
   rmSync(work, {recursive: true});
 }
 
-function shell(entry, other) {
+function shell(grants) {
   return `<!doctype html>
-  <iframe id="publication" sandbox="allow-scripts" src="${entry}"></iframe>
-  <iframe id="peer" sandbox="allow-scripts" src="${other}"></iframe>
+  <iframe id="publication" sandbox="allow-scripts" src="${grants.entry}"></iframe>
+  <iframe id="peer" sandbox="allow-scripts" src="${grants.other}"></iframe>
   <script>
+    let active = {frame: document.querySelector("#publication"), revision: ${JSON.stringify(grants.revision)}};
     addEventListener("message", event => {
-      if (event.origin === "null" && event.source === document.querySelector("#publication").contentWindow
+      if (event.origin === "null" && event.source === active.frame.contentWindow
         && event.data?.type === "hanmoto.grant.expired.v1") window.publicationExpired = true;
     });
+    window.replacePublicationFrame = () => {
+      // Keep the old document alive to exercise an already-issued port delivering late.
+      active.frame.id = "superseded";
+      active.frame.hidden = true;
+      const frame = document.createElement("iframe");
+      frame.id = "publication";
+      frame.setAttribute("sandbox", "allow-scripts");
+      frame.src = ${JSON.stringify(grants.nextEntry)};
+      active = {frame, revision: ${JSON.stringify(grants.nextRevision)}};
+      document.body.append(frame);
+    };
     window.readPublicationSelection = () => new Promise((resolve, reject) => {
-      const frame = document.querySelector("#publication");
-      const currentWindow = frame.contentWindow;
+      const bound = active;
+      const currentWindow = bound.frame.contentWindow;
       const channel = new MessageChannel();
-      const timer = setTimeout(() => reject(new Error("No verified selection response")), 3000);
-      frame.addEventListener("load", () => {
+      const timer = setTimeout(() => {
+        channel.port1.close();
+        reject(new Error("No verified selection response"));
+      }, 3000);
+      bound.frame.addEventListener("load", () => {
         clearTimeout(timer);
         channel.port1.close();
         reject(new Error("The publication frame changed"));
       }, {once: true});
-      channel.port1.onmessage = ({data}) => {
-        if (frame.contentWindow !== currentWindow) return;
+      channel.port1.onmessage = async ({data}) => {
+        if (active !== bound || bound.frame.contentWindow !== currentWindow) {
+          channel.port1.close();
+          window.ignoredSelection = true;
+          return;
+        }
         if (data.type === "hanmoto.selection.ready.v1") {
           channel.port1.postMessage({type: "hanmoto.selection.read.v1"});
         } else if (data.type === "hanmoto.selection.v1" && typeof data.quote === "string") {
           clearTimeout(timer);
-          channel.port1.close();
-          resolve(data);
+          try {
+            const response = await fetch("/fixture-selection", {
+              method: "POST",
+              headers: {Authorization: "Bearer viewer-fixture-token", "Content-Type": "application/json"},
+              body: JSON.stringify({revision: bound.revision, candidate: data}),
+            });
+            if (!response.ok) throw new Error("Fixture selection request failed");
+            resolve(data);
+          } catch (error) {
+            reject(error);
+          }
         }
       };
       currentWindow.postMessage({type: "hanmoto.selection.connect.v1"}, "*", [channel.port2]);

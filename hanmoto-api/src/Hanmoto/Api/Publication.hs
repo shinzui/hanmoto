@@ -25,6 +25,17 @@ module Hanmoto.Api.Publication
     PublicationPage (..),
     RevisionView (..),
     ViewGrant (..),
+    DiscussionSource (..),
+    DiscussionRevision (..),
+    PassagePosition (..),
+    PassageQuote (..),
+    PassageSelector (..),
+    PassageCapture (..),
+    PassageSnapshot (..),
+    ValidatedPassage (..),
+    PassageResolution (..),
+    PassageState (..),
+    PassageVia (..),
     ShareAudience (..),
     ShareDraft (..),
     ShareCreated (..),
@@ -32,18 +43,18 @@ module Hanmoto.Api.Publication
   )
 where
 
-import Data.Aeson (FromJSON (..), ToJSON, withObject, (.!=), (.:), (.:?))
+import Data.Aeson (FromJSON (..), Options (..), ToJSON (..), camelTo2, defaultOptions, genericParseJSON, genericToEncoding, genericToJSON, withObject, (.!=), (.:), (.:?))
 import Data.ByteString (ByteString)
 import Data.ByteString.Lazy qualified as Lazy
 import Data.Int (Int64)
-import Data.OpenApi (NamedSchema (..), ToSchema (..))
+import Data.OpenApi (NamedSchema (..), ToSchema (..), fromAesonOptions, genericDeclareNamedSchema)
 import Data.OpenApi.ParamSchema (binarySchema)
 import Data.Text (Text)
 import Data.Time (UTCTime)
 import Data.Word (Word64)
 import GHC.Generics (Generic)
 import Hanmoto.Api.Result (Outcome, ProblemJson, Responses)
-import Servant.API (Capture, Header, JSON, MimeRender (..), MimeUnrender (..), NamedRoutes, NoFraming, OctetStream, QueryParam, ReqBody, SourceIO, StdMethod (..), StreamBody, (:-), (:>))
+import Servant.API (Capture, Header, JSON, Lenient, MimeRender (..), MimeUnrender (..), NamedRoutes, NoFraming, OctetStream, QueryParam, QueryParam', ReqBody, ReqBody', Required, SourceIO, StdMethod (..), StreamBody, Strict, (:-), (:>))
 import Servant.API.MultiVerb (MultiVerb)
 
 type Credentials api = Header "Authorization" Text :> Header "X-En-Biscuit" Text :> api
@@ -51,6 +62,8 @@ type Credentials api = Header "Authorization" Text :> Header "X-En-Biscuit" Text
 type Retriable api = Credentials (Header "Idempotency-Key" Text :> api)
 
 type Reply method description result = MultiVerb method '[JSON, ProblemJson] (Responses description result) (Outcome result)
+
+type DiscussionRef = QueryParam' '[Required, Strict] "canonicalRef" Text
 
 data ManagementRoutes mode = ManagementRoutes
   { list :: mode :- Credentials (QueryParam "after" Text :> QueryParam "limit" Int :> Reply 'GET "Visible publications" PublicationPage),
@@ -70,6 +83,9 @@ data PublicationRoutes mode = PublicationRoutes
     history :: mode :- "revisions" :> Credentials (Reply 'GET "Revision history" [RevisionView]),
     revision :: mode :- "revisions" :> Capture "revision" Text :> Credentials (Reply 'GET "Requested revision" RevisionView),
     viewGrant :: mode :- "revisions" :> Capture "revision" Text :> "view-grant" :> Credentials (Reply 'POST "Revision view grant" ViewGrant),
+    discussionSource :: mode :- "discussion-source" :> Credentials (DiscussionRef :> QueryParam "revisionNumber" Int64 :> QueryParam "manifestDigest" Text :> Reply 'GET "Authorized discussion source" DiscussionSource),
+    validatePassage :: mode :- "discussion-source" :> "validate-passage" :> Credentials (DiscussionRef :> ReqBody' '[Required, Lenient] '[JSON] PassageCapture :> Reply 'POST "Passage verified on the captured revision" ValidatedPassage),
+    resolvePassage :: mode :- "discussion-source" :> "resolve-passage" :> Credentials (DiscussionRef :> ReqBody' '[Required, Lenient] '[JSON] ValidatedPassage :> Reply 'POST "Saved passage located on the current revision" PassageResolution),
     createShare :: mode :- "shares" :> Retriable (ReqBody '[JSON] ShareDraft :> Reply 'POST "Share created" ShareCreated),
     revokeShare :: mode :- "shares" :> Capture "share" Text :> Credentials (Reply 'DELETE "Share revoked" ShareRevoked),
     labelled :: mode :- "labels" :> Capture "label" Text :> Credentials (Reply 'GET "Labelled revision" RevisionView),
@@ -82,6 +98,130 @@ data PublicationRoutes mode = PublicationRoutes
     erase :: mode :- Retriable (Reply 'DELETE "Publication erased" MutationResult)
   }
   deriving stock (Generic)
+
+data DiscussionSource = DiscussionSource
+  { canonicalRef :: !Text,
+    title :: !Text,
+    revision :: !DiscussionRevision,
+    revisionId :: !Text,
+    isCurrent :: !Bool,
+    contentFormat :: !Text,
+    canonicalTextVersion :: !Text,
+    canonicalText :: !Text,
+    selectorCapabilities :: ![Text],
+    deepLink :: !Text
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+data DiscussionRevision = DiscussionRevision
+  { number :: !Int64,
+    token :: !Text
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+data PassagePosition = PassagePosition
+  { start :: !Int,
+    end :: !Int
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+data PassageQuote = PassageQuote
+  { exact :: !Text,
+    prefix :: !(Maybe Text),
+    suffix :: !(Maybe Text)
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToSchema)
+
+instance ToJSON PassageQuote where
+  toJSON = genericToJSON omitAbsent
+  toEncoding = genericToEncoding omitAbsent
+
+data PassageSelector = PassageSelector
+  { canonicalTextVersion :: !Text,
+    position :: !PassagePosition,
+    quote :: !PassageQuote,
+    blockId :: !(Maybe Text)
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToSchema)
+
+instance ToJSON PassageSelector where
+  toJSON = genericToJSON omitAbsent
+  toEncoding = genericToEncoding omitAbsent
+
+data PassageCapture = PassageCapture
+  { revision :: !DiscussionRevision,
+    selector :: !PassageSelector
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+data PassageSnapshot = PassageSnapshot
+  { title :: !Text,
+    quote :: !Text,
+    prefix :: !Text,
+    suffix :: !Text
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+data ValidatedPassage = ValidatedPassage
+  { canonicalRef :: !Text,
+    revision :: !DiscussionRevision,
+    selector :: !PassageSelector,
+    snapshot :: !PassageSnapshot
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+data PassageResolution = PassageResolution
+  { original :: !ValidatedPassage,
+    checkedRevision :: !DiscussionRevision,
+    state :: !PassageState,
+    position :: !(Maybe PassagePosition),
+    candidates :: !(Maybe [PassagePosition]),
+    via :: !PassageVia
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToSchema)
+
+instance ToJSON PassageResolution where
+  toJSON = genericToJSON omitAbsent
+  toEncoding = genericToEncoding omitAbsent
+
+omitAbsent :: Options
+omitAbsent = defaultOptions {omitNothingFields = True}
+
+data PassageState = Unchanged | Relocated | Ambiguous | Orphaned
+  deriving stock (Eq, Show, Generic)
+
+data PassageVia = Revision | Quote | QuoteContext
+  deriving stock (Eq, Show, Generic)
+
+resolutionOptions :: Options
+resolutionOptions = defaultOptions {constructorTagModifier = camelTo2 '_'}
+
+instance FromJSON PassageState where
+  parseJSON = genericParseJSON resolutionOptions
+
+instance ToJSON PassageState where
+  toJSON = genericToJSON resolutionOptions
+
+instance ToSchema PassageState where
+  declareNamedSchema = genericDeclareNamedSchema (fromAesonOptions resolutionOptions)
+
+instance FromJSON PassageVia where
+  parseJSON = genericParseJSON resolutionOptions
+
+instance ToJSON PassageVia where
+  toJSON = genericToJSON resolutionOptions
+
+instance ToSchema PassageVia where
+  declareNamedSchema = genericDeclareNamedSchema (fromAesonOptions resolutionOptions)
 
 data PublicationDraft = PublicationDraft
   { title :: !Text,

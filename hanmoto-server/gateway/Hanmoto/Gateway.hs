@@ -142,11 +142,13 @@ serveFile settings request respond claims cached file = do
         let expiry = grantExpiry claims
             freshness = max 0 (floor (diffUTCTime (min expiry cached.validUntil) now) :: Int)
             media = mediaTypeText file.media
-            appendix = if media == "text/html" && file.path == entryPath cached.manifest then bridgeScript settings else ""
+            isEntry = media == "text/html" && file.path == entryPath cached.manifest
+            appendix = if isEntry then bridgeScript settings else ""
+            contentType = if isEntry then "text/html; charset=utf-8" else encodeUtf8 media
             policy = "private, immutable, must-revalidate, max-age=" <> encodeUtf8 (Text.pack (show freshness))
             asset = embeddableAsset media
             responseHeaders =
-              [ (hContentType, encodeUtf8 media),
+              [ (hContentType, contentType),
                 (hContentLength, encodeUtf8 (Text.pack (show (toInteger info.bytes + toInteger (Bytes.length appendix)))))
               ]
                 <> [("Access-Control-Allow-Origin", "null") | asset || media == "application/json"]

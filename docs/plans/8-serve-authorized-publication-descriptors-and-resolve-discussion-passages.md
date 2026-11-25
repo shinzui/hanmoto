@@ -10,6 +10,12 @@ provenance:
     model: "gpt-6.2-sol"
     harness: "codex-cli"
     at: 2026-11-25T14:17:07Z
+  revisions:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-25T18:12:15Z
+      mode: "implement"
+      note: "Implement the authorized source and passage operations and verify the fixture browser handoff."
 ---
 
 # Serve authorized publication descriptors and resolve discussion passages
@@ -35,8 +41,14 @@ It defines the publication extension of contract v2. The contract package appear
 
 ## Progress
 
-- [ ] Serve an authorized descriptor and canonical entry text for the exact permitted revision.
-- [ ] Validate and resolve revision-bound selectors and prove browser capture isolation with the Kikan shell.
+- [x] 2026-11-25. Verified the Hanmoto descriptor and canonical entry text through typed HTTP
+  requests backed by real PostgreSQL and an association fixture. Covered current, retained,
+  digest mismatch, unknown association, revoked authority, resolver outage and withdrawal.
+- [x] 2026-11-25. Verified revision-bound capture and resolution through Hanmoto's HTTP routes.
+  Chromium captured the same scalar candidate in an opaque frame, then the fixture shell
+  discarded a delayed message on the replaced frame's port. The selector request count stayed at one.
+- [ ] Connect the production association lookup and record the composed publication gate
+  with the Kikan member viewer, Mori references, and Danwa attachment operations.
 
 ## Surprises & Discoveries
 
@@ -45,15 +57,36 @@ The stored text map is private. Existing quote matching can distinguish found, m
 shared discussion resolution also needs to distinguish multiple plausible matches and preserve
 the original snapshot.
 
+The gateway needs an explicit UTF-8 response charset for authored entry pages to give
+Chromium and the stored map the same text even when an entry lacks a meta charset.
+The Kikan publication gate returned `not_run` with no configured service bindings. Plan 6
+still owns the association projection, and the Kikan member viewer is pending.
+[FRIC-11](../friction-log/11-the-publication-gate-has-no-composed-runtime-binding.md)
+
 ## Decision Log
 
 Keep the canonical text map and revision authority in Hanmoto. The Kikan shell binds the
 capture channel to the active opaque frame, and Danwa owns the authoritative thread. Use the
 authored manifest digest which is computed before bridge injection.
 
+2026-11-25. Bind the association through `Management.publicationAssociation`, a trusted
+lookup by typed publication ID. The lookup returns one normalized unpinned Mori reference,
+missing, or unavailable. The Hanmoto adapter compares it against the caller's normalized
+reference. Standalone answers `reference_unavailable` until Plan 6 supplies the projection.
+All three source reads require fresh publication view authority and follow the existing history
+policy for pinned revisions. Kikan and Danwa own discussion and thread authorization.
+
 ## Outcomes & Retrospective
 
-Runtime proof pending. Review source and frame authorization together when accepting this plan.
+The six Hanmoto suites passed, including the Chromium gateway fixture. The standalone share
+test opened a valid guest link through real Shomei, En, PostgreSQL, Hanmoto and Chromium.
+The API rejected the guest without member credentials and rejected the signed content grant
+when supplied as a bearer token. The Kikan contract v2 fixture package at checkout `2694f4a`
+passed 35 scenarios, 214 steps and 29 unit tests, including IDC-33 through IDC-35. The
+publication runner exited 2 before adapter execution. It supplied no deployed service revisions
+or browser evidence. FRIC-11 was accepted because
+`mori://shinzui/kikan/plans/52-prove-inline-discussions-on-project-associated-hanmoto-publications`
+tracks the missing runtime proof.
 
 ## Context and Orientation
 
@@ -103,13 +136,27 @@ database fixtures.
 
 ```bash
 cabal test hanmoto-core-manifest hanmoto-core-storage hanmoto-server-management hanmoto-server-gateway
-cabal test hanmoto-api-openapi
+cabal test hanmoto-core-publish-recovery hanmoto-api-openapi
+just browser-isolation-test
+just openapi-check
 git diff --check
 ```
 
-Run Kikan's fixture package and later its separate publication gate for real Mori references,
-the member shell and Danwa interactions. Record actual service revisions; leave unavailable
-operation groups pending.
+Run `just share-test` with the provider binary paths in `SHOMEI_SERVER`, `SHOMEI_ADMIN`,
+`EN_SERVER`, and `EN_MIGRATE`. Set `HANMOTO_PLAYWRIGHT_MODULE` to the installed Playwright
+`index.mjs` to include Chromium. The suite uses disposable services and does not require an
+existing database.
+
+From the root of `mori://shinzui/kikan`, run the fixture package and later its separate
+publication gate for real Mori references, the member shell and Danwa interactions.
+Record service revisions for the operations the gate exercised and list any pending groups.
+
+```bash
+cd docs/architecture/evolution/conformance/inline-document-conversations
+bash run-all.sh
+python3 -m unittest test_verify
+bash run-real.sh --gate publication --config /path/to/test-config.json --output /path/to/new-run-directory
+```
 
 ## Validation and Acceptance
 
@@ -130,6 +177,23 @@ withdrawal. Publishing again or refreshing the frame cannot rewrite an original 
 Mori owns project association normalization and pinned reference resolution under
 `mori://shinzui/mori/okf/improvement-requests/concepts/IR-74`. Local descriptor work can begin
 with the existing publication identity, revision store and authority. The member shell requires
-Kikan IR-18 and scoped publication authority under
+`mori://shinzui/kikan/okf/improvement-requests/concepts/IR-18` and scoped publication authority under
 `mori://shinzui/kikan-en/okf/improvement-requests/concepts/IR-6`. Danwa attachment and
 rediscovery come from `mori://shinzui/danwa/okf/improvement-requests/concepts/IR-3`.
+
+The routes are under `/v1/publications/{publication}/discussion-source` in
+`hanmoto-api/src/Hanmoto/Api/Publication.hs`. Each takes a required `canonicalRef` query
+parameter with Mori's normalized, unpinned reference. Kikan supplies this after alias
+resolution and retains the submitted link and alias fields when it normalizes the descriptor
+into contract v2. Omit `revisionNumber` on GET to select current. Supply a positive number
+to pin a revision and send `manifestDigest` with its `sha256:` prefix to assert an expected
+digest. The response's `revisionId` can be used with the existing view-grant operation.
+
+POST `validate-passage` with `revision` (number and token) and `selector` (canonical text
+version, half-open scalar position, and exact quote with optional prefix and suffix).
+The shell takes the number and token from the descriptor of the frame it bound to the
+port. It maps the bridge's `start` and `end` into `position` and its `quote` string into
+`quote.exact`. The validated response preserves the selector, revision and snapshot for
+Danwa. POST that saved record to `resolve-passage` to compare it against the authorized
+current revision. The result includes the checked revision and original snapshot. Ambiguous
+results have sorted candidates and omit position. Orphaned results omit both.

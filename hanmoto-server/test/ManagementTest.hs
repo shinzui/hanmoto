@@ -9,6 +9,7 @@ import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding (encodeUtf8)
 import Data.Time (getCurrentTime)
 import EnAcceptance (exerciseEn)
 import Hanmoto.Api (ServiceApi (..))
@@ -23,7 +24,7 @@ import Hanmoto.Publication.Storage.Publish (Publisher (..))
 import Hanmoto.Publication.Store (rebuildPublicationProjection)
 import Hanmoto.Server.App (mkAppWithManagement)
 import Hanmoto.Server.Authority qualified as Auth
-import Hanmoto.Server.Management (Management (..), ViewGrantConfig (..))
+import Hanmoto.Server.Management (AssociationLookup (..), Management (..), ViewGrantConfig (..))
 import Hasql.Connection.Settings qualified as Settings
 import Keiro.Test.Postgres (StoreRunner (..), withFreshResourceStoresSameDatabaseWithConnection)
 import Network.HTTP.Client (defaultManagerSettings, newManager)
@@ -59,6 +60,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
           roles <- newIORef Map.empty
           failProvision <- newIORef True
           outage <- newIORef False
+          associationOutage <- newIORef False
           let publisher = Publisher (filesystemReader root) (filesystemWriter root) (Settings.connectionString connection) defaultManifestLimits 100_000
               identityProvider token = pure $ case token of
                 "agent" -> Right (Auth.Principal (Auth.AgentSubject "operator") (Auth.Agent (Just (Auth.PersonSubject "owner"))) (Just "agent-session"))
@@ -116,7 +118,17 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                     checkShare = Auth.unavailableAuthority.checkShare,
                     changeShare = Auth.unavailableAuthority.changeShare
                   }
-              settings = Management authority publisher runStore "https://shell.fixture" Nothing (Just (ViewGrantConfig signer domain 600 getCurrentTime)) Nothing
+              reference = "mori://fixture/project/publications/report"
+              association identifier = do
+                down <- readIORef associationOutage
+                pure $
+                  if down
+                    then AssociationUnavailable
+                    else
+                      if identifier == publication
+                        then Associated reference
+                        else AssociationMissing
+              settings = Management authority publisher runStore "https://shell.fixture" Nothing (Just (ViewGrantConfig signer domain 600 getCurrentTime)) Nothing association
           testWithApplication (mkAppWithManagement settings (pure Healthy) (pure Healthy)) $ \port -> do
             manager <- newManager defaultManagerSettings
             let environment = mkClientEnv manager (BaseUrl Http "127.0.0.1" port "")
@@ -163,9 +175,52 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
             map (.publication) page.items @?= [KindID.toText publication]
             page.nextCursor @?= Nothing
 
-            first <- publishPage (Just "first") "<p>One</p>" (Just (CurrentPrecondition Nothing))
-            second <- publishPage (Just "second") "<p>Two</p>" (Just (CurrentPrecondition (Just first.revision)))
+            first <- publishPage (Just "first") (encodeUtf8 "<p>🧭 <span hidden>secret</span>Serving   HTML tail</p>") (Just (CurrentPrecondition Nothing))
+            second <- publishPage (Just "second") "<p>Two Serving HTML end</p>" (Just (CurrentPrecondition (Just first.revision)))
             second.sequence @?= 2
+            let sourceRequest = api.discussionSource owner Nothing reference
+                firstToken = "sha256:" <> first.digest
+                secondToken = "sha256:" <> second.digest
+            latest <- call (sourceRequest Nothing Nothing) >>= success
+            latest.revision @?= DiscussionRevision second.sequence secondToken
+            latest.title @?= "Report"
+            latest.canonicalText @?= "Two Serving HTML end"
+            latest.isCurrent @?= True
+            pinned <- call (sourceRequest (Just first.sequence) (Just firstToken)) >>= success
+            pinned.revision @?= DiscussionRevision first.sequence firstToken
+            pinned.canonicalRef @?= latest.canonicalRef
+            pinned.canonicalText @?= "🧭 Serving HTML tail"
+            pinned.deepLink @?= first.viewerUrl
+            pinned.isCurrent @?= False
+            call (sourceRequest (Just first.sequence) (Just secondToken)) >>= assertProblem "revision_digest_mismatch"
+            call (sourceRequest (Just 999) Nothing) >>= assertProblem "revision_unavailable"
+            call (api.discussionSource owner Nothing (reference <> "-other") Nothing Nothing) >>= assertProblem "reference_unresolved"
+            call (hiddenApi.discussionSource owner Nothing reference Nothing Nothing) >>= assertProblem "reference_unresolved"
+            call (api.discussionSource member (Just "member-proof") reference (Just first.sequence) Nothing) >>= assertProblem "reference_unresolved"
+            call (api.discussionSource member (Just "member-proof") reference (Just 999) Nothing) >>= assertProblem "reference_unresolved"
+            call (api.discussionSource Nothing Nothing reference Nothing Nothing) >>= assertProblem "invalid_credentials"
+            let quote = PassageQuote "Serving HTML" (Just "🧭 ") (Just " tail")
+                originalPosition = PassagePosition 2 14
+                selectorAt = PassageSelector pinned.canonicalTextVersion
+                selector = selectorAt originalPosition quote Nothing
+                captureWith = PassageCapture pinned.revision
+                capture = captureWith selector
+                validate = api.validatePassage owner Nothing reference
+            attachment <- call (validate capture) >>= success
+            attachment @?= ValidatedPassage reference pinned.revision selector (PassageSnapshot "Report" "Serving HTML" "🧭 " " tail")
+            call (validate (captureWith (selectorAt (PassagePosition 3 15) quote Nothing))) >>= assertProblem "selector_revision_mismatch"
+            call (validate (captureWith (selectorAt originalPosition (PassageQuote "Serving HTML" (Just "🧭 ") (Just " wrong")) Nothing))) >>= assertProblem "selector_revision_mismatch"
+            call (validate (captureWith (PassageSelector "unknown" originalPosition quote Nothing))) >>= assertProblem "selector_malformed"
+            call (validate (captureWith (selectorAt originalPosition quote (Just "unsupported")))) >>= assertProblem "selector_unsupported"
+            call (validate (PassageCapture (DiscussionRevision first.sequence secondToken) selector)) >>= assertProblem "selector_revision_mismatch"
+            call (api.validatePassage Nothing Nothing reference capture) >>= assertProblem "invalid_credentials"
+            call (api.resolvePassage Nothing Nothing reference attachment) >>= assertProblem "invalid_credentials"
+            let resolveAsOwner = api.resolvePassage owner Nothing reference attachment
+            moved <- call resolveAsOwner >>= success
+            moved @?= PassageResolution attachment latest.revision Relocated (Just (PassagePosition 4 16)) Nothing Quote
+            writeIORef associationOutage True
+            call (sourceRequest Nothing Nothing) >>= assertProblem "reference_unavailable"
+            writeIORef associationOutage False
             call (api.revision first.revision member (Just "member-proof")) >>= assertProblem "permission_denied"
             call (api.viewGrant first.revision member (Just "member-proof")) >>= assertProblem "permission_denied"
             call (api.history member (Just "member-proof")) >>= assertProblem "permission_denied"
@@ -177,6 +232,13 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
             assertBool "grant binds the per-publication content origin" $ (Grant.publicationOrigin domain publication <> "/~g/") `Text.isPrefixOf` grantedView.url
             directView <- call (api.viewGrant first.revision member Nothing) >>= success
             assertBool "direct viewer uses the publication content origin" $ (Grant.publicationOrigin domain publication <> "/~g/") `Text.isPrefixOf` directView.url
+            let memberSource = api.discussionSource member (Just "member-proof") reference
+            _ <- call (memberSource Nothing Nothing) >>= success
+            _ <- call (api.setRole owner Nothing (Just "revoke-team") (RoleRequest "team" Viewer False)) >>= success
+            call (memberSource Nothing Nothing) >>= assertProblem "reference_unresolved"
+            call (api.validatePassage member (Just "member-proof") reference capture) >>= assertProblem "reference_unresolved"
+            call (api.resolvePassage member (Just "member-proof") reference attachment) >>= assertProblem "reference_unresolved"
+            _ <- call (api.setRole owner Nothing (Just "restore-team") (RoleRequest "team" Viewer True)) >>= success
             stale <- call (api.setCurrent owner (Just "owner-proof") (Just "rollback") (MoveCurrent first.revision (Just (CurrentPrecondition (Just first.revision)))))
             case stale of
               Conflict problem -> problem.actualCurrent @?= Just second.revision
@@ -184,6 +246,8 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
             _ <- call (api.setCurrent owner (Just "owner-proof") (Just "rollback") (MoveCurrent first.revision (Just (CurrentPrecondition (Just second.revision))))) >>= success
             current <- call (api.current member (Just "member-proof")) >>= success
             current.revision @?= first.revision
+            unchanged <- call resolveAsOwner >>= success
+            unchanged @?= PassageResolution attachment pinned.revision Unchanged (Just selector.position) Nothing Revision
 
             _ <- runStore (rebuildPublicationProjection publication) >>= requireRight >>= requireRight
             revisions <- call (api.history author Nothing) >>= success
@@ -198,6 +262,21 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
             _ <- call (api.detail member (Just "member-proof")) >>= success
             call (api.viewGrant first.revision member (Just "member-proof")) >>= assertProblem "authorization_unavailable"
             writeIORef outage False
+            _ <- call (api.withdraw second.revision member Nothing (Just "withdraw-second") (WithdrawRequest "Superseded" Nothing)) >>= success
+            call (memberSource (Just second.sequence) (Just secondToken)) >>= assertProblem "revision_withdrawn"
+            surviving <- call (memberSource Nothing Nothing) >>= success
+            surviving.revision @?= DiscussionRevision first.sequence firstToken
+            let resolveAsMember = api.resolvePassage member (Just "member-proof") reference attachment
+            third <- publishPage (Just "third") "<p>Serving HTML / Serving HTML</p>" (Just (CurrentPrecondition (Just first.revision)))
+            ambiguous <- call resolveAsMember >>= success
+            ambiguous @?= PassageResolution attachment (DiscussionRevision third.sequence ("sha256:" <> third.digest)) Ambiguous Nothing (Just [PassagePosition 0 12, PassagePosition 15 27]) QuoteContext
+            _ <- call (api.withdraw first.revision member Nothing (Just "withdraw-original") (WithdrawRequest "Superseded" Nothing)) >>= success
+            call (memberSource (Just first.sequence) (Just firstToken)) >>= assertProblem "revision_withdrawn"
+            call resolveAsMember >>= (@?= Success ambiguous)
+            call (api.validatePassage member Nothing reference capture) >>= assertProblem "revision_unavailable"
+            fourth <- publishPage (Just "fourth") "<p>No selection</p>" (Just (CurrentPrecondition (Just third.revision)))
+            orphaned <- call resolveAsMember >>= success
+            orphaned @?= PassageResolution attachment (DiscussionRevision fourth.sequence ("sha256:" <> fourth.digest)) Orphaned Nothing Nothing Quote
             exerciseCli port $ \published -> do
               identifier <- requireRight (KindID.parseText @"pub" published.publication)
               atomicModifyIORef' roles (\grants -> (Map.adjust ((Auth.AgentSubject "operator", Auth.Manager) :) identifier grants, ()))

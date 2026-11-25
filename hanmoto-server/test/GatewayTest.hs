@@ -70,7 +70,7 @@ gatewayChecks = withFixture $ \fixture -> do
   redirect <- check status303 methodGet host (path token "")
   lookup hLocation redirect.simpleHeaders @?= Just (path token "guide/index.html")
   served <- check status200 methodGet host (path token "guide/index.html")
-  lookup hContentType served.simpleHeaders @?= Just "text/html"
+  lookup hContentType served.simpleHeaders @?= Just "text/html; charset=utf-8"
   lookup "Cross-Origin-Resource-Policy" served.simpleHeaders @?= Just "same-site"
   assertBool "entry has the author bytes" ("Serving   HTML" `Bytes.isInfixOf` Lazy.toStrict served.simpleBody)
   assertBool "selection bridge is injected" ("hanmoto.selection.connect.v1" `Bytes.isInfixOf` Lazy.toStrict served.simpleBody)
@@ -152,10 +152,19 @@ exerciseBrowser script = withFixture $ \fixture -> do
                 _ -> serveViewer domain (memberApi domain) inbound'
           modifyMVar_ active (const (pure (Just serve)))
           (token, claims) <- requireRight (mintGrant fixture.active domain instant 600 fixture.publication fixture.revision (PrincipalGrant "browser"))
+          (next, nextClaims) <- requireRight (mintGrant fixture.active domain instant 600 fixture.publication fixture.nextRevision (PrincipalGrant "browser"))
           (second, other) <- requireRight (mintGrant fixture.active domain instant 600 fixture.otherPublication fixture.otherRevision (PrincipalGrant "browser"))
           respond $
             responseLBS status200 [(hContentType, "application/json")] $
-              encode (object ["entry" .= grantUrl token claims, "other" .= grantUrl second other, "publication" .= publication, "revision" .= revision])
+              encode $
+                object
+                  [ "entry" .= grantUrl token claims,
+                    "nextEntry" .= grantUrl next nextClaims,
+                    "nextRevision" .= revisionIdText fixture.nextRevision,
+                    "other" .= grantUrl second other,
+                    "publication" .= publication,
+                    "revision" .= revision
+                  ]
         [".fixture", "revoke-member"] -> do
           writeIORef revoked True
           respond (responseLBS status204 [] "")
@@ -177,6 +186,7 @@ data Fixture = Fixture
     writer :: !ObjectWriter,
     publication :: !PublicationId,
     revision :: !RevisionId,
+    nextRevision :: !RevisionId,
     otherPublication :: !PublicationId,
     otherRevision :: !RevisionId,
     generation :: !Generation,
@@ -189,6 +199,7 @@ withFixture action = withSystemTempDirectory "hanmoto-gateway" $ \root -> do
   let writer = filesystemWriter root
   publication <- KindID.genKindID @"pub"
   revision <- newRevisionId
+  nextRevision <- newRevisionId
   other <- KindID.genKindID @"pub"
   otherRevision <- newRevisionId
   active <- requireRight (newSigner "active" (Bytes.replicate 32 8))
@@ -199,11 +210,14 @@ withFixture action = withSystemTempDirectory "hanmoto-gateway" $ \root -> do
   index <- requireJust (relativePath "guide/index.html")
   manifest <- requireRight (makeManifest defaultManifestLimits (Just index) entries)
   stored <- writeManifest writer 50_000 publication revision manifest >>= requireRight
+  nextEntry <- writeAsset writer ("guide/index.html", "text/html", "<p id=quote>New revision</p>")
+  nextManifest <- requireRight (makeManifest defaultManifestLimits (Just index) [nextEntry])
+  _ <- writeManifest writer 50_000 publication nextRevision nextManifest >>= requireRight
   _ <- writeManifest writer 50_000 other otherRevision manifest >>= requireRight
-  action (Fixture (filesystemReader root) writer publication revision other otherRevision stored.generation active previous)
+  action (Fixture (filesystemReader root) writer publication revision nextRevision other otherRevision stored.generation active previous)
 
 entryHtml :: ByteString
-entryHtml = "<!doctype html><html><head><link rel=stylesheet href=style.css><script src=page.js defer></script></head><body><p id=quote>Serving   HTML</p></body></html>"
+entryHtml = encodeUtf8 "<!doctype html><html><head><link rel=stylesheet href=style.css><script src=page.js defer></script></head><body><p>🧭 <span hidden>secret</span><span id=quote>Serving   HTML</span> tail</p></body></html>"
 
 stylesheet :: ByteString
 stylesheet = "@font-face { font-family: Fixture; src: url(fixture.woff2) format('woff2'); } p { color: rgb(14, 82, 169); font-family: Fixture, sans-serif; }"

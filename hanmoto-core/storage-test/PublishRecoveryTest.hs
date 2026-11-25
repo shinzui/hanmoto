@@ -72,6 +72,9 @@ main = withHanmotoSuite $ \fixture ->
               locateQuote observed 4 "sun" "The " " rises." @?= QuoteFound 4
               locateQuote observed 0 "sun" "The " " rises." @?= QuoteMoved 4
               locateQuote observed 0 "secret" "" "" @?= QuoteMissing
+              locateQuote (CanonicalText "aaaa" []) 0 "aa" "" "" @?= QuoteAmbiguous [0, 1, 2]
+              locateQuote (CanonicalText "a sun, the sun." []) 2 "sun" "the " "." @?= QuoteContext 11
+              locateQuote (CanonicalText "a sun, the sun." []) 2 "sun" "missing" "" @?= QuoteAmbiguous [2, 11]
               assertBool "canonical offsets have DOM mappings" (not (null observed.spans))
 
               duplicate <- twice =<< second (prepareRevision publisher publication actor (key "duplicate") manifest)

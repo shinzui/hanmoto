@@ -289,7 +289,25 @@ def exercise_shares(server, gateway, en_port, en_key, connection, reports, sourc
     internal = create("--follow-current")
     old_revision = request(server, "GET", reports[1] + "/current", token=owner)["revision"]
     assert b"Revision 1" in guest(pinned["url"])
-    content(guest(follow["url"]))
+    guest_grant = content(guest(follow["url"]))
+    discussion_source = reports[1] + "/discussion-source"
+    reference = urllib.parse.urlencode({"canonicalRef": "mori://fixture/project/publications/report"})
+    selection = {
+        "revision": {"number": 1, "token": "sha256:" + "0" * 64},
+        "selector": {
+            "canonicalTextVersion": "hanmoto-canonical-text/1",
+            "position": {"start": 0, "end": 7},
+            "quote": {"exact": "Machine"},
+        },
+    }
+    denied = request(server, "GET", discussion_source + "?" + reference, expected=401)
+    assert denied["code"] == "invalid_credentials"
+    denied = request(server, "POST", discussion_source + "/validate-passage?" + reference,
+                     token=guest_grant.path.split("/")[2], data=selection, expected=401)
+    assert denied["code"] == "invalid_credentials"
+    malformed = request(server, "POST", discussion_source + "/validate-passage?" + reference,
+                        token=owner, data={"revision": selection["revision"], "selector": {}}, expected=400)
+    assert malformed["code"] == "selector_malformed"
     request(server, "POST", reports[1] + "/shares", token=agent, headers={"Idempotency-Key": "denied"},
             data={"audience": "External"}, expected=403)
     request(server, "POST", reports[1] + "/shares", token=owner, headers={"Idempotency-Key": "conflict"},
