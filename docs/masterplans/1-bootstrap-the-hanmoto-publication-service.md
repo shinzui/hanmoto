@@ -21,6 +21,11 @@ provenance:
       at: 2026-11-25T03:59:28Z
       mode: "implement"
       note: "Begin implementation and reconcile the registry with verified milestones"
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-25T13:09:40Z
+      mode: "update"
+      note: "Define standalone acceptance with Shomei and En and scope Kikan dependencies to its integration."
 ---
 
 # Bootstrap the Hanmoto publication service
@@ -32,7 +37,7 @@ If durable project context changes, update or create ADRs in docs/adr/ in the sa
 
 ## Vision & Scope
 
-Hanmoto lets a person or agent publish an HTML file or directory, share a stable viewer URL, pin or roll back a revision, and give a guest revocable access to one page. An authorized reader loads the authored HTML on an isolated origin. The service owns publication history and storage. Shomei, Meibo and En supply identity and authority, Mori supplies optional project resolution, and Nagare provisions the deployment. The [initial specification](../initial-spec.md) is the release contract. The first runnable checkpoint is a local service with migrated PostgreSQL. The final checkpoint is a real agent publish and a real guest visit.
+Hanmoto lets a person or agent publish an HTML file or directory, share a stable viewer URL, pin or roll back a revision, and give a guest revocable access to one page. An authorized reader loads the authored HTML on an isolated origin. The service owns publication history and storage. Shomei, Meibo and En supply identity and authority, Mori supplies optional project resolution, and Nagare provisions the deployment. The [initial specification](../initial-spec.md) is the release contract. The first runnable checkpoint is a local service with migrated PostgreSQL. Standalone acceptance proves real publishing, viewing and sharing with Shomei and En. The Kikan integration adds its front door, member viewer, Meibo directory and portfolio use cases.
 
 The bootstrap includes the text map and selection protocol that future discussion needs. Commenting, a site builder, collaborative editing, custom domains per publication, sign-in invitations, retention policy and search remain future work. Optional presence and analytics are outside this release.
 
@@ -50,15 +55,15 @@ Hanmoto has no local ADR or registered ADR bundle at creation. The relevant port
 | 2 | Model publication manifests and revision history | [docs/plans/2-model-publication-manifests-and-revision-history.md](../plans/2-model-publication-manifests-and-revision-history.md) | EP-1 | None | Complete |
 | 3 | Publish verified revisions with local storage and Unkai | [docs/plans/3-publish-verified-revisions-with-local-storage-and-unkai.md](../plans/3-publish-verified-revisions-with-local-storage-and-unkai.md) | EP-2 M1 to start. EP-2 complete for M2 | None | Complete |
 | 4 | Authorize management commands and ship the publishing CLI | [docs/plans/4-authorize-management-commands-and-ship-the-publishing-cli.md](../plans/4-authorize-management-commands-and-ship-the-publishing-cli.md) | EP-3 M2 | None | In Progress |
-| 5 | Serve isolated revisions and revocable guest links | [docs/plans/5-serve-isolated-revisions-and-revocable-guest-links.md](../plans/5-serve-isolated-revisions-and-revocable-guest-links.md) | EP-4 M1 to start. EP-4 complete for M2 | None | In Progress |
+| 5 | Serve isolated revisions and revocable guest links | [docs/plans/5-serve-isolated-revisions-and-revocable-guest-links.md](../plans/5-serve-isolated-revisions-and-revocable-guest-links.md) | EP-4 M1 to start. EP-4 standalone management binding for M2 | None | In Progress |
 | 6 | Associate Mori projects and deliver publication events | [docs/plans/6-associate-mori-projects-and-deliver-publication-events.md](../plans/6-associate-mori-projects-and-deliver-publication-events.md) | EP-4 to start. EP-5 M2 for event coverage in M2 | None | Not Started |
-| 7 | Deploy Hanmoto and prove the publication use cases | [docs/plans/7-deploy-hanmoto-and-prove-the-publication-use-cases.md](../plans/7-deploy-hanmoto-and-prove-the-publication-use-cases.md) | EP-3, EP-4, EP-5, EP-6 | None | Not Started |
+| 7 | Deploy Hanmoto and prove the publication use cases | [docs/plans/7-deploy-hanmoto-and-prove-the-publication-use-cases.md](../plans/7-deploy-hanmoto-and-prove-the-publication-use-cases.md) | EP-3, EP-4 and EP-5 standalone work for standalone acceptance. EP-6 and Kikan integration for portfolio acceptance | None | Not Started |
 
 ## Dependency Graph
 
 EP-1 provides the reproducible shell, six packages and migrated test database. EP-2 M1 fixes canonical identity and byte fixtures. At that point EP-2 M2 (revision decisions) and EP-3 M1 (storage conformance) can proceed independently. Both feed EP-3 M2, where PostgreSQL and the filesystem first publish and recover a revision together.
 
-After EP-3 M2, EP-3 M3 can finish the Unkai adapter while EP-4 M1 exercises the management path over local storage. EP-5 M1 needs EP-4 M1’s authorized revision lookup. It can overlap EP-4 M2’s CLI work. EP-5 M2 extends the completed CLI. EP-6 M1 starts after EP-4 completes, with stable CLI and project authorization seams. EP-6 M2 exercises real share facts once EP-5 M2 is accepted. EP-7 packages the resulting implementations and verifies them together. An unresolved provider capability blocks its live gate, independently of local test results.
+After EP-3 M2, EP-3 M3 can finish the Unkai adapter while EP-4 M1 exercises the management path over local storage. EP-5 M1 needs EP-4 M1’s authorized revision lookup. It can overlap EP-4 M2’s CLI work. EP-5 M2 extends the CLI after standalone Shomei and En management is accepted. EP-6 M1 starts after EP-4 completes, with stable CLI and project authorization seams. EP-6 M2 exercises real share facts once EP-5 M2 is accepted. EP-7 packages the resulting implementations and verifies them together. An unresolved provider capability blocks its live gate, independently of local test results.
 
 ## Integration Points
 
@@ -78,7 +83,7 @@ Carry durable decisions into docs/adr/ during implementation. EP-2 owns identity
 
 EP-1 through EP-3 are complete. The service boots on migrated PostgreSQL. Publication commands use a replayable stream with version-checked projections and operation receipts. Tests cover local publish recovery and the Unkai object and signing requests. Live dependencies include mori://shinzui/kikan-en/okf/improvement-requests/concepts/IR-6, mori://shinzui/mori/okf/improvement-requests/concepts/IR-74 and mori://shinzui/nagare/okf/improvement-requests/concepts/IR-55. Completion requires the §13 evidence for mori://shinzui/kikan/okf/use-cases/concepts/UC-42 and mori://shinzui/kikan/okf/use-cases/concepts/UC-43.
 
-EP-4 has local HTTP and CLI evidence. The management executable still needs the publication authority contract and accountable-owner read. EP-5 M1 has signed gateway and Chromium evidence. Guest links and the Mori and event integrations depend on EP-4 completion. Deployment still requires the provider releases and live §13 evidence.
+EP-4 has local HTTP and CLI evidence. Standalone management still needs its Shomei and En bindings, and EP-5 M1 has signed gateway and Chromium evidence from a fixture shell. The Kikan integration additionally needs the Kikan-En proof contract, the Meibo accountable-owner read in mori://shinzui/meibo/okf/improvement-requests/concepts/IR-3 and the member viewer in mori://shinzui/kikan/okf/improvement-requests/concepts/IR-18. IR-18 gates the composed Kikan run only.
 
 ## Surprises & Discoveries
 

@@ -17,6 +17,11 @@ provenance:
       at: 2026-11-25T05:38:33Z
       mode: "implement"
       note: "Implement locally signed revision grants and the isolated gateway"
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-25T13:09:40Z
+      mode: "update"
+      note: "Define standalone acceptance with Shomei and En and scope Kikan dependencies to its integration."
 ---
 
 # Serve isolated revisions and revocable guest links
@@ -34,6 +39,7 @@ A member can open one authorized revision and a guest can open an expiring link 
 ## Progress
 
 - [x] M1. A locally signed grant loads exactly one revision through a read-only gateway and passes Chromium isolation checks.
+- [ ] The standalone Hanmoto viewer opens authorized revisions and refreshes grants through the direct management API.
 - [ ] M2. Pinned and follow-current guest links enforce audience, expiry, revocation and lifecycle bounds through the real gateway.
 
 ## Surprises & Discoveries
@@ -48,7 +54,7 @@ Chromium blocked same-site CORP on scripts and styles loaded by the opaque sandb
 
 Local HTTP tests cover host and revision binding, expiry, key overlap and retirement, undeclared paths, security headers, author-byte digest stability and withdrawal at the cache boundary. Chromium loads relative scripts, styles and fonts across the fixture TLS domains. The browser checks block shell-cookie and application API access, cross-publication DOM access, local storage, popups and untrusted parent framing. The selection bridge returns the normalized quote only through the bound frame channel. Reloads demonstrate withdrawal and the expiry signal.
 
-The separate `hanmoto-gateway` executable takes `HANMOTO_CONTENT_DOMAIN`, `HANMOTO_SHELL_ORIGINS` and `HANMOTO_VIEW_VERIFY_KEYS_FILE`. The key file is an array of `[key ID, unpadded base64url public key]` pairs for the active and optional previous key. Choose `HANMOTO_GATEWAY_FS_ROOT` or `HANMOTO_GATEWAY_BUCKET`. EP-7 supplies production TLS, origins and credentials. Guest links wait for the released management authority contract under EP-4.
+The separate `hanmoto-gateway` executable takes `HANMOTO_CONTENT_DOMAIN`, `HANMOTO_SHELL_ORIGINS` and `HANMOTO_VIEW_VERIFY_KEYS_FILE`. The key file is an array of `[key ID, unpadded base64url public key]` pairs for the active and optional previous key. Choose `HANMOTO_GATEWAY_FS_ROOT` or `HANMOTO_GATEWAY_BUCKET`. EP-7 supplies production TLS, origins and credentials. Guest links wait for the standalone Shomei and En management bindings under EP-4. The Kikan member viewer is tracked by mori://shinzui/kikan/okf/improvement-requests/concepts/IR-18.
 
 ## Context and Orientation
 
@@ -58,9 +64,9 @@ Start with the authorized actor and revision lookup accepted at [docs/plans/4-au
 
 M1. Add principal grant issuance to the API after the target-revision En check. Sign Ed25519 claims for publication, revision, subject, exact content origin, key ID and expiry, default ten minutes. Give the gateway only the active/previous verification keys, allowed shell origins, bounded cache settings and read-only storage credentials. Provide a dedicated hanmoto-gateway executable with its own boot path. Resolve /~g/<grant>/<file-path> against the request host and verified manifest. Use HTTPS, per-publication subdomains on a separate registrable domain, and reject malformed or undeclared paths. Enforce the <=30 second manifest cache including cached blobs and revalidation paths. Bound browser freshness by both withdrawal and grant expiry and test reloads. Never promise to retract bytes already delivered. Stream the declared type. Apply the §6.3 headers on success, denial, expiry and errors, including the explicit CSP, Permissions-Policy and private caching rules. Protect direct top-level loads as well as framed pages. Keep grants and share URLs out of access logs and referrers.
 
-Integrate with the member shell contract owned by mori://shinzui/kikan. Exercise sandbox allow-scripts on a separate domain, with external network, forms, popups, top navigation and same-origin privileges disabled by default. Validate actual relative scripts/styles/fonts under opaque iframe origins and restrictive resource headers. Record effective CSP, sandbox/PSL choices and necessary compatibility decisions in a local ADR. Use an expiry page/refresh exchange that requires the shell to reauthorize. Establish the §10 selection bridge protocol against the canonical text fixture, verifying sender window and trusted origins in both directions. Address opaque sandbox origins explicitly, for example with a shell-initiated, per-frame channel carrying no credentials. Treat bridge messages as untrusted selections. Injected bridge bytes must leave the revision digest stable. Discussion UI is later work.
+Deliver a Hanmoto-owned viewer for standalone readers. The Kikan member shell consumes the same grant and isolation contract through mori://shinzui/kikan/okf/improvement-requests/concepts/IR-18. Exercise sandbox allow-scripts on a separate domain, with external network, forms, popups, top navigation and same-origin privileges disabled by default. Validate actual relative scripts/styles/fonts under opaque iframe origins and restrictive resource headers. Record effective CSP, sandbox/PSL choices and necessary compatibility decisions in a local ADR. Use an expiry page/refresh exchange that requires the shell to reauthorize. Establish the §10 selection bridge protocol against the canonical text fixture, verifying sender window and trusted origins in both directions. Address opaque sandbox origins explicitly, for example with a shell-initiated, per-frame channel carrying no credentials. Treat bridge messages as untrusted selections. Injected bridge bytes must leave the revision digest stable. Discussion UI is later work.
 
-M2. After [docs/plans/4-authorize-management-commands-and-ship-the-publishing-cli.md](4-authorize-management-commands-and-ship-the-publishing-cli.md) completes, implement share create/revoke, hash lookup and guest shell in the management workload. Mint 256 random bits, show base64url token once and store only SHA-256. Keep raw tokens out of events, logs and operation receipts. Resolve ambiguous creation retries through the identified share or an explicit revoke/reissue flow. Require can_share_internal or can_share_external as appropriate. Bind issuer, audience, scope, note and expiry, default 7 days and maximum 90 days, configurable. Pin by default. Explicitly following current selects a concrete revision at redemption. Report active external follow-current links when publishing. Rate-limit /s/<token>, verify hash, lifecycle, expiry and the En decision for share_link:<id> before signing. Guest shell shows title/revision, no listing/history and no comments. Expose hanmoto share via the typed client. Cover archiving, withdrawal, erasure, expiry, bounded open-page revocation and key rotation. State revocation bounds in the UI.
+M2. After the standalone management bindings in [docs/plans/4-authorize-management-commands-and-ship-the-publishing-cli.md](4-authorize-management-commands-and-ship-the-publishing-cli.md) are accepted, implement share create/revoke, hash lookup and guest shell in the management workload. Mint 256 random bits, show base64url token once and store only SHA-256. Keep raw tokens out of events, logs and operation receipts. Resolve ambiguous creation retries through the identified share or an explicit revoke/reissue flow. Require can_share_internal or can_share_external as appropriate. Bind issuer, audience, scope, note and expiry, default 7 days and maximum 90 days, configurable. Pin by default. Explicitly following current selects a concrete revision at redemption. Report active external follow-current links when publishing. Rate-limit /s/<token>, verify hash, lifecycle, expiry and the En decision for share_link:<id> before signing. Guest shell shows title/revision, no listing/history and no comments. Expose hanmoto share via the typed client. Cover archiving, withdrawal, erasure, expiry, bounded open-page revocation and key rotation. State revocation bounds in the UI.
 
 ## Concrete Steps
 

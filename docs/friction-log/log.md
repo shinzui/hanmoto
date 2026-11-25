@@ -2,6 +2,12 @@
 
 ## 2026-11-25
 
+* **Update**: FRIC-6 promoted: Filed the owner-side request for a typed, authorized accountable-owner read.
+
+
+* **Update**: FRIC-5 promoted: Amended the owner request with the publication proof, typed decisions, and relationship write contract required by management.
+
+
 * **Update**: FRIC-8 accepted: Adopt the narrow asset response policy defined by ADR 006 and verified by the Chromium, font and expiry acceptance checks.
 
 

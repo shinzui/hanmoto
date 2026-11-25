@@ -6,7 +6,7 @@ generated:
   by: "codex-cli/gpt-6.2-sol"
   at: "2026-11-25T05:33:17Z"
 frictionId: FRIC-5
-status: logged
+status: "promoted"
 impact: blocked
 kind: interface
 origin: "mori://shinzui/hanmoto"
@@ -15,6 +15,11 @@ affectedVersion: "unreleased"
 plan: "docs/plans/4-authorize-management-commands-and-ship-the-publishing-cli.md"
 tags:
   - "authorization"
+promotedTo: "mori://shinzui/kikan-en/okf/improvement-requests/concepts/IR-6"
+amended:
+  - by: "codex-cli/gpt-6.2-sol"
+    at: "2026-11-25T06:07:31Z"
+    change: "Amended the owner request with the publication proof, typed decisions, and relationship write contract required by management."
 ---
 # Kikan-En has no released Hanmoto publication authorization contract
 

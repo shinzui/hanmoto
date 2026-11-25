@@ -81,10 +81,15 @@ permissioned pages, which is a different granularity from a site.
 
 ## Status
 
+Hanmoto is a standalone service. People and agents use its API and CLI with Shomei
+identity and En decisions. Kikan adds a front door and member viewer, and supplies
+directory-backed principals and agent ownership through Meibo.
+
 The local service has PostgreSQL-backed revision history, verified filesystem and GCS
 storage adapters, management HTTP and CLI acceptance tests, and a signed content gateway
-with Chromium isolation tests. Live management depends
-on the publication authorization contract and accountable-owner lookup. The
+with Chromium isolation tests. Standalone live management still needs its Shomei and En
+bindings. The Kikan integration also needs its publication proof contract and Meibo
+accountable-owner lookup. The
 [bootstrap MasterPlan](docs/masterplans/1-bootstrap-the-hanmoto-publication-service.md)
 tracks the publication and deployment milestones for the [initial specification](docs/initial-spec.md).
 

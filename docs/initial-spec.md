@@ -51,6 +51,10 @@ The initial release covers:
 - Optional association with a Mori project, and Mori URIs for associated publications.
 - A CLI and API that agents call directly.
 
+Hanmoto supports standalone publishing, revision management, viewing and sharing. Shomei
+provides identity and En provides authorization for this deployment. The Kikan deployment
+adds the front door, member viewer and Meibo directory integration.
+
 Later or separate work: Danwa discussion on publications (§10, designed for now, delivered later),
 collaborative editing, a page builder or templates, server-side code execution, custom domains per
 publication, passcode-protected or sign-in-required guest links, and full-text search across
@@ -65,8 +69,9 @@ see which revision.
 |---|---|
 | `mori://shinzui/hanmoto` | Publications, revisions, manifests, current pointer, labels, withdrawal, share links, view grants, revision bytes, content serving, publication events |
 | `mori://shinzui/shomei` | Authentication of people and agents, sessions, machine and delegation tokens |
-| `mori://shinzui/meibo` | Canonical principals, teams, and the accountable owner of each agent |
-| `mori://shinzui/en` and `mori://shinzui/kikan-en` | Authorization decisions and the relationship schema Hanmoto's objects join |
+| `mori://shinzui/meibo` | Canonical principals, teams, and accountable agent ownership in the Kikan integration |
+| `mori://shinzui/en` | Authorization decisions over the publication schema loaded by the deployment |
+| `mori://shinzui/kikan-en` | Publication relationships and forwarded proofs in the Kikan deployment |
 | `mori://shinzui/mori` | Projects, project identity and aliases, the Mori URI grammar and its resolution |
 | `mori://shinzui/nagare` | Buckets, IAM and workload identity, content domains and TLS, signing-key custody and rotation, workloads |
 | `mori://shinzui/danwa` | Conversations about a publication, when §10 is delivered |
@@ -86,7 +91,7 @@ preview deployments. Hanmoto is not a site builder and does not run publication 
 ## 3. Domain model
 
 **Publication.** Stable identity `pub_<typeid>`. Carries title, optional description, lifecycle
-state, the accountable owner (a Meibo principal), the current revision, labels, and an optional
+state, the accountable owner (an En subject), the current revision, labels, and an optional
 Mori project association with a slug unique within that project. A publication with no current
 revision is a draft and serves nothing.
 
@@ -180,12 +185,12 @@ with the viewer's authority.
 ### 6.1 Origins
 
 - **Content origin.** Revision bytes are served only from a dedicated content domain that is a
-  separate registrable domain from every Kikan application domain, with one subdomain per
-  publication: `https://<pub-key>.<content-domain>/`. Kikan and Shomei cookies are never sent there.
+  separate registrable domain from the application and identity domains, with one subdomain per
+  publication: `https://<pub-key>.<content-domain>/`. Application and Shomei cookies are never sent there.
   Each publication gets its own browser origin, so its storage, service workers, and scripts are
   separate from every other publication's.
-- **Viewer shell.** Readers open a publication in a shell page on the application side: in the
-  Kikan UI for organization members, and on Hanmoto's own share host for guests. The shell embeds
+- **Viewer shell.** Standalone readers use the Hanmoto viewer. Kikan members can use the Kikan
+  viewer, and guests use Hanmoto's share host. The shell embeds
   the revision in an iframe sandboxed with `allow-scripts` and, by default, without
   `allow-same-origin`, `allow-top-navigation`, or `allow-forms`. The shell shows the title, the
   revision, whether it is current, and, later, discussion (§10). "Open full screen" navigates to the
@@ -239,9 +244,9 @@ Two kinds of signing exist and both are Nagare-managed:
 
 ### 7.1 Roles and permissions
 
-Hanmoto adds a publication object to Kikan's relationship schema, requested as
-`mori://shinzui/kikan-en/okf/improvement-requests/concepts/IR-6`. Final names belong to `mori://shinzui/kikan-en`; the
-provisional shape is:
+Hanmoto uses a publication schema in its configured En deployment. The Kikan integration
+adopts it in Kikan-En's relationship schema as requested in
+`mori://shinzui/kikan-en/okf/improvement-requests/concepts/IR-6`. The provisional shape is:
 
 | Relation | Grants |
 |---|---|
@@ -257,18 +262,19 @@ The permissions Hanmoto checks are `can_view`, `can_view_history`, `can_publish`
 detail reads use `check`; listings use `lookup`, so a list never reveals publications the caller
 cannot see, nor how many are hidden.
 
-Hanmoto's management API sits behind the Kikan GraphQL front door and accepts its forwarded
-authorization context, as `mori://shinzui/kikan/docs/architecture-atlas` describes in
-`serving-architecture.md`. It also accepts direct Shomei machine and delegation tokens, so agents
-and the CLI can publish without the UI. Content serving is a deliberate second path: the gateway
-answers only to view grants (§6.2), which the API mints after the same En check.
+The management API accepts Shomei credentials directly from people and agents and asks its
+configured En service for authorization. The Kikan GraphQL front door can forward Shomei
+identity with a scoped En proof under `mori://shinzui/kikan/docs/architecture-atlas`. The Kikan
+member viewer is tracked by `mori://shinzui/kikan/okf/improvement-requests/concepts/IR-18`.
+The gateway serves content only under view grants minted by Hanmoto after an En check (§6.2).
 
 ### 7.2 Agents as publishers
 
-An agent authenticates with a Shomei machine or delegation token and is resolved to its Meibo
-principal. When an agent creates a publication, the accountable owner recorded in Meibo becomes
-`owner` and the agent becomes `editor`. A publication therefore never depends on an agent that is
-later retired or killed. Each revision records the agent principal and session that published it.
+An agent authenticates with a Shomei machine or delegation token. In a standalone deployment,
+the configured En provisioning policy determines the initial owner from authorized subjects.
+In Kikan, the verified identity maps to a Meibo principal, the accountable owner recorded in
+Meibo becomes `owner`, and the agent becomes `editor`. Each revision records the agent principal
+and session that published it.
 An agent may associate a publication with a Mori project only if it is authorized to publish into
 that project.
 
@@ -438,6 +444,7 @@ Decisions implementation must settle:
 | Atomicity | A failed upload or digest mismatch leaves no event, no manifest, and no visible revision |
 | Isolation | A page's script cannot read Kikan or Shomei cookies, another publication's storage, or call Hanmoto's API as the viewer; the security headers are present on every response |
 | Authorization | A viewer without `can_view` gets a denial that does not reveal the title; listings omit unauthorized publications without hidden counts |
+| Standalone | A person and agent publish and view through Hanmoto with Shomei and En. Hanmoto serves its own viewer and guest link flows with the Kikan components absent |
 | Agent publish | An agent publishes with a machine token; the accountable owner becomes owner; revisions record the agent and session |
 | Guest link | A pinned link shows only its revision; it expires; revocation stops new visits immediately and open pages within one grant lifetime; unknown and revoked tokens look the same |
 | Withdrawal | A withdrawn revision stops serving within the manifest cache lifetime; bytes no other revision references are deleted; links to it stop working |

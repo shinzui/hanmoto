@@ -141,6 +141,8 @@ main = withHanmotoSuite $ \fixture ->
             call (api.detail member (Just "forged")) >>= assertProblem "invalid_credentials"
             details <- call (api.detail member (Just "member-proof")) >>= success
             details.title @?= "Report"
+            call (api.detail member Nothing) >>= (@?= Success details)
+            call (hiddenApi.detail member Nothing) >>= assertProblem "permission_denied"
             call (hiddenApi.detail member (Just "member-proof")) >>= assertProblem "permission_denied"
             page <- call (serviceClient.management.list member (Just "member-proof") Nothing (Just 1)) >>= success
             map (.publication) page.items @?= [KindID.toText publication]
@@ -158,6 +160,8 @@ main = withHanmotoSuite $ \fixture ->
             labelled.agentSession @?= Just "agent-session"
             grantedView <- call (api.viewGrant first.revision member (Just "member-proof")) >>= success
             assertBool "grant binds the per-publication content origin" $ (Grant.publicationOrigin domain publication <> "/~g/") `Text.isPrefixOf` grantedView.url
+            directView <- call (api.viewGrant first.revision member Nothing) >>= success
+            assertBool "direct viewer uses the publication content origin" $ (Grant.publicationOrigin domain publication <> "/~g/") `Text.isPrefixOf` directView.url
             stale <- call (api.setCurrent owner (Just "owner-proof") (Just "rollback") (MoveCurrent first.revision (Just (CurrentPrecondition (Just first.revision)))))
             case stale of
               Conflict problem -> problem.actualCurrent @?= Just second.revision
@@ -175,6 +179,7 @@ main = withHanmotoSuite $ \fixture ->
             _ <- call (api.history member (Just "member-proof")) >>= success
             writeIORef outage True
             call (api.detail author Nothing) >>= assertProblem "authorization_unavailable"
+            call (api.detail member Nothing) >>= assertProblem "authorization_unavailable"
             _ <- call (api.detail member (Just "member-proof")) >>= success
             call (api.viewGrant first.revision member (Just "member-proof")) >>= assertProblem "authorization_unavailable"
             writeIORef outage False

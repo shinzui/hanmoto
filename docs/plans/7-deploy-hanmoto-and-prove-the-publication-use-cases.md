@@ -11,6 +11,12 @@ provenance:
     model: "gpt-6.2-astra"
     harness: "codex-cli"
     at: 2026-11-24T19:07:19Z
+  revisions:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-25T13:09:40Z
+      mode: "update"
+      note: "Define standalone acceptance with Shomei and En and scope Kikan dependencies to its integration."
 ---
 
 # Deploy Hanmoto and prove the publication use cases
@@ -28,7 +34,8 @@ Operators can deploy Hanmoto with private GCS storage, isolated content origins 
 ## Progress
 
 - [ ] M1. Typed resources and separate workload identities pass render, preflight and disposable deployment checks.
-- [ ] M2. A real agent and guest complete both Kikan use cases with the specified failure, revocation and isolation evidence.
+- [ ] M2a. A real person, agent and guest complete the standalone publish, view and share flows with Shomei and En.
+- [ ] M2b. The Kikan integration completes both portfolio use cases with the specified failure, revocation and isolation evidence.
 
 ## Surprises & Discoveries
 
@@ -44,7 +51,9 @@ This repository owns service packaging, deployment declarations, configuration a
 
 M1. Inspect a current Nagare application declaration via Mori and select the supported application manifest path for this checkout. Build Linux images for hanmoto-server, hanmoto-gateway, hanmoto-worker and the migration job from the tested Cabal/Nix selection. On macOS use a local Apple Linux container if it meets the build requirements. Compare the executables’ Settei schemas to the declared settings. Render typed PostgreSQL and selected worker transport, app/share host routing, wildcard TLS and DNS preserving Host on a dedicated registrable content domain. Declare one private uniform-access GCS bucket with public access prevention, object versioning off and staging lifecycle. Assign the API object read/write and self signBlob, the gateway read-only object access and only public verifier material, and workers the specific cleanup/publisher privileges they require. Deliver active/previous Ed25519 keys with rotation overlap. Deploy migrations before traffic. Probe readiness and withdrawal while rotating and restarting workloads. Exercise an actual signed PUT from a nonprivileged upload client, then read back and verify the staged bytes through Unkai. Confirm gateway write is denied and gateway boots without DB/En access.
 
-M2. Create a repeatable runner and evidence index under tests/acceptance and docs/acceptance. Take endpoints, project, bucket prefix, principals and test credentials from the provisioned environment. Record revisions of services, effective policies, timestamps, event IDs and sanitized request outcomes. Exercise the full positive and negative scenarios of mori://shinzui/kikan/okf/use-cases/concepts/UC-42 and mori://shinzui/kikan/okf/use-cases/concepts/UC-43. Use real Shomei machine/delegation tokens, Meibo ownership, En checks, the Kikan member shell, deployed Nagare resources, Mori resolution and the guest browser flow. Check the §13 matrix row by row against evidence and record any unavailable owner with its exact dependency. Confirm Kawa receives authorized share/revoke activity. Preserve deterministic local suites so provider outages can be distinguished from service regressions.
+M2a. Prove standalone publishing, viewing and sharing through Hanmoto’s API, CLI and viewer, with Shomei and En as the identity and authority services. Run with Kikan, Meibo, Mori and Kawa absent. Verify the standalone cases in §13 first.
+
+M2b. For the Kikan deployment, create a repeatable runner and evidence index under tests/acceptance and docs/acceptance. Take endpoints, project, bucket prefix, principals and test credentials from the provisioned environment. Record revisions of services, effective policies, timestamps, event IDs and sanitized request outcomes. Exercise the full positive and negative scenarios of mori://shinzui/kikan/okf/use-cases/concepts/UC-42 and mori://shinzui/kikan/okf/use-cases/concepts/UC-43. Use real Shomei machine/delegation tokens, Meibo ownership, En checks, the Kikan member shell, deployed Nagare resources, Mori resolution and the guest browser flow. Check the §13 matrix row by row against evidence and record any unavailable owner with its exact dependency. Confirm Kawa receives authorized share/revoke activity. Preserve deterministic local suites so provider outages can be distinguished from service regressions.
 
 ## Concrete Steps
 
@@ -68,4 +77,4 @@ Run in a disposable deployment or dedicated test namespace and object prefix. Re
 
 ## Interfaces and Dependencies
 
-Hard prerequisites are [docs/plans/3-publish-verified-revisions-with-local-storage-and-unkai.md](3-publish-verified-revisions-with-local-storage-and-unkai.md), [docs/plans/4-authorize-management-commands-and-ship-the-publishing-cli.md](4-authorize-management-commands-and-ship-the-publishing-cli.md), [docs/plans/5-serve-isolated-revisions-and-revocable-guest-links.md](5-serve-isolated-revisions-and-revocable-guest-links.md) and [docs/plans/6-associate-mori-projects-and-deliver-publication-events.md](6-associate-mori-projects-and-deliver-publication-events.md) complete, including the domain and tooling they depend on. Nagare resource support, Kikan’s real shell, the accepted En relationship schema and Mori’s resolver are additional live gates. A rendered plan or passing fake cannot close these gates. For local role/config contracts use mori://shinzui/haskell-jitsurei/docs/api-health-endpoints. At completion distill durable deployment and trust decisions into docs/adr/ following agents/skills/exec-plan/ADR.md.
+The full Kikan acceptance run follows [docs/plans/3-publish-verified-revisions-with-local-storage-and-unkai.md](3-publish-verified-revisions-with-local-storage-and-unkai.md), [docs/plans/4-authorize-management-commands-and-ship-the-publishing-cli.md](4-authorize-management-commands-and-ship-the-publishing-cli.md), [docs/plans/5-serve-isolated-revisions-and-revocable-guest-links.md](5-serve-isolated-revisions-and-revocable-guest-links.md) and [docs/plans/6-associate-mori-projects-and-deliver-publication-events.md](6-associate-mori-projects-and-deliver-publication-events.md) complete, including the domain and tooling they depend on. For standalone acceptance, require the standalone parts of EP-4 and EP-5, the publication schema in En, Shomei credentials and equivalent deployment infrastructure. For the Kikan deployment, require the full integration coverage, including EP-6, the Nagare configuration, the member viewer in mori://shinzui/kikan/okf/improvement-requests/concepts/IR-18, the Kikan-En proof contract, Meibo ownership and Mori resolution. A rendered plan or passing fake cannot close these gates. For local role/config contracts use mori://shinzui/haskell-jitsurei/docs/api-health-endpoints. At completion distill durable deployment and trust decisions into docs/adr/ following agents/skills/exec-plan/ADR.md.

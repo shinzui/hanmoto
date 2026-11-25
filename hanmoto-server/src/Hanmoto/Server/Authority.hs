@@ -36,7 +36,7 @@ data AuthorityFailure
   | AuthorityUnavailable
   deriving stock (Eq, Show)
 
--- Directory identity resolved from the verified token's subject and session.
+-- En subject resolved from the verified token's identity and session.
 data Principal = Principal
   { subject :: !Subject,
     kind :: !PrincipalKind,
@@ -48,6 +48,7 @@ data Subject = PersonSubject !Text | AgentSubject !Text | TeamMembers !Text
   deriving stock (Eq, Ord, Show, Generic)
   deriving anyclass (FromJSON, ToJSON)
 
+-- An agent's initial publication owner comes from the configured ownership policy.
 data PrincipalKind = Person | Agent !(Maybe Subject)
   deriving stock (Eq, Show)
 
@@ -98,9 +99,9 @@ authenticateCaller authority header proof = runExceptT $ do
     Just token | not (Text.null token) && not (Text.any (<= ' ') token) -> pure token
     _ -> throwError InvalidCredentials
   principal <- ExceptT (authority.authenticate token)
-  case (principal.subject, principal.kind, principal.session, proof) of
-    (PersonSubject _, Person, _, Just _) -> pure (VerifiedCaller principal proof)
-    (AgentSubject _, Agent _, Just _, _) -> pure (VerifiedCaller principal proof)
+  case (principal.subject, principal.kind, principal.session) of
+    (PersonSubject _, Person, _) -> pure (VerifiedCaller principal proof)
+    (AgentSubject _, Agent _, Just _) -> pure (VerifiedCaller principal proof)
     _ -> throwError InvalidCredentials
 
 requirePermission :: Authority -> Bool -> VerifiedCaller -> Permission -> Resource -> IO (Either AuthorityFailure ())

@@ -17,6 +17,11 @@ provenance:
       at: 2026-11-25T05:26:10Z
       mode: "implement"
       note: "Implement and test the management HTTP boundary and publishing client"
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-25T13:09:40Z
+      mode: "update"
+      note: "Define standalone acceptance with Shomei and En and scope Kikan dependencies to its integration."
 ---
 
 # Authorize management commands and ship the publishing CLI
@@ -35,7 +40,8 @@ People and agents can publish and manage revision history under their real autho
 
 - [x] M1. The typed management API accepts authorized identities from the local authority fixture, publishes locally and denies unauthorized detail and listings. EP-5 M1 can use the accepted local revision lookup.
 - [x] M2. The CLI publishes a single HTML file or directory, reports precondition failures and can inspect or roll back history.
-- [ ] Bind the server executable to the released publication authority and directory contracts. Production management responds with a dependency error until the binding is available.
+- [ ] Bind standalone management to Shomei and an En deployment with the publication schema.
+- [ ] Bind the Kikan integration to its forwarded proof and Meibo directory contracts.
 
 ## Surprises & Discoveries
 
@@ -57,9 +63,9 @@ Begin with [docs/plans/3-publish-verified-revisions-with-local-storage-and-unkai
 
 ## Plan of Work
 
-M1. Read the current Shomei, Meibo and En client contracts through Mori before binding. Verify the Shomei bearer and Kikan’s short-lived X-En-Biscuit together for forwarded actions, binding subject, target, permission, audience, expiry and schema as the front-door contract specifies. For direct agent calls validate the Shomei machine/delegation token and obtain the En decision. Resolve principal and acting session. Use Meibo’s accountable owner for an agent-created publication, grant that owner the owner relation and the agent editor. Handle retired agents, teams and ownership transfer using the owner schema. Persist audit intent for role changes and reconcile retryable En writes. Keep a partially provisioned publication inaccessible until its relationships are established.
+M1. Bind direct person and agent calls to the current Shomei and En contracts through Mori. Verify the identity and acting session and check En for every direct action. Give standalone deployments an owner provisioning policy based on their verified subjects and loaded publication schema. For the optional Kikan integration, verify the Shomei bearer and short-lived X-En-Biscuit together, binding subject, target, permission, audience, expiry and schema. Resolve the directory principal and use Meibo’s accountable owner for an agent-created publication in that deployment. Grant the accountable owner the owner relation and the agent editor. Handle retirement, team roles and ownership transfer through the deployment’s authority policy. Persist audit intent for role changes and reconcile retryable En writes. Keep a partially provisioned publication inaccessible until its relationships are established.
 
-Expose create/prepare/upload/publish, current/history/labels, role management, withdrawal, archive/restore, erase, and detail/list queries. Use mori://shinzui/kikan-en as the service that evaluates the Kikan relationship schema. Verify a scoped decision at each boundary, including retry/result reads. Ask Kikan-En directly for a new target/action, a direct call or a revocation-sensitive operation. Use lookup to constrain the authorized set before count, paging or title projection. Check history/current/label eligibility for the target revision. Require can_erase for erasure. Treat unavailable authorization as an explicit dependency error. Return a typed published result including identities, sequence, digest, viewer URL and optional association, and typed conflict with actual current. Add the minimal publisher/client round trip in this milestone. Use a trusted configurable shell base to form the URL.
+Expose create/prepare/upload/publish, current/history/labels, role management, withdrawal, archive/restore, erase, and detail/list queries. Use the configured En service for authorization. Kikan deployments use mori://shinzui/kikan-en for their relationship schema. Verify a scoped decision at each boundary, including retry/result reads. Ask En for a fresh decision for a new target or action, a direct call, or a revocation-sensitive operation. Use lookup to constrain the authorized set before count, paging or title projection. Check history/current/label eligibility for the target revision. Require can_erase for erasure. Treat unavailable authorization as an explicit dependency error. Return a typed published result including identities, sequence, digest, viewer URL and optional association, and typed conflict with actual current. Add the minimal publisher/client round trip in this milestone. Use a trusted configurable shell base to form the URL.
 
 M2. Implement hanmoto publish <path>, --publication, --title, --message, --expected-current and --no-set-current. Keep project/slug flags for the association extension described below. Traverse directory assets beneath the input root, reject escaping symlinks and duplicate canonical paths, and package a single HTML file with an explicit entry. Reuse the canonical codec, upload only missing digests and keep an operation key across network retries. Implement hanmoto revisions and hanmoto current set. Use Settei CLI precedence for endpoint/credentials and separate JSON stdout from errors on stderr. Ship an agent skill showing the commands, revision conflict recovery, and the grant-based viewer flow. The share and association owners extend this same CLI.
 
@@ -80,7 +86,7 @@ cabal run hanmoto -- current set --help
 
 ## Validation and Acceptance
 
-The CLI suite publishes one file and a multi-asset directory, reads an older labelled revision, rolls back, retries an identical request, and reports the actual current on a stale precondition. Check JSON types and that input or API limits identify the rejected limit. The HTTP suite tests direct and forwarded callers, an untrusted forwarded header, team access, missing owner, denied history, failed En writes and unavailable En. An unauthorized detail leaks no title and pagination leaks no hidden totals. Confirm the recorded agent and session survive projection rebuild. Final real identity-provider and browser evidence belongs to deployment.
+The CLI suite publishes one file and a multi-asset directory, reads an older labelled revision, rolls back, retries an identical request, and reports the actual current on a stale precondition. Check JSON types and that input or API limits identify the rejected limit. Prove standalone publishing and management through Shomei and En with the Kikan components and Meibo absent. The HTTP suite tests direct and forwarded callers, an untrusted forwarded header, team access, missing owner, denied history, failed En writes and unavailable En. An unauthorized detail leaks no title and pagination leaks no hidden totals. Confirm the recorded agent and session survive projection rebuild. Final real identity-provider and browser evidence belongs to deployment.
 
 ## Idempotence and Recovery
 
@@ -88,4 +94,4 @@ Use durable command receipts and replay-safe relationship mutations. Reconcile i
 
 ## Interfaces and Dependencies
 
-Hard prerequisite is [docs/plans/3-publish-verified-revisions-with-local-storage-and-unkai.md](3-publish-verified-revisions-with-local-storage-and-unkai.md) M2. Keep an authorized actor and target-revision decision interface in Hanmoto.Publication handlers for the grant and project extensions. En owns permissions, mori://shinzui/meibo owns principals, and mori://shinzui/shomei authenticates callers. [docs/plans/5-serve-isolated-revisions-and-revocable-guest-links.md](5-serve-isolated-revisions-and-revocable-guest-links.md) adds share commands and the guest URL. [docs/plans/6-associate-mori-projects-and-deliver-publication-events.md](6-associate-mori-projects-and-deliver-publication-events.md) supplies --project, --slug and the optional Mori result.
+Hard prerequisite is [docs/plans/3-publish-verified-revisions-with-local-storage-and-unkai.md](3-publish-verified-revisions-with-local-storage-and-unkai.md) M2. Keep an authorized actor and target-revision decision interface in Hanmoto.Publication handlers for the grant and project extensions. En owns permissions and mori://shinzui/shomei authenticates callers. The optional Kikan integration resolves directory principals and accountable owners through mori://shinzui/meibo. [docs/plans/5-serve-isolated-revisions-and-revocable-guest-links.md](5-serve-isolated-revisions-and-revocable-guest-links.md) adds share commands and the guest URL. [docs/plans/6-associate-mori-projects-and-deliver-publication-events.md](6-associate-mori-projects-and-deliver-publication-events.md) supplies --project, --slug and the optional Mori result.

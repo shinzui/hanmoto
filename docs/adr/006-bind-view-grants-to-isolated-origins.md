@@ -43,5 +43,5 @@ Author bytes and their digest stay stable. Active documents load their local
 assets without access to application cookies or another publication's origin.
 A withdrawn page stops serving on fresh loads within the configured manifest
 cache lifetime. The grant and viewer shell are separate from the later guest
-link lifecycle. The member shell contract belongs to
-mori://shinzui/kikan/docs/hanmoto-publication-boundary.
+link lifecycle. Hanmoto owns its standalone viewer. The Kikan member shell integrates with
+the same contract through mori://shinzui/kikan/okf/improvement-requests/concepts/IR-18.
