@@ -21,6 +21,18 @@ source generation while holding the same per-object lock used by deletion.
 Readers see payload bytes without the header. Cleanup checks the generation
 before removing a file.
 
+Reserve the revision and upload identities in PostgreSQL before writing objects.
+Hold the publication lock and ordered digest locks through the domain commit.
+The sweep holds the same digest lock while rechecking references and deleting.
+Record committed publication state, the retry receipt and private text map in
+one database transaction. A manifest may exist before that transaction commits.
+Only a committed revision can receive a view grant.
+
+Withdrawal and erasure remove access in the domain transaction and queue exact
+manifest generations for deletion. Return a pending cleanup outcome if storage
+cannot remove the manifest immediately. Retry from the queue while preserving
+the original mutation receipt.
+
 ## Consequences
 
 Readers can distinguish missing data, invalid data, and an unavailable store.

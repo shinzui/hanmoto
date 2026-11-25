@@ -88,3 +88,6 @@ fixture-with $name="bootstrap":
 
 storage-local-test:
     cabal test hanmoto-core:hanmoto-core-storage
+
+publish-recovery-test:
+    cabal test hanmoto-core:hanmoto-core-publish-recovery

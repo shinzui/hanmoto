@@ -39,7 +39,7 @@ An authorized caller can stage a bundle, verify its bytes and publish once. A re
 ## Progress
 
 - [x] 2026-11-25. M1. Four filesystem tests exercised staged streaming, verification and deduplication, canonical manifests, generation conflicts, bounded reads and writes, and concurrent create-if-absent. The adapter exposes separate reader and writer records within the core storage sublibrary.
-- [ ] M2. Publish, withdrawal and sweep converge correctly across PostgreSQL and the filesystem, including crashes and concurrent publishes.
+- [x] 2026-11-25. M2. PostgreSQL and filesystem tests injected interruptions after manifest creation and after commit, then retried the same operation. They verified invalid upload rejection, text selection, no-op receipt replay, durable withdrawal cleanup, concurrent publication of shared bytes and reclamation after the last reference was erased.
 - [ ] M3. The Unkai adapter passes object-operation and V4 upload-signing contract tests and builds from a reproducible dependency selection.
 
 ## Surprises & Discoveries
@@ -50,6 +50,7 @@ On 2026-11-24, version `0.1.0.1` of the runtime, core and GCS bindings became av
 
 - 2026-11-24. Use the Hackage release as the M3 dependency baseline now that all three libraries are available at the same version.
 - 2026-11-25. Store each local generation and payload in one immutable inode. Publish by atomic hard link and serialize generation-checked deletes and source copies with a stable per-object lock. See [the storage ADR](../adr/004-bind-object-operations-to-generations.md).
+- 2026-11-25. Reserve a proposed revision ID in PostgreSQL before staging. Hold publication and ordered blob advisory locks through verification, object publication and the event transaction. The event transaction commits the receipt, text map and completion state together. Failed withdrawal deletion leaves a durable queue record with the exact manifest generation.
 
 ## Outcomes & Retrospective
 

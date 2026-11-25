@@ -2,6 +2,9 @@
 
 module Hanmoto.Publication.Store
   ( submitPublication,
+    submitPublicationWith,
+    lookupPublicationReceipt,
+    PublicationEffects,
     readPublication,
     readRevisionMetadata,
     resolveRevision,
@@ -77,7 +80,20 @@ submitPublication ::
   OperationKey ->
   PublicationMutation ->
   Eff es (Either PublicationFailure PublicationResult)
-submitPublication publication actor key mutation = do
+submitPublication publication actor key mutation =
+  submitPublicationWith publication actor key mutation (const (pure ()))
+
+-- | Include an application-side write in the accepted command transaction.
+-- The hook runs for a new event or no-op receipt and is skipped on receipt replay.
+submitPublicationWith ::
+  (PublicationEffects es) =>
+  PublicationId ->
+  CommandActor ->
+  OperationKey ->
+  PublicationMutation ->
+  (PublicationResult -> Tx.Transaction ()) ->
+  Eff es (Either PublicationFailure PublicationResult)
+submitPublicationWith publication actor key mutation onCommit = do
   now <- liftIO getCurrentTime
   labelCandidate <- case mutation of
     SetRevisionLabel {} -> liftIO (KindID.toText <$> KindID.genKindID @"label")
@@ -90,13 +106,7 @@ submitPublication publication actor key mutation = do
     labelName = case mutation of
       SetRevisionLabel name _ -> name
       _ -> ""
-    request =
-      object
-        [ "publication" .= publicationKey,
-          "actor" .= actor.principal,
-          "operation" .= operationKeyText key,
-          "label" .= labelName
-        ]
+    request = requestValue publication actor key labelName
 
     attempt _ _ 0 = pure (Left ConcurrentWrite)
     attempt now labelCandidate remaining = do
@@ -113,6 +123,7 @@ submitPublication publication actor key mutation = do
                 else case current.receipt of
                   Just receipt -> pure (Just (replayReceipt fingerprint receipt))
                   Nothing -> do
+                    onCommit noChange
                     writeReceipt publicationKey actor key fingerprint noChange
                     pure (Just (Right noChange))
             maybe (attempt now labelCandidate (remaining - 1)) pure outcome
@@ -148,10 +159,31 @@ submitPublication publication actor key mutation = do
               writeProjection publicationKey committedVersion projection
               writePrivateData publicationKey mutation event
               advanceReferences publicationKey event
+              onCommit pending.result
               writeReceipt publicationKey actor key fingerprint pending.result
               pure (Keiro.CommitSqlTransaction (Just (Right pending.result)))
           | otherwise ->
               pure (Keiro.RollbackSqlTransaction (Just (Left PublicationStreamFailure)))
+
+lookupPublicationReceipt ::
+  (Store :> es) =>
+  PublicationId ->
+  CommandActor ->
+  OperationKey ->
+  PublicationMutation ->
+  Eff es (Maybe (Either PublicationFailure PublicationResult))
+lookupPublicationReceipt publication actor key mutation = do
+  snapshot <- runTransaction (readSnapshot (requestValue publication actor key ""))
+  pure (replayReceipt (intentFingerprint actor mutation) <$> snapshot.receipt)
+
+requestValue :: PublicationId -> CommandActor -> OperationKey -> Text -> Value
+requestValue publication actor key label =
+  object
+    [ "publication" .= KindID.toText publication,
+      "actor" .= actor.principal,
+      "operation" .= operationKeyText key,
+      "label" .= label
+    ]
 
 replayReceipt :: Text -> (Text, PublicationResult) -> Either PublicationFailure PublicationResult
 replayReceipt fingerprint (previous, result)

@@ -1,2 +1,3 @@
 0001-create-hanmoto-schema.sql
 0002-publication-projections.sql
+0003-publish-attempts-and-cleanup.sql

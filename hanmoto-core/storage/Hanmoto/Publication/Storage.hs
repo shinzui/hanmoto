@@ -16,6 +16,7 @@ module Hanmoto.Publication.Storage
     readBlob,
     writeManifest,
     verifyAndPromote,
+    verifyStoredFile,
   )
 where
 
@@ -141,11 +142,8 @@ verifyAndPromote ::
   Generation ->
   IO (Either StorageFailure ObjectInfo)
 verifyAndPromote reader writer upload file generation = do
-  verified <- withObject reader source (Just generation) $ \info chunk ->
-    if info.bytes /= sizeBytes file.size
-      then pure (Left (SizeMismatch file.path))
-      else verifyBytes file chunk
-  case verified >>= id of
+  verified <- verifyStoredFile reader source (Just generation) file
+  case verified of
     Left failure -> pure (Left failure)
     Right () -> do
       result <- writer.copyObjectIfAbsent source generation destination
@@ -161,6 +159,15 @@ verifyAndPromote reader writer upload file generation = do
   where
     source = stagingKey upload file.sha256Digest
     destination = blobKey file.sha256Digest
+
+verifyStoredFile ::
+  ObjectReader -> ObjectKey -> Maybe Generation -> ManifestFile -> IO (Either StorageFailure ())
+verifyStoredFile reader key expected file =
+  fmap (>>= id) $
+    withObject reader key expected $ \info chunk ->
+      if info.bytes /= sizeBytes file.size
+        then pure (Left (SizeMismatch file.path))
+        else verifyBytes file chunk
 
 verifyBytes :: ManifestFile -> BodyReader -> IO (Either StorageFailure ())
 verifyBytes file chunk = go 0 Bytes.empty hashInit
