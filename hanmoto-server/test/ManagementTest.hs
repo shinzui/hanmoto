@@ -75,6 +75,8 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                       Auth.Publish -> [Auth.Owner, Auth.Manager, Auth.Editor]
                       Auth.Manage -> [Auth.Owner, Auth.Manager]
                       Auth.Erase -> [Auth.Owner]
+                      Auth.ShareInternal -> [Auth.Owner, Auth.Manager]
+                      Auth.ShareExternal -> [Auth.Owner, Auth.Manager]
                       Auth.Create -> []
                 pure (any (\(subject, role) -> subject `elem` subjects && role `elem` accepted) (Map.findWithDefault [] publication allRoles))
               authority =
@@ -110,9 +112,11 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                     changeRelations = \publication _ changes -> do
                       atomicModifyIORef' roles (\current -> (Map.alter (Just . applyChanges changes . maybe [] id) publication current, ()))
                       interrupted <- readIORef failProvision
-                      pure (if interrupted then Left Auth.AuthorityUnavailable else Right ())
+                      pure (if interrupted then Left Auth.AuthorityUnavailable else Right ()),
+                    checkShare = Auth.unavailableAuthority.checkShare,
+                    changeShare = Auth.unavailableAuthority.changeShare
                   }
-              settings = Management authority publisher runStore "https://shell.fixture" Nothing (Just (ViewGrantConfig signer domain 600 getCurrentTime))
+              settings = Management authority publisher runStore "https://shell.fixture" Nothing (Just (ViewGrantConfig signer domain 600 getCurrentTime)) Nothing
           testWithApplication (mkAppWithManagement settings (pure Healthy) (pure Healthy)) $ \port -> do
             manager <- newManager defaultManagerSettings
             let environment = mkClientEnv manager (BaseUrl Http "127.0.0.1" port "")

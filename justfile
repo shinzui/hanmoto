@@ -100,6 +100,16 @@ management-test:
 
 cli-publish-test: management-test
 
+share-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cabal build exe:hanmoto-server exe:hanmoto-gateway exe:hanmoto-migrate exe:hanmoto
+    export HANMOTO_SERVER="$(cabal list-bin exe:hanmoto-server)"
+    export HANMOTO_GATEWAY="$(cabal list-bin exe:hanmoto-gateway)"
+    export HANMOTO_MIGRATE="$(cabal list-bin exe:hanmoto-migrate)"
+    export HANMOTO_CLI="$(cabal list-bin exe:hanmoto)"
+    python3 tests/acceptance/standalone-management.py --shares
+
 gateway-test:
     cabal test hanmoto-server:hanmoto-server-gateway
 

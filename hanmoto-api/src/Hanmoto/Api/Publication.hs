@@ -25,10 +25,14 @@ module Hanmoto.Api.Publication
     PublicationPage (..),
     RevisionView (..),
     ViewGrant (..),
+    ShareAudience (..),
+    ShareDraft (..),
+    ShareCreated (..),
+    ShareRevoked (..),
   )
 where
 
-import Data.Aeson (FromJSON, ToJSON)
+import Data.Aeson (FromJSON (..), ToJSON, withObject, (.!=), (.:), (.:?))
 import Data.ByteString (ByteString)
 import Data.ByteString.Lazy qualified as Lazy
 import Data.Int (Int64)
@@ -66,6 +70,8 @@ data PublicationRoutes mode = PublicationRoutes
     history :: mode :- "revisions" :> Credentials (Reply 'GET "Revision history" [RevisionView]),
     revision :: mode :- "revisions" :> Capture "revision" Text :> Credentials (Reply 'GET "Requested revision" RevisionView),
     viewGrant :: mode :- "revisions" :> Capture "revision" Text :> "view-grant" :> Credentials (Reply 'POST "Revision view grant" ViewGrant),
+    createShare :: mode :- "shares" :> Retriable (ReqBody '[JSON] ShareDraft :> Reply 'POST "Share created" ShareCreated),
+    revokeShare :: mode :- "shares" :> Capture "share" Text :> Credentials (Reply 'DELETE "Share revoked" ShareRevoked),
     labelled :: mode :- "labels" :> Capture "label" Text :> Credentials (Reply 'GET "Labelled revision" RevisionView),
     setLabel :: mode :- "labels" :> Capture "label" Text :> Retriable (ReqBody '[JSON] LabelRevision :> Reply 'PUT "Revision labelled" MutationResult),
     withdraw :: mode :- "revisions" :> Capture "revision" Text :> "withdraw" :> Retriable (ReqBody '[JSON] WithdrawRequest :> Reply 'POST "Revision withdrawn" MutationResult),
@@ -155,10 +161,24 @@ data PublishResult = PublishResult
     viewerUrl :: !Text,
     current :: !(Maybe Text),
     changed :: !Bool,
-    moriUri :: !(Maybe Text)
+    moriUri :: !(Maybe Text),
+    externalFollowCount :: !Int64
   }
   deriving stock (Eq, Show, Generic)
-  deriving anyclass (FromJSON, ToJSON, ToSchema)
+  deriving anyclass (ToJSON, ToSchema)
+
+instance FromJSON PublishResult where
+  parseJSON = withObject "PublishResult" $ \value ->
+    PublishResult
+      <$> value .: "publication"
+      <*> value .: "revision"
+      <*> value .: "sequence"
+      <*> value .: "digest"
+      <*> value .: "viewerUrl"
+      <*> value .:? "current"
+      <*> value .: "changed"
+      <*> value .:? "moriUri"
+      <*> value .:? "externalFollowCount" .!= 0
 
 data MoveCurrent = MoveCurrent
   { revision :: !Text,
@@ -240,4 +260,41 @@ data ViewGrant = ViewGrant
     expiresAt :: !UTCTime
   }
   deriving stock (Eq, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+data ShareAudience = Internal | External
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+data ShareDraft = ShareDraft
+  { audience :: !ShareAudience,
+    revision :: !(Maybe Text),
+    followCurrent :: !Bool,
+    note :: !(Maybe Text),
+    expiresInSeconds :: !(Maybe Int)
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, ToSchema)
+
+instance FromJSON ShareDraft where
+  parseJSON = withObject "ShareDraft" $ \value ->
+    ShareDraft
+      <$> value .: "audience"
+      <*> value .:? "revision"
+      <*> value .:? "followCurrent" .!= False
+      <*> value .:? "note"
+      <*> value .:? "expiresInSeconds"
+
+data ShareCreated = ShareCreated
+  { share :: !Text,
+    url :: !(Maybe Text),
+    expiresAt :: !UTCTime
+  }
+  deriving stock (Eq, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+data ShareRevoked = ShareRevoked
+  { share :: !Text
+  }
+  deriving stock (Eq, Show, Generic)
   deriving anyclass (FromJSON, ToJSON, ToSchema)

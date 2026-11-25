@@ -1,6 +1,9 @@
 module Hanmoto.Server.Management
   ( Management (..),
     ViewGrantConfig (..),
+    ShareConfig (..),
+    GuestView (..),
+    redeemShare,
     DatabaseEffects,
     managementServer,
     authorizedRevision,
@@ -10,10 +13,14 @@ where
 import Control.Monad (forM, unless, when)
 import Control.Monad.Except (ExceptT (..), runExceptT, throwError)
 import Control.Monad.IO.Class (liftIO)
+import Crypto.Random (getRandomBytes)
 import Data.Aeson (ToJSON, encode)
 import Data.ByteString qualified as Bytes
+import Data.ByteString.Base64.URL qualified as Base64
+import Data.ByteString.Lazy qualified as Lazy
 import Data.Foldable (toList)
 import Data.IORef (newIORef, readIORef, writeIORef)
+import Data.Int (Int64)
 import Data.KindID qualified as KindID
 import Data.List (sortOn)
 import Data.Map.Strict qualified as Map
@@ -22,7 +29,8 @@ import Data.Ord (Down (..))
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Time (UTCTime)
+import Data.Text.Encoding (decodeUtf8, encodeUtf8)
+import Data.Time (UTCTime, addUTCTime, diffUTCTime, getCurrentTime)
 import Effectful (Eff, IOE)
 import Effectful.Error.Static (Error)
 import Hanmoto.Api.Publication
@@ -37,6 +45,7 @@ import Hanmoto.Publication.Storage.SignedUpload qualified as Storage
 import Hanmoto.Publication.Store qualified as Store
 import Hanmoto.Server.Authority qualified as Auth
 import Hanmoto.Server.RoleJournal qualified as Roles
+import Hanmoto.Server.ShareStore qualified as Shares
 import Kiroku.Store.Effect (Store)
 import Kiroku.Store.Effect.Resource (KirokuStoreResource)
 import Kiroku.Store.Error (StoreError)
@@ -54,7 +63,8 @@ data Management = Management
     database :: forall a. Eff DatabaseEffects a -> IO (Either StoreError a),
     viewerBase :: !Text,
     directUpload :: !(Maybe (Storage.UploadId -> Manifest.ManifestFile -> IO (Either Storage.SigningFailure Storage.SignedUpload))),
-    viewGrants :: !(Maybe ViewGrantConfig)
+    viewGrants :: !(Maybe ViewGrantConfig),
+    shareLinks :: !(Maybe ShareConfig)
   }
 
 data ViewGrantConfig = ViewGrantConfig
@@ -62,6 +72,21 @@ data ViewGrantConfig = ViewGrantConfig
     domain :: !Grant.ContentDomain,
     lifetime :: !Int,
     clock :: !(IO UTCTime)
+  }
+
+data ShareConfig = ShareConfig
+  { base :: !Text,
+    host :: !Bytes.ByteString,
+    defaultSeconds :: !Int,
+    maxSeconds :: !Int
+  }
+
+data GuestView = GuestView
+  { title :: !Text,
+    sequence :: !Int64,
+    contentUrl :: !Text,
+    contentOrigin :: !Text,
+    lifetime :: !Int
   }
 
 data Failure
@@ -119,6 +144,16 @@ publicationServer settings raw =
           publication <- parsePublication raw
           revision <- parseRevision identifier
           issueViewGrant environment caller publication revision,
+      createShare = \bearer proof rawKey request ->
+        route settings bearer proof $ \environment caller -> do
+          publication <- parsePublication raw
+          key <- maybe (throwError (Invalid "operation_key" "A valid Idempotency-Key is required")) pure (rawKey >>= Domain.operationKey)
+          createGuestShare environment caller publication key request,
+      revokeShare = \identifier bearer proof ->
+        route settings bearer proof $ \environment caller -> do
+          publication <- parsePublication raw
+          share <- parseIdentifier "share_id" (KindID.parseText @"share") identifier
+          revokeGuestShare environment caller publication share,
       labelled = revisionRoute . Store.ByLabel,
       setLabel = \label ->
         write Auth.Manage Auth.ExistingPublication $ \environment caller publication key request -> do
@@ -234,6 +269,97 @@ issueViewGrant environment caller publication revision = do
   let subject = Grant.PrincipalGrant (actor caller).principal
   (token, claims) <- liftEither (const (DependencyDown "view_signing")) (Grant.mintGrant config.signer config.domain now config.lifetime publication revision subject)
   pure (ViewGrant (Grant.grantUrl token claims) (Grant.grantExpiry claims))
+
+createGuestShare :: Management -> Auth.VerifiedCaller -> PublicationId -> Domain.OperationKey -> ShareDraft -> Operation ShareCreated
+createGuestShare environment caller publication key request = withRoleFence environment publication $ do
+  let permission = case request.audience of
+        Internal -> Auth.ShareInternal
+        External -> Auth.ShareExternal
+  authorize environment True caller permission (Auth.ExistingPublication publication)
+  config <- maybe (throwError (DependencyDown "sharing")) pure environment.shareLinks
+  signer <- maybe (throwError (DependencyDown "view_signing")) pure environment.viewGrants
+  let duration = fromMaybe config.defaultSeconds request.expiresInSeconds
+  unless (duration > 0 && duration <= config.maxSeconds) $
+    throwError (Invalid "share_expiry" "Share expiry exceeds the allowed lifetime")
+  when (maybe False ((> 2_000) . Text.length) request.note) $
+    throwError (Invalid "share_note" "The note exceeds 2000 characters")
+  when (request.followCurrent && not (isNothing request.revision)) $
+    throwError (Invalid "share_scope" "Choose a pinned revision or follow current")
+  selector <- maybe (pure Store.Current) (fmap Store.ById . parseRevision) request.revision
+  revision <- resolveAuthorizedRevision True environment caller publication selector
+  let pinned = if request.followCurrent then Nothing else Just (revisionIdText revision.revisionId)
+  secret <- liftIO (getRandomBytes 32 :: IO Bytes.ByteString)
+  candidate <- liftIO (KindID.genKindID @"share")
+  now <- liftIO signer.clock
+  let author = actor caller
+      fingerprint = digestIntent publication author key request
+      identifier = KindID.toText candidate
+      expiry = addUTCTime (fromIntegral duration) now
+      audienceName = Text.pack (show request.audience)
+  reserved <-
+    db environment $
+      Shares.reserveShare
+        (KindID.toText publication)
+        author.principal
+        (Domain.operationKeyText key)
+        fingerprint
+        identifier
+        (shareDigest secret)
+        pinned
+        audienceName
+        request.note
+        expiry
+  stored <- maybe (throwError (Rejected "operation_key_conflict" "The key already names another share request")) pure reserved
+  url <-
+    if stored.state == Shares.Pending && stored.expiresAt > now
+      then do
+        share <- parseIdentifier "share_id" (KindID.parseText @"share") stored.identifier
+        provider (environment.authority.changeShare publication share True)
+        db environment (Shares.activateShare stored.identifier now)
+        pure (Just (config.base <> "/s/" <> decodeUtf8 (Base64.encodeUnpadded secret)))
+      else pure Nothing
+  pure (ShareCreated stored.identifier url stored.expiresAt)
+
+revokeGuestShare :: Management -> Auth.VerifiedCaller -> PublicationId -> ShareId -> Operation ShareRevoked
+revokeGuestShare environment caller publication share = withRoleFence environment publication $ do
+  authorize environment True caller Auth.Manage (Auth.ExistingPublication publication)
+  let identifier = KindID.toText share
+  now <- liftIO (maybe getCurrentTime (.clock) environment.viewGrants)
+  existed <- db environment (Shares.revokeShare (KindID.toText publication) identifier (actor caller).principal now)
+  unless existed (throwError Hidden)
+  provider (environment.authority.changeShare publication share False)
+  pure (ShareRevoked identifier)
+
+redeemShare :: Management -> Text -> IO (Outcome GuestView)
+redeemShare environment token = do
+  result <- runExceptT $ do
+    secret <- either (const (throwError Hidden)) pure (Base64.decodeUnpadded (encodeUtf8 token))
+    unless (Bytes.length secret == 32) (throwError Hidden)
+    config <- maybe (throwError Hidden) pure environment.viewGrants
+    now <- liftIO config.clock
+    found <- db environment (Shares.lookupShare (shareDigest secret) now) >>= maybe (throwError Hidden) pure
+    publication <- parsePublication found.publication
+    share <- parseIdentifier "share_id" (KindID.parseText @"share") found.identifier
+    (state, detailsMaybe) <- publicationState environment publication
+    unless (state.status == Domain.Active) (throwError Hidden)
+    details <- maybe (throwError Hidden) pure detailsMaybe
+    selector <- maybe (pure Store.Current) (fmap Store.ById . parseRevision) found.revision
+    revision <- db environment (Store.resolveRevision publication selector) >>= maybe (throwError Hidden) pure
+    unless (isNothing revision.withdrawnAt) (throwError Hidden)
+    decision <- liftIO (environment.authority.checkShare publication share)
+    case decision of
+      Left Auth.Denied -> throwError Hidden
+      _ -> liftEither providerFailure decision
+    let lifetime = min config.lifetime (floor (found.expiresAt `diffUTCTime` now))
+    unless (lifetime > 0) (throwError Hidden)
+    (signed, claims) <-
+      liftEither (const (DependencyDown "view_signing")) $
+        Grant.mintGrant config.signer config.domain now lifetime publication revision.revisionId (Grant.ShareGrant found.identifier)
+    pure (GuestView details.title revision.sequence (Grant.grantUrl signed claims) (Grant.publicationOrigin config.domain publication) config.lifetime)
+  pure (either failureResponse Success result)
+
+shareDigest :: Bytes.ByteString -> Text
+shareDigest = Manifest.digestText . Manifest.hashBytes . Lazy.fromStrict
 
 publicationState :: Management -> PublicationId -> Operation (Domain.PublicationState, Maybe Domain.PublicationMetadata)
 publicationState environment publication = do
@@ -439,6 +565,12 @@ publish environment caller publication key request = do
       >>= liftEither storageFailure
   revision <- maybe (throwError (DependencyDown "database")) pure result.resultRevision
   published <- db environment (Store.resolveRevision publication (Store.ById revision)) >>= maybe (throwError Hidden) pure
+  following <-
+    if result.changed && result.resultCurrent == Just revision
+      then do
+        now <- liftIO (maybe getCurrentTime (.clock) environment.viewGrants)
+        db environment (Shares.activeFollowCount (KindID.toText publication) now)
+      else pure 0
   pure $
     PublishResult
       { publication = KindID.toText publication,
@@ -448,7 +580,8 @@ publish environment caller publication key request = do
         viewerUrl = viewerUrl environment publication revision,
         current = revisionIdText <$> result.resultCurrent,
         changed = result.changed,
-        moriUri = Nothing
+        moriUri = Nothing,
+        externalFollowCount = following
       }
 
 viewerUrl :: Management -> PublicationId -> RevisionId -> Text

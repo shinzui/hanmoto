@@ -41,6 +41,8 @@ data Command
   = Publish PublishOptions
   | Revisions !Text !(Maybe Text)
   | SetCurrent !Text !Text !(Maybe Text)
+  | CreateShare !Text !(Maybe Text) !ShareDraft
+  | RevokeShare !Text !Text
 
 data PublishOptions = PublishOptions
   { path :: !FilePath,
@@ -120,6 +122,15 @@ execute connection@(Connection _ _ token) = \case
     precondition <- parseExpected expected
     key <- Just <$> newOperation
     call connection (api.setCurrent token Nothing key (MoveCurrent revision precondition)) >>= printJson
+  CreateShare publication operation draft -> do
+    api <- publicationClient <$> validatePublication publication
+    forM_ draft.revision checkRevision
+    key <- maybe newOperation pure operation
+    call connection (api.createShare token Nothing (Just key) draft) >>= printJson
+  RevokeShare publication share -> do
+    api <- publicationClient <$> validatePublication publication
+    _ <- either (const (throwError (Local "Invalid share identity"))) pure (KindID.parseText @"share" share)
+    call connection (api.revokeShare share token Nothing) >>= printJson
 
 newOperation :: Run Text
 newOperation = KindID.toText <$> liftIO (KindID.genKindID @"op")
@@ -221,6 +232,7 @@ parser =
       ( Options.command "publish" (Options.info (Publish <$> publishOptions <**> Options.helper) (Options.progDesc "Publish a file or directory"))
           <> Options.command "revisions" (Options.info (revisions <**> Options.helper) (Options.progDesc "Read revision history or a label"))
           <> Options.command "current" (Options.info (current <**> Options.helper) (Options.progDesc "Move the current revision"))
+          <> Options.command "share" (Options.info (sharing <**> Options.helper) (Options.progDesc "Create or revoke a guest link"))
       )
   where
     endpoint = namedOption "--endpoint" endpointKey (Options.long "endpoint" <> Options.metavar "URL" <> Options.help "Override HANMOTO_ENDPOINT")
@@ -228,6 +240,23 @@ parser =
     revisions = Revisions <$> publicationOption <*> Options.optional (textOption "label" "LABEL")
     current = Options.hsubparser (Options.command "set" (Options.info (setCurrent <**> Options.helper) (Options.progDesc "Set the current revision")))
     setCurrent = SetCurrent <$> publicationOption <*> Options.strArgument (Options.metavar "REVISION") <*> Options.optional expectedOption
+    sharing =
+      Options.hsubparser
+        ( Options.command "create" (Options.info (createShare <**> Options.helper) (Options.progDesc "Create a guest link"))
+            <> Options.command "revoke" (Options.info (revokeShare <**> Options.helper) (Options.progDesc "Revoke a guest link"))
+        )
+    createShare =
+      CreateShare
+        <$> publicationOption
+        <*> Options.optional (textOption "operation-key" "KEY")
+        <*> ( ShareDraft
+                <$> Options.flag Internal External (Options.long "external" <> Options.help "Request an external share link")
+                <*> Options.optional (textOption "revision" "REVISION")
+                <*> Options.switch (Options.long "follow-current" <> Options.help "Follow the current revision")
+                <*> Options.optional (textOption "note" "NOTE")
+                <*> Options.optional (Options.option Options.auto (Options.long "expires-in" <> Options.metavar "SECONDS"))
+            )
+    revokeShare = RevokeShare <$> publicationOption <*> Options.strArgument (Options.metavar "SHARE")
 
 publishOptions :: Options.Parser PublishOptions
 publishOptions =

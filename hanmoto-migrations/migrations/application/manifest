@@ -3,3 +3,4 @@
 0003-publish-attempts-and-cleanup.sql
 0004-publication-provisioning.sql
 0005-delegated-sessions.sql
+0006-guest-shares.sql

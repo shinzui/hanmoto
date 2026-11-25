@@ -22,7 +22,7 @@ import Hanmoto.Publication.Storage.Filesystem (filesystemReader, filesystemWrite
 import Hanmoto.Publication.Storage.Publish (Publisher (..))
 import Hanmoto.Server.Authority (AuthorityFailure (..))
 import Hanmoto.Server.En (bindStandaloneEn)
-import Hanmoto.Server.Management (DatabaseEffects, Management (..), ViewGrantConfig (..))
+import Hanmoto.Server.Management (DatabaseEffects, Management (..), ShareConfig (..), ViewGrantConfig (..))
 import Hanmoto.Server.Shomei (ShomeiPolicy (..), authenticateShomei)
 import Hasql.Connection.Settings qualified as Settings
 import Hasql.Decoders qualified as Dec
@@ -40,6 +40,7 @@ import Network.HTTP.Types (hAuthorization, urlEncode)
 import Network.URI (URI (..), URIAuth (..), parseURI)
 import Settei
 import Settei.Env (EnvBinding, EnvName (..), binding)
+import Text.Read (readMaybe)
 
 data StandaloneConfig = StandaloneConfig
   { shomeiUrl :: !Text,
@@ -52,7 +53,10 @@ data StandaloneConfig = StandaloneConfig
     viewerBase :: !Text,
     contentDomain :: !Grant.ContentDomain,
     signingKeyId :: !Text,
-    signingKeyFile :: !Text
+    signingKeyFile :: !Text,
+    shareBase :: !(Maybe Text),
+    shareDefault :: !Int,
+    shareMax :: !Int
   }
 
 standaloneConfig :: Config (Maybe StandaloneConfig)
@@ -74,11 +78,21 @@ standaloneConfig =
       <*> required (publicSetting (managementKey "content-domain") "Dedicated content DNS suffix" (parsedDecoder "content domain" domain))
       <*> required (plain "view-signing-key-id" "active view grant key ID")
       <*> required (plain "view-signing-key-file" "Path to the raw 32-byte Ed25519 signing seed")
+      <*> optional (origin "share-base" "Dedicated guest share origin")
+      <*> lifetime "share-default-seconds" "Default share lifetime in seconds" 604_800
+      <*> lifetime "share-max-seconds" "Maximum share lifetime in seconds" 7_776_000
   where
     enabled =
       withDefault
         (publicShowSetting (managementKey "enabled") "Enable standalone management" boolDecoder)
         (constantDefault (RuleName "standalone-management-disabled") "Start with the bootstrap probes by default" False)
+    lifetime name description fallback =
+      withDefault
+        (publicShowSetting (managementKey name) description (parsedDecoder "positive seconds" positive))
+        (constantDefault (RuleName name) description fallback)
+    positive value = case readMaybe (Text.unpack value) of
+      Just n | n > 0 && n <= 31_536_000 -> Right n
+      _ -> Left "Expected an integer from 1 to 31536000"
     plain name description = publicShowSetting (managementKey name) description (parsedDecoder "nonempty text" nonempty)
     secret name description = secretSetting (managementKey name) description (parsedDecoder "nonempty secret" nonempty)
     origin name description = publicShowSetting (managementKey name) description (parsedDecoder "HTTPS origin or loopback HTTP" originValue)
@@ -107,7 +121,10 @@ standaloneBindings =
       ("VIEWER_BASE", "viewer-base"),
       ("CONTENT_DOMAIN", "content-domain"),
       ("VIEW_SIGNING_KEY_ID", "view-signing-key-id"),
-      ("VIEW_SIGNING_KEY_FILE", "view-signing-key-file")
+      ("VIEW_SIGNING_KEY_FILE", "view-signing-key-file"),
+      ("SHARE_BASE", "share-base"),
+      ("SHARE_DEFAULT_SECONDS", "share-default-seconds"),
+      ("SHARE_MAX_SECONDS", "share-max-seconds")
     ]
 
 managementKey :: Text -> Key
@@ -128,6 +145,7 @@ originValue value = case parseURI (Text.unpack value) of
 
 withStandalone :: Text -> StandaloneConfig -> (Management -> IO a) -> IO a
 withStandalone connection config action = do
+  shares <- traverse configureShares config.shareBase
   manager <- Http.newManager tlsManagerSettings
   shomei <- Http.applyBasicAuth (credential config.clientId) (credential config.clientSecret) <$> Http.parseRequest (Text.unpack config.shomeiUrl)
   rawEn <- Http.parseRequest (Text.unpack config.enUrl)
@@ -141,9 +159,20 @@ withStandalone connection config action = do
         runDatabase = runEff . runKirokuStoreWith store . runErrorNoCallStack . runStoreResource
         authority = bindStandaloneEn manager en (authenticateShomei manager shomei config.shomeiPolicy) (persistDelegation runDatabase config.shomeiPolicy.issuer)
         grants = ViewGrantConfig signer config.contentDomain 600 getCurrentTime
-    action (Management authority publisher runDatabase config.viewerBase Nothing (Just grants))
+    action (Management authority publisher runDatabase config.viewerBase Nothing (Just grants) shares)
   where
     credential = urlEncode True . encodeUtf8
+    configureShares base = case parseURI (Text.unpack base) >>= hostHeader of
+      Just host
+        | Just host /= (parseURI (Text.unpack config.viewerBase) >>= hostHeader),
+          config.shareDefault <= config.shareMax ->
+            pure (ShareConfig base (encodeUtf8 host) config.shareDefault config.shareMax)
+      _ -> fail "Set a separate share origin and a default share lifetime at or below the maximum"
+    hostHeader uri = do
+      authority <- uri.uriAuthority
+      let standard = if uri.uriScheme == "https:" then ":443" else ":80"
+          port = if authority.uriPort == standard then "" else authority.uriPort
+      pure (Text.toLower (Text.pack (authority.uriRegName <> port)))
 
 persistDelegation ::
   (forall b. Eff DatabaseEffects b -> IO (Either StoreError b)) ->

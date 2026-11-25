@@ -22,12 +22,16 @@ object publication {
   relation editor: person, agent, team#member
   relation commenter: person, agent, team#member
   relation viewer: person, agent, team#member
+  relation guest: share_link
 
   permission can_erase = owner
   permission can_manage = owner | manager
   permission can_publish = owner | manager | editor
   permission can_view_history = owner | manager | editor
+  permission can_redeem = guest
   permission can_view = owner | manager | editor | commenter | viewer
   permission can_share_internal = owner | manager
   permission can_share_external = owner | manager
 }
+
+object share_link {}

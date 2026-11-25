@@ -30,16 +30,36 @@ bindEn manager endpoint authority =
       lookup = \principal permission -> runExceptT (pages (common principal permission) Set.empty Set.empty Nothing),
       changeRelations = \publication _ changes ->
         runExceptT $
+          writeTuples
+            [tuple publication subject relation | PutRelation subject relation <- changes]
+            [tuple publication subject relation | RemoveRelation subject relation <- changes],
+      checkShare = \publication share -> runExceptT $ do
+        allowed <-
           post
-            "/v1/relationships"
-            [ "tuples" .= [tuple publication subject relation | PutRelation subject relation <- changes],
-              "deletes" .= [tuple publication subject relation | RemoveRelation subject relation <- changes]
-            ]
-            writeResponse
+            "/v1/check"
+            ( fullyConsistent
+                <> [ "object" .= objectRef "publication" (KindID.toText publication),
+                     "subject" .= concrete "share_link" (KindID.toText share),
+                     "permission" .= ("can_redeem" :: Text)
+                   ]
+            )
+            checkResponse
+        unless allowed (throwError Denied),
+      changeShare = \publication share present -> runExceptT $ do
+        let relation =
+              object
+                [ "object" .= objectRef "publication" (KindID.toText publication),
+                  "subject" .= concrete "share_link" (KindID.toText share),
+                  "relation" .= ("guest" :: Text)
+                ]
+        if present then writeTuples [relation] [] else writeTuples [] [relation]
     }
   where
     post :: ByteString -> [Pair] -> (Value -> Parser a) -> ExceptT AuthorityFailure IO a
     post route fields decode = enPost manager endpoint route fields decode
+    writeTuples :: [Value] -> [Value] -> ExceptT AuthorityFailure IO ()
+    writeTuples puts deletes = post "/v1/relationships" ["tuples" .= puts, "deletes" .= deletes] writeResponse
+
     pages query seen accumulated cursor = do
       (identifiers, next) <-
         post "/v1/lookup" (query <> ["objectType" .= ("publication" :: Text), "limit" .= (100 :: Int), "cursor" .= cursor]) lookupResponse
@@ -192,6 +212,8 @@ permissionName = \case
   Publish -> "can_publish"
   Manage -> "can_manage"
   Erase -> "can_erase"
+  ShareInternal -> "can_share_internal"
+  ShareExternal -> "can_share_external"
 
 relationName :: Relation -> Text
 relationName = \case

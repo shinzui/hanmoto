@@ -27,7 +27,7 @@ import Data.Set (Set)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import GHC.Generics (Generic)
-import Hanmoto.Publication.Identity (PublicationId)
+import Hanmoto.Publication.Identity (PublicationId, ShareId)
 
 data AuthorityFailure
   = InvalidCredentials
@@ -55,7 +55,7 @@ data PrincipalKind = Person | Agent !(Maybe Subject)
 data Eligibility = ActiveOnly | AnyLifecycle
   deriving stock (Eq, Show)
 
-data Permission = Create | View | ViewHistory | Publish | Manage | Erase
+data Permission = Create | View | ViewHistory | Publish | Manage | Erase | ShareInternal | ShareExternal
   deriving stock (Eq, Ord, Show)
 
 data Resource = NewPublication !PublicationId | ExistingPublication !PublicationId
@@ -82,7 +82,9 @@ data Authority = Authority
     lookup :: !(Principal -> Permission -> IO (Either AuthorityFailure (Set PublicationId))),
     resolveSubject :: !(Eligibility -> Text -> IO (Either AuthorityFailure Subject)),
     -- A mutation key identifies one atomic batch of idempotent tuple updates.
-    changeRelations :: !(PublicationId -> Text -> [RelationChange] -> IO (Either AuthorityFailure ()))
+    changeRelations :: !(PublicationId -> Text -> [RelationChange] -> IO (Either AuthorityFailure ())),
+    checkShare :: !(PublicationId -> ShareId -> IO (Either AuthorityFailure ())),
+    changeShare :: !(PublicationId -> ShareId -> Bool -> IO (Either AuthorityFailure ()))
   }
 
 data VerifiedCaller = VerifiedCaller
@@ -128,7 +130,9 @@ unavailableAuthority =
       check = \_ _ _ -> unavailable,
       lookup = \_ _ -> unavailable,
       resolveSubject = \_ _ -> unavailable,
-      changeRelations = \_ _ _ -> unavailable
+      changeRelations = \_ _ _ -> unavailable,
+      checkShare = \_ _ -> unavailable,
+      changeShare = \_ _ _ -> unavailable
     }
   where
     unavailable :: IO (Either AuthorityFailure a)

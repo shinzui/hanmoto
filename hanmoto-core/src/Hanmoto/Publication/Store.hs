@@ -393,6 +393,7 @@ writePrivateData publication mutation event = case mutation of
     deletePublicationRows publication "DELETE FROM hanmoto.publication_receipts WHERE publication_id = $1"
     deletePublicationRows publication "DELETE FROM hanmoto.publication_provisioning WHERE publication_id = $1"
     deletePublicationRows publication "DELETE FROM hanmoto.publication_role_intents WHERE publication_id = $1"
+    deletePublicationRows publication "UPDATE hanmoto.share_links SET status = 'revoked', token_digest = NULL, note = NULL WHERE publication_id = $1"
   _ -> pure ()
   where
     upsertMetadata details =

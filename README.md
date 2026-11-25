@@ -101,6 +101,20 @@ point `HANMOTO_VIEW_SIGNING_KEY_FILE` to a protected file containing a raw
 read-only access to the same storage. Serve the viewer and content on separate
 registrable domains.
 
+Set `HANMOTO_SHARE_BASE` to the dedicated guest origin and include it in
+the gateway's allowed shell origins. Share lifetimes default to 7 days
+and have a 90-day maximum. Override them with `HANMOTO_SHARE_DEFAULT_SECONDS`
+and `HANMOTO_SHARE_MAX_SECONDS`. Create or revoke a link from the CLI.
+
+```bash
+hanmoto share create --publication PUB --external
+hanmoto share revoke --publication PUB SHARE
+```
+
+The share URL is returned once. Reusing `--operation-key` recovers the
+share ID so you can revoke a link whose original response was lost.
+Use `--follow-current` only when the same link should show future revisions.
+
 ## Status
 
 Hanmoto is a standalone service. People and agents use its API and CLI with Shomei

@@ -1,6 +1,7 @@
 module Hanmoto.Server.App (serviceServer, mkApp, mkAppWithManagement) where
 
 import Hanmoto.Api (ServiceApi (..))
+import Hanmoto.Server.GuestShell (guestShell)
 import Hanmoto.Server.Management (Management (..), ViewGrantConfig (..), managementServer)
 import Hanmoto.Server.Viewer (serveViewer)
 import Network.Wai (Application, mapResponseHeaders, pathInfo)
@@ -21,11 +22,14 @@ mkApp liveCheck readyCheck = pure (protectManagement (genericServe (serviceServe
 
 mkAppWithManagement :: Management -> ProbeCheck -> ProbeCheck -> IO Application
 mkAppWithManagement settings liveCheck readyCheck =
-  pure $ case settings.viewGrants of
-    Just grants -> serveViewer grants.domain application
-    Nothing -> application
+  case settings.shareLinks of
+    Just shares -> ($ viewer) <$> guestShell settings shares
+    Nothing -> pure viewer
   where
     application = protectManagement (genericServe (serveRoutes (Just settings) liveCheck readyCheck))
+    viewer = case settings.viewGrants of
+      Just grants -> serveViewer grants.domain application
+      Nothing -> application
 
 protectManagement :: Application -> Application
 protectManagement application request respond =

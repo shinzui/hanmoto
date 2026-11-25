@@ -1,11 +1,14 @@
 """Exercise the packaged Hanmoto binaries with real Shomei, En, and PostgreSQL."""
 
+import argparse
 import base64
 import contextlib
+import hashlib
 import http.client
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import socket
 import subprocess
@@ -46,7 +49,8 @@ def request(listener, method, path, *, expected=200, token=None, headers=None, d
         connection.request(method, path, body=data, headers=headers)
         response = connection.getresponse()
         content = response.read()
-        if response.status != expected:
+        acceptable = expected if isinstance(expected, tuple) else (expected,)
+        if response.status not in acceptable:
             code = ""
             if "json" in (response.getheader("Content-Type") or ""):
                 code = json.loads(content).get("code", "")
@@ -118,7 +122,7 @@ def origin(listener):
     return f"http://127.0.0.1:{listener}"
 
 
-def exercise(stack, directory):
+def exercise(stack, directory, shares):
     database = directory / "pg"
     run(["initdb", "-D", str(database), "-U", "hanmoto_test", "-A", "trust", "--no-locale", "-E", "UTF8"])
     run(["pg_ctl", "-D", str(database), "-l", str(directory / "postgres.log"), "-o",
@@ -133,6 +137,10 @@ def exercise(stack, directory):
     run([os.environ["EN_MIGRATE"], "up"], {"DATABASE_URL": connection["en"]})
     shomei_port, en_port, server_port, gateway_port = (port() for _ in range(4))
     issuer, audience = origin(shomei_port), "hanmoto-test"
+    browser_port = port() if shares and os.environ.get("HANMOTO_PLAYWRIGHT_MODULE") else None
+    suffix = "" if browser_port is None else f":{browser_port}"
+    content_domain = "publication-content.test" + suffix
+    share_origin = "https://guest.hanmoto.test" + suffix
     shomei_env = {
         "DATABASE_URL": connection["shomei"], "PG_CONNECTION_STRING": connection["shomei"],
         "SHOMEI_BIND_HOST": "127.0.0.1",
@@ -194,13 +202,14 @@ def exercise(stack, directory):
         "HANMOTO_SHOMEI_ISSUER": issuer, "HANMOTO_SHOMEI_AUDIENCE": audience, "HANMOTO_SHOMEI_AGENT_SCOPE": SCOPE,
         "HANMOTO_EN_URL": origin(en_port), "HANMOTO_EN_KEY": en_key,
         "HANMOTO_STORAGE_ROOT": str(storage), "HANMOTO_VIEWER_BASE": origin(server_port),
-        "HANMOTO_CONTENT_DOMAIN": "content.hanmoto.test",
+        "HANMOTO_CONTENT_DOMAIN": content_domain,
         "HANMOTO_VIEW_SIGNING_KEY_ID": "fixture", "HANMOTO_VIEW_SIGNING_KEY_FILE": str(seed),
+        "HANMOTO_SHARE_BASE": share_origin,
     }
     server = boot(stack, "HANMOTO_SERVER", server_port, server_env)
     boot(stack, "HANMOTO_GATEWAY", gateway_port, {
         "HANMOTO_GATEWAY_PORT": str(gateway_port), "HANMOTO_GATEWAY_FS_ROOT": str(storage),
-        "HANMOTO_CONTENT_DOMAIN": "content.hanmoto.test", "HANMOTO_SHELL_ORIGINS": "https://app.hanmoto.test",
+        "HANMOTO_CONTENT_DOMAIN": content_domain, "HANMOTO_SHELL_ORIGINS": "https://app.hanmoto.test," + share_origin,
         "HANMOTO_VIEW_VERIFY_KEYS_FILE": str(verifiers),
     })
     report = directory / "report.html"
@@ -234,6 +243,9 @@ def exercise(stack, directory):
     audit = run(["psql", connection["hanmoto"], "-Atc",
                  "SELECT agent_user_id, represented_user_id FROM hanmoto.delegated_sessions"]).decode().strip()
     assert audit == agent["sub"] + "|" + person["sub"]
+    if shares:
+        exercise_shares(server_port, gateway_port, en_port, en_key, connection["hanmoto"],
+                        reports, report, person_token, machine, browser_port)
     oracle(shomei_port, agent_client, "revoke", {"token": machine})
     request(server_port, "GET", reports[1], token=machine, expected=401)
     stop(server)
@@ -247,8 +259,108 @@ def exercise(stack, directory):
     request(server_port, "GET", reports[0], token=person_token, expected=503)
 
 
+def exercise_shares(server, gateway, en_port, en_key, connection, reports, source, owner, agent, browser_port):
+    def cli(token, *args):
+        environment = {"HANMOTO_ENDPOINT": origin(server), "HANMOTO_TOKEN": token}
+        return json.loads(run([os.environ["HANMOTO_CLI"], *args], environment))
+
+    publication = reports[1].rsplit("/", 1)[1]
+    def create(*options):
+        return cli(owner, "share", "create", "--publication", publication, *options)
+
+    def guest(url, expected=200):
+        target = urllib.parse.urlsplit(url)
+        return request(server, "GET", target.path, headers={"Host": target.netloc}, expected=expected)[0]
+
+    def content(body, expected=b"Machine publication"):
+        assert b'sandbox="allow-scripts"' in body
+        assert b'Revocation blocks new visits immediately' in body
+        origin_url = re.search(rb'<iframe[^>]+src="([^"]+)"', body).group(1).decode()
+        target = urllib.parse.urlsplit(origin_url)
+        _, entry = request(gateway, "GET", target.path, headers={"Host": target.netloc}, expected=303)
+        content_bytes, _ = request(gateway, "GET", entry, headers={"Host": target.netloc})
+        assert expected in content_bytes
+        return target
+
+    pinned = create("--external", "--operation-key", "pinned")
+    retry = create("--external", "--operation-key", "pinned")
+    assert retry["url"] is None and retry["share"] == pinned["share"]
+    follow = create("--external", "--follow-current")
+    internal = create("--follow-current")
+    old_revision = request(server, "GET", reports[1] + "/current", token=owner)["revision"]
+    assert b"Revision 1" in guest(pinned["url"])
+    content(guest(follow["url"]))
+    request(server, "POST", reports[1] + "/shares", token=agent, headers={"Idempotency-Key": "denied"},
+            data={"audience": "External"}, expected=403)
+    request(server, "POST", reports[1] + "/shares", token=owner, headers={"Idempotency-Key": "conflict"},
+            data={"audience": "External", "followCurrent": True, "revision": old_revision}, expected=400)
+
+    source.write_text(
+        '<body><p>Second revision</p><script>'
+        'try { localStorage.getItem("secret"); document.body.dataset.isolation = "available"; }'
+        'catch { document.body.dataset.isolation = "blocked"; }</script></body>'
+    )
+    revised = cli(agent, "publish", str(source), "--publication", publication)
+    assert revised["externalFollowCount"] == 1
+    content(guest(pinned["url"]))
+    assert b"Revision 2" in guest(follow["url"])
+    content(guest(follow["url"]), b"Second revision")
+    content(guest(internal["url"]), b"Second revision")
+    if browser_port is not None:
+        run(["node", str(ROOT / "tests/acceptance/guest-browser.mjs")], data=json.dumps({
+            "management": server, "gateway": gateway, "port": browser_port,
+            "directory": str(source.parent), "url": follow["url"],
+        }).encode())
+
+    request(server, "POST", reports[1] + "/archive", token=owner, headers={"Idempotency-Key": "archive"})
+    absent = guest(follow["url"], 404)
+    request(server, "POST", reports[1] + "/restore", token=owner, headers={"Idempotency-Key": "restore"})
+    content(guest(follow["url"]), b"Second revision")
+    request(server, "POST", reports[1] + "/revisions/" + old_revision + "/withdraw", token=owner,
+            headers={"Idempotency-Key": "withdraw"}, data={"reason": "Withdrawal fixture"})
+    assert guest(pinned["url"], 404) == absent
+    expiry = create("--expires-in", "5")
+    expiring_grant = content(guest(expiry["url"]), b"Second revision")
+    cli(owner, "share", "revoke", "--publication", publication, expiry["share"])
+    content(guest(follow["url"]), b"Second revision")
+    request(gateway, "GET", expiring_grant.path, headers={"Host": expiring_grant.netloc}, expected=303)
+    time.sleep(5.1)
+    assert guest(expiry["url"], 404) == absent
+    request(gateway, "GET", expiring_grant.path, headers={"Host": expiring_grant.netloc}, expected=410)
+    expired = create("--expires-in", "1")
+    time.sleep(1.1)
+    assert guest(expired["url"], 404) == absent
+    token = urllib.parse.urlsplit(follow["url"]).path.split("/")[-1]
+    encoded_digest = hashlib.sha256(base64.urlsafe_b64decode(token + "=")).hexdigest()
+    digests = run(["psql", connection, "-Atc", "SELECT token_digest FROM hanmoto.share_links"]).decode()
+    assert encoded_digest in digests and token not in digests
+
+    en_relation = en_tuple(en_object("publication", publication), "guest", "share_link", internal["share"])
+    request(en_port, "POST", "/v1/relationships", token=en_key, data={"tuples": [], "deletes": [en_relation]})
+    assert guest(internal["url"], 404) == absent
+    for _ in range(2):
+        assert cli(owner, "share", "revoke", "--publication", publication, follow["share"])["share"] == follow["share"]
+    assert guest(follow["url"], 404) == absent
+    invalid = follow["url"].rsplit("/", 1)[0] + "/" + "a" * 43
+    assert guest(invalid, 404) == absent
+    share_host = urllib.parse.urlsplit(follow["url"]).netloc
+    request(server, "GET", "/v1/publications", token=owner, headers={"Host": share_host}, expected=404)
+    facts = run(["psql", connection, "-Atc", "SELECT kind, count(*) FROM hanmoto.share_facts GROUP BY kind ORDER BY kind"]).decode().splitlines()
+    assert facts == ["created|5", "revoked|2"]
+
+    final = create("--external", "--note", "Private note")
+    request(server, "DELETE", reports[1], token=owner, headers={"Idempotency-Key": "erase"})
+    assert guest(final["url"], 404) == absent
+    assert run(["psql", connection, "-Atc",
+                "SELECT count(*) FROM hanmoto.share_links WHERE note IS NOT NULL OR token_digest IS NOT NULL"]).strip() == b"0"
+    assert any(b"Too many share requests" in guest(invalid, (404, 429)) for _ in range(122))
+
+
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--shares", action="store_true", help="also exercise guest links and the sharing CLI")
+    options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="hanmoto-management-", dir="/tmp") as work:
         with contextlib.ExitStack() as resources:
-            exercise(resources, Path(work))
+            exercise(resources, Path(work), options.shares)
     print("Standalone management, delegation, authorization, and signed reads passed.")
