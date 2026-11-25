@@ -10,6 +10,29 @@ Initial specification: `mori://shinzui/hanmoto/docs/initial-spec`, available loc
 [docs/initial-spec.md](docs/initial-spec.md).
 Platform boundary: `mori://shinzui/kikan/docs/hanmoto-publication-boundary`.
 
+## Local development
+
+Enter `nix develop` at the repository root. Start PostgreSQL and create the local
+database in one shell.
+
+```bash
+process-compose --no-server -f process-compose.yaml up
+```
+
+In a second development shell, migrate the database and start the service.
+
+```bash
+export DATABASE_URL="$PG_CONNECTION_STRING"
+cabal run hanmoto-migrate -- up
+cabal run hanmoto-migrate -- verify
+cabal run hanmoto-server
+```
+
+The service defaults to port 8080. Set `HTTP_PORT` to use another port. The
+server's `--describe-config`, `--check-config`, and `--explain-config` flags
+inspect configuration without starting the server. Run `just api-test` to
+exercise both health routes, and `just openapi-check` to verify the checked-in schema.
+
 ## The name
 
 A **hanmoto** (版元) was the publisher of Edo-period woodblock prints. Artists drew the designs,
@@ -58,10 +81,9 @@ permissioned pages, which is a different granularity from a site.
 
 ## Status
 
-Specification stage. The repository holds this charter, the
-[initial specification](docs/initial-spec.md), and the Mori manifest. There are no packages,
-API, storage, or deployment yet. Owner-local ExecPlans will be authored under `docs/plans/`
-and coordinated by a MasterPlan under `docs/masterplans/`.
+The local service has a six-package build, PostgreSQL migrations, health routes and an
+OpenAPI artifact. The [bootstrap MasterPlan](docs/masterplans/1-bootstrap-the-hanmoto-publication-service.md)
+tracks the publication and deployment milestones for the [initial specification](docs/initial-spec.md).
 
 Kikan tracks the cross-service acceptance as
 `mori://shinzui/kikan/okf/use-cases/concepts/UC-42` (publish and revise an agent-authored

@@ -1,0 +1,30 @@
+index-state: 2026-10-27T18:24:47Z
+with-compiler: ghc-9.12.4
+packages:
+  hanmoto-core
+  hanmoto-api
+  hanmoto-migrations
+  hanmoto-workers
+  hanmoto-server
+  hanmoto-client
+
+-- Created by the workspace scaffolder after the real domain is authored.
+optional-packages:
+  hanmoto-core/src/keiro-dsl-conformance.workspace.*/*.cabal
+
+tests: True
+test-show-details: direct
+-- First-party versions from the retained Keiro runtime generation 6 (Hackage).
+constraints:
+  keiro ==0.22.0.0,
+  keiro-core ==0.22.0.0,
+  keiro-migrations ==0.22.0.0,
+  keiro-test-support ==0.22.0.0,
+  kiroku-store ==0.12.0.0,
+  kiroku-store-migrations ==0.7.2.0,
+  pg-migrate ==1.2.0.0,
+  pg-migrate-cli ==1.2.0.0,
+  pg-migrate-embed ==1.2.0.0,
+  settei ==0.3.0.0,
+  settei-env ==0.3.0.0,
+  settei-optparse-applicative ==0.3.0.0

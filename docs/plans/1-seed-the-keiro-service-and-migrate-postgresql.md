@@ -11,6 +11,12 @@ provenance:
     model: "gpt-6.2-astra"
     harness: "codex-cli"
     at: 2026-11-24T19:07:19Z
+  revisions:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-25T04:09:20Z
+      mode: "implement"
+      note: "Generate the six-package seed and verify the composed PostgreSQL migrations and health routes"
 ---
 
 # Seed the Keiro service and migrate PostgreSQL
@@ -27,15 +33,23 @@ A developer can clone Hanmoto, enter a reproducible shell, start PostgreSQL, mig
 
 ## Progress
 
-- [ ] M1. The six-package seed builds, exports OpenAPI and exposes OKF and a working local PostgreSQL service.
-- [ ] M2. A migration executable installs the runtime and application schemas. Readiness distinguishes a migrated database from one that needs migration.
+- [x] 2026-11-25. M1. The six packages build under GHC 9.12.4. The tests, OpenAPI freshness check, OKF version check and Mori validation passed. The process-compose database answered over its project socket on PostgreSQL 18.6.
+- [x] 2026-11-25. M2. The migration executable applied 49 migrations on each of two fresh databases. A second apply reported every migration already applied and verification reported zero pending and unknown migrations. The server rejected the unmigrated database and both HTTP probes returned 200 after migration. The test-support fixture passed the same compatibility check.
 
 ## Surprises & Discoveries
 
+The seed preview reported `.gitignore` as modified, but the Git object hash matched before and after reapplication. See FRIC-1 in docs/friction-log/.
+
 ## Decision Log
+
+- 2026-11-25. Use the Hackage selection of retained runtime generation 6 from mori://shinzui/haskell-nix with index-state `2026-10-27T18:24:47Z`. Its releases include Keiro 0.22.0.0, Kiroku Store 0.12.0.0, Kiroku Store Migrations 0.7.2.0, pg-migrate 1.2.0.0 and Settei 0.3.0.0. Cabal and the Nix scope use the same first-party baseline.
+- 2026-11-25. Keep a separate binary output for each executable. The application module disables the ephemeral fixture sublibrary in the production Nix recipe. Use one embedded migration plan for the CLI, server and database test support. See [the migration ADR](../adr/001-compose-one-postgresql-migration-plan.md).
 
 ## Outcomes & Retrospective
 
+The six-package service baseline is ready for publication work. `nix build .#hanmoto-server .#hanmoto-migrate --no-link` passed on aarch64-darwin and the Cabal binaries passed the local database and HTTP checks. See the [README](../../README.md#local-development) for the startup sequence.
+
+FRIC-1 was accepted with a byte-for-byte drift check. FRIC-2 was accepted after the regular Nix executable outputs built successfully.
 ## Context and Orientation
 
 Hanmoto has a charter, specification, mori.dhall and an existing .seihou ledger for planning skills. It has no Cabal project or database. Use mori://shinzui/seihou-modules/seihou/modules/haskell-keiro-project, which composes mori://shinzui/seihou-modules/seihou/modules/nix-haskell-flake. The companion blueprint mori://shinzui/seihou-modules/seihou/blueprints/haskell-keiro-service explains how to implement the generated seed. Read the generated docs/bootstrap-keiro.md.
@@ -63,7 +77,7 @@ just build
 just test
 just openapi
 just openapi-check
-process-compose -f process-compose.yaml up
+process-compose --no-server -f process-compose.yaml up
 ```
 
 In a second development shell target the project-local database. Implement the migration and server entry points below.
@@ -71,6 +85,7 @@ In a second development shell target the project-local database. Implement the m
 ```bash
 pg_isready
 psql -XAtc "select current_database()"
+export DATABASE_URL="$PG_CONNECTION_STRING"
 cabal run hanmoto-migrate -- up
 cabal run hanmoto-migrate -- verify
 cabal run hanmoto-server

@@ -1,0 +1,6 @@
+service hanmoto
+module Hanmoto
+layout collocated
+runtime-package hanmoto-core
+
+spec hanmoto/shared.keiro

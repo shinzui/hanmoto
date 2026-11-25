@@ -16,6 +16,11 @@ provenance:
       at: 2026-11-24T23:48:58Z
       mode: "update"
       note: "Record the Unkai Hackage release and the remaining adapter and deployment checks"
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-25T03:59:28Z
+      mode: "implement"
+      note: "Begin implementation and reconcile the registry with verified milestones"
 ---
 
 # Bootstrap the Hanmoto publication service
@@ -41,7 +46,7 @@ Hanmoto has no local ADR or registered ADR bundle at creation. The relevant port
 
 | # | Title | Path | Hard Deps | Soft Deps | Status |
 |---|---|---|---|---|---|
-| 1 | Seed the Keiro service and migrate PostgreSQL | [docs/plans/1-seed-the-keiro-service-and-migrate-postgresql.md](../plans/1-seed-the-keiro-service-and-migrate-postgresql.md) | None | None | Not Started |
+| 1 | Seed the Keiro service and migrate PostgreSQL | [docs/plans/1-seed-the-keiro-service-and-migrate-postgresql.md](../plans/1-seed-the-keiro-service-and-migrate-postgresql.md) | None | None | Complete |
 | 2 | Model publication manifests and revision history | [docs/plans/2-model-publication-manifests-and-revision-history.md](../plans/2-model-publication-manifests-and-revision-history.md) | EP-1 | None | Not Started |
 | 3 | Publish verified revisions with local storage and Unkai | [docs/plans/3-publish-verified-revisions-with-local-storage-and-unkai.md](../plans/3-publish-verified-revisions-with-local-storage-and-unkai.md) | EP-2 M1 to start. EP-2 complete for M2 | None | Not Started |
 | 4 | Authorize management commands and ship the publishing CLI | [docs/plans/4-authorize-management-commands-and-ship-the-publishing-cli.md](../plans/4-authorize-management-commands-and-ship-the-publishing-cli.md) | EP-3 M2 | None | Not Started |
@@ -71,7 +76,7 @@ Carry durable decisions into docs/adr/ during implementation. EP-2 owns identity
 
 ## Progress
 
-All seven children are Not Started. EP-1 can start now. Local publish/recovery, browser isolation, real GCS signing and the real-service use cases are outstanding. Live dependencies include mori://shinzui/kikan-en/okf/improvement-requests/concepts/IR-6, mori://shinzui/mori/okf/improvement-requests/concepts/IR-74 and mori://shinzui/nagare/okf/improvement-requests/concepts/IR-55. Completion requires the §13 evidence for mori://shinzui/kikan/okf/use-cases/concepts/UC-42 and mori://shinzui/kikan/okf/use-cases/concepts/UC-43.
+EP-1 is complete. The service boots against PostgreSQL with a verified migration ledger, and EP-2 can begin. Local publish/recovery, browser isolation, real GCS signing and the real-service use cases are outstanding. Live dependencies include mori://shinzui/kikan-en/okf/improvement-requests/concepts/IR-6, mori://shinzui/mori/okf/improvement-requests/concepts/IR-74 and mori://shinzui/nagare/okf/improvement-requests/concepts/IR-55. Completion requires the §13 evidence for mori://shinzui/kikan/okf/use-cases/concepts/UC-42 and mori://shinzui/kikan/okf/use-cases/concepts/UC-43.
 
 ## Surprises & Discoveries
 

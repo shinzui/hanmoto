@@ -1,0 +1,82 @@
+cabal-version: 3.4
+name: hanmoto-server
+version: 0.1.0.0
+synopsis: Versioned publication of agent- and human-authored HTML
+description: Initial server package for hanmoto; see docs/bootstrap-keiro.md.
+license: BSD-3-Clause
+license-file: LICENSE
+category: Web
+author: Nadeem Bitar
+maintainer: nadeem@gmail.com
+copyright: 2026 Nadeem Bitar
+build-type: Simple
+
+common warnings
+  ghc-options:
+    -Wall
+    -Wcompat
+    -Widentities
+    -Wincomplete-record-updates
+    -Wincomplete-uni-patterns
+    -Wpartial-fields
+    -Wredundant-constraints
+
+common shared
+  default-language: GHC2024
+  default-extensions:
+    DuplicateRecordFields
+    NoFieldSelectors
+    OverloadedRecordDot
+    OverloadedStrings
+
+library
+  import: warnings, shared
+  hs-source-dirs: src
+  exposed-modules:
+    Hanmoto.Server.App
+
+  build-depends:
+    base >=4.21 && <4.22,
+    hanmoto-api ==0.1.0.0,
+    hanmoto-core ==0.1.0.0,
+    servant-health >=0.1.0.0 && <0.2,
+    servant-server >=0.20.2 && <0.21,
+    wai >=3.2 && <3.3,
+
+test-suite hanmoto-server-health
+  import: warnings, shared
+  type: exitcode-stdio-1.0
+  hs-source-dirs: test
+  main-is: HealthTest.hs
+  ghc-options:
+    -threaded
+    -rtsopts
+    -with-rtsopts=-N
+
+  build-depends:
+    base >=4.21 && <4.22,
+    hanmoto-server ==0.1.0.0,
+    servant-health:testkit >=0.1.0.0 && <0.2,
+    tasty >=1.4 && <1.6,
+
+executable hanmoto-server
+  import: warnings, shared
+  hs-source-dirs: app
+  main-is: Main.hs
+  ghc-options:
+    -threaded
+    -rtsopts
+
+  build-depends:
+    base >=4.21 && <4.22,
+    hanmoto-migrations ==0.1.0.0,
+    hanmoto-server ==0.1.0.0,
+    hasql >=1.10 && <1.11,
+    optparse-applicative >=0.19 && <0.20,
+    servant-health >=0.1.0.0 && <0.2,
+    settei ==0.3.0.0,
+    settei-env ==0.3.0.0,
+    settei-optparse-applicative ==0.3.0.0,
+    text >=2.1 && <2.2,
+    time >=1.12 && <1.15,
+    warp >=3.4 && <3.5,

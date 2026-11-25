@@ -3,6 +3,14 @@ let Schema =
       https://raw.githubusercontent.com/shinzui/mori-schema/1ed7527a9132dd3f4f2251c2ab7891fadb7006e8/package.dhall
         sha256:30f64b8cbeb90ab5afa76a523b05da707006bc31e886eec0aeb79e36f8b0afa1
 
+let package = \(suffix : Text) ->
+      Schema.Package::{
+      , name = "hanmoto-${suffix}"
+      , path = Some "hanmoto-${suffix}"
+      , type = Schema.PackageType.Library
+      , language = Schema.Language.Haskell
+      }
+
 in  Schema.Project::{
     , project = Schema.ProjectIdentity::{
       , name = "hanmoto"
@@ -11,7 +19,7 @@ in  Schema.Project::{
       , language = Schema.Language.Haskell
       , lifecycle = Schema.Lifecycle.Experimental
       , description = Some
-          "Hanmoto (版元) — versioned publication of agent- and human-authored HTML: immutable revisions in GCS, Shomei/En access, revocable guest links, sandboxed serving, optional Mori project URIs. Specification stage."
+          "Hanmoto (版元) — versioned publication of agent- and human-authored HTML: immutable revisions in GCS, Shomei/En access, revocable guest links, sandboxed serving, optional Mori project URIs."
       , domains =
         [ "Publication", "Document Hosting", "layer:knowledge-format" ]
       , owners = [ "shinzui" ]
@@ -21,6 +29,37 @@ in  Schema.Project::{
         , name = "hanmoto"
         , github = Some "shinzui/hanmoto"
         , localPath = Some "."
+        }
+      ]
+    , packages =
+      [ package "core"
+      , package "api"
+      , package "client"
+      , package "migrations"
+      , package "server"
+      , package "workers"
+      ]
+    , apis =
+      [ Schema.Api::{
+        , name = "hanmoto-api"
+        , type = Schema.ApiType.OpenAPI
+        , specPath = "docs/openapi.json"
+        , owner = "hanmoto-api"
+        , ownerRef = Some Schema.MoriRef::{
+          , namespace = "shinzui"
+          , name = "hanmoto"
+          , kind = Some Schema.MoriArtifactKind.Package
+          , key = Some "hanmoto-api"
+          }
+        }
+      ]
+    , okfBundles =
+      [ Schema.OkfBundle::{
+        , name = "friction-log"
+        , path = "docs/friction-log"
+        , okfVersion = "0.2"
+        , profile = Some "docs/friction-log/profile.dhall"
+        , description = Some "Friction encountered while implementing plans"
         }
       ]
     , docs =
