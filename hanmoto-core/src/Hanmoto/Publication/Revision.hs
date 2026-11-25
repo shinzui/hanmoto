@@ -112,6 +112,7 @@ data CommandActor = CommandActor
 data PublicationMutation
   = CreatePublication !Text !PublicationMetadata
   | RetitlePublication !PublicationMetadata
+  | TransferPublicationOwner !Text
   | PublishRevision !VerifiedRevision !RevisionMetadata !ExpectedCurrent !Bool
   | SetCurrentRevision !RevisionId !ExpectedCurrent
   | SetRevisionLabel !Text !RevisionId
@@ -155,6 +156,7 @@ projectEvent previous event = do
   state <- previous
   pure $ case event of
     PublicationRetitled fields -> touched fields.actor fields.timestamp state
+    PublicationOwnershipTransferred fields -> touched fields.actor fields.timestamp state {Hanmoto.Publication.Revision.owner = Just fields.owner}
     RevisionPublished fields ->
       let AgentSession agent = fields.agentSession
           BlobDigests digests = fields.blobDigests

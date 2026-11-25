@@ -76,6 +76,8 @@
                 # The core PostgreSQL suite runs through Cabal in the development shell.
                 else if name == "hanmoto-core"
                 then pkgs.haskell.lib.dontCheck package
+                else if name == "hanmoto-server"
+                then pkgs.haskell.lib.disableCabalFlag package "management-test"
                 else package;
             })
             config.haskellProject.ownPackages))
@@ -83,6 +85,7 @@
         withHls = false;
       };
       packages = {
+        hanmoto = executables config.haskellProject.applicationScope.hanmoto-client;
         hanmoto-server = executables config.haskellProject.applicationScope.hanmoto-server;
         hanmoto-migrate = executables config.haskellProject.applicationScope.hanmoto-migrations;
         default = config.packages.hanmoto-server;

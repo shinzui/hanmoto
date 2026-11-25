@@ -28,6 +28,13 @@ data RetitleData = RetitleData
   }
   deriving stock (Generic, Eq, Show)
 
+data TransferOwnerData = TransferOwnerData
+  { owner :: !Text,
+    actor :: !Text,
+    timestamp :: !UTCTime
+  }
+  deriving stock (Generic, Eq, Show)
+
 data CommitRevisionData = CommitRevisionData
   { revisionId :: !RevisionId,
     sequence :: !Natural,
@@ -84,6 +91,7 @@ data EraseData = EraseData
 data PublicationCommand
   = Create !CreateData
   | Retitle !RetitleData
+  | TransferOwner !TransferOwnerData
   | CommitRevision !CommitRevisionData
   | SetCurrent !SetCurrentData
   | SetLabel !SetLabelData
@@ -102,6 +110,13 @@ data PublicationCreatedData = PublicationCreatedData
 
 data PublicationRetitledData = PublicationRetitledData
   { actor :: !Text,
+    timestamp :: !UTCTime
+  }
+  deriving stock (Generic, Eq, Show)
+
+data PublicationOwnershipTransferredData = PublicationOwnershipTransferredData
+  { owner :: !Text,
+    actor :: !Text,
     timestamp :: !UTCTime
   }
   deriving stock (Generic, Eq, Show)
@@ -162,6 +177,7 @@ data PublicationErasedData = PublicationErasedData
 data PublicationEvent
   = PublicationCreated !PublicationCreatedData
   | PublicationRetitled !PublicationRetitledData
+  | PublicationOwnershipTransferred !PublicationOwnershipTransferredData
   | RevisionPublished !RevisionPublishedData
   | CurrentRevisionChanged !CurrentRevisionChangedData
   | RevisionLabelled !RevisionLabelledData

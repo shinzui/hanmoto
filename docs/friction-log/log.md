@@ -2,6 +2,15 @@
 
 ## 2026-11-25
 
+* **Addition**: FRIC-7 records detour interface friction with mori://shinzui/haskell-jitsurei/docs/api-rfc9457-problem-details: Generated MultiVerb clients reject an unlisted problem media type
+
+
+* **Addition**: FRIC-6 records blocked interface friction with mori://shinzui/meibo/docs/initial-spec: Meibo principal reads omit the accountable agent owner
+
+
+* **Addition**: FRIC-5 records blocked interface friction with mori://shinzui/kikan-en/okf/improvement-requests/concepts/IR-6: Kikan-En has no released Hanmoto publication authorization contract
+
+
 * **Addition**: FRIC-4 records detour tooling friction with mori://shinzui/unkai: Unkai release bounds exclude the retained runtime dependencies
 
 

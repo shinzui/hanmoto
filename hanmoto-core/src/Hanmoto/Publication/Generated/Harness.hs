@@ -26,6 +26,7 @@ harnessAssertions =
     -- clock-free: spec samples no wall clock (verified at scaffold time)
     ("golden round-trip: PublicationCreated", roundTrips sampleEventPublicationCreated),
     ("golden round-trip: PublicationRetitled", roundTrips sampleEventPublicationRetitled),
+    ("golden round-trip: PublicationOwnershipTransferred", roundTrips sampleEventPublicationOwnershipTransferred),
     ("golden round-trip: RevisionPublished", roundTrips sampleEventRevisionPublished),
     ("golden round-trip: CurrentRevisionChanged", roundTrips sampleEventCurrentRevisionChanged),
     ("golden round-trip: RevisionLabelled", roundTrips sampleEventRevisionLabelled),
@@ -61,6 +62,9 @@ sampleEventPublicationCreated = PublicationCreated (PublicationCreatedData "samp
 
 sampleEventPublicationRetitled :: PublicationEvent
 sampleEventPublicationRetitled = PublicationRetitled (PublicationRetitledData "sample-actor" sampleTime)
+
+sampleEventPublicationOwnershipTransferred :: PublicationEvent
+sampleEventPublicationOwnershipTransferred = PublicationOwnershipTransferred (PublicationOwnershipTransferredData "sample-owner" "sample-actor" sampleTime)
 
 sampleEventRevisionPublished :: PublicationEvent
 sampleEventRevisionPublished = RevisionPublished (RevisionPublishedData sampleRevisionId 0 "sample-contentDigest" (snd (NonEmpty.head (fixtureCases EventBindings.blobDigestsFixtures))) False "sample-actor" (snd (NonEmpty.head (fixtureCases EventBindings.agentSessionFixtures))) sampleTime)

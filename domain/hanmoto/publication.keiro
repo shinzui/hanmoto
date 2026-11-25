@@ -38,6 +38,7 @@ aggregate Publication
   # Descriptive metadata is stored in the application schema so erasure can remove it.
   command Create { owner:Text actor:Text timestamp:Time }
   command Retitle { actor:Text timestamp:Time }
+  command TransferOwner { owner:Text actor:Text timestamp:Time }
   command CommitRevision {
     revisionId:RevisionId
     sequence:Natural
@@ -62,6 +63,7 @@ aggregate Publication
 
   event PublicationCreated = fields(Create)
   event PublicationRetitled = fields(Retitle)
+  event PublicationOwnershipTransferred = fields(TransferOwner)
   event RevisionPublished = fields(CommitRevision)
   event CurrentRevisionChanged = fields(SetCurrent)
   event RevisionLabelled = fields(SetLabel)
@@ -79,6 +81,13 @@ aggregate Publication
     goto Active
   ArchivedState -- Retitle -->
     emit PublicationRetitled
+    goto ArchivedState
+
+  Active -- TransferOwner -->
+    emit PublicationOwnershipTransferred
+    goto Active
+  ArchivedState -- TransferOwner -->
+    emit PublicationOwnershipTransferred
     goto ArchivedState
 
   Active -- CommitRevision -->

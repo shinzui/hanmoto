@@ -28,6 +28,11 @@ main =
                 mapM_ (\status -> assertBool "missing probe response" (at status responses /= Null)) ["200", "503"]
             )
             ["/health/live", "/health/ready"],
+        testCase "publish declares JSON success and a problem JSON precondition conflict" $ do
+          let path = at "/v1/publications/{publication}/publish" (at "paths" doc)
+              responses = at "responses" (at "post" path)
+          assertBool "typed success" (at "application/json" (at "content" (at "200" responses)) /= Null)
+          assertBool "typed conflict" (at "application/problem+json" (at "content" (at "409" responses)) /= Null),
         testCase "library probe properties and nullable timestamp" $ do
           let schema = at "ProbeStatus" (at "schemas" (at "components" doc))
               props = at "properties" schema

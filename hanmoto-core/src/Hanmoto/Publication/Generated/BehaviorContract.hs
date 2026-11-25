@@ -133,7 +133,19 @@ instance ToJSON BehaviorConformanceReport where
 
 behaviorRequirements :: [BehaviorRequirement]
 behaviorRequirements =
-  [ -- PublicationAbsent x CommitRevision: required rejection
+  [ -- PublicationArchivedState x TransferOwner: live transition
+    BehaviorRequirement
+      { key = BehaviorKey "behavior-v1-055a44c81cb54039",
+        kind = LiveTransition,
+        evidence = GeneratedAuthoritative,
+        guardCoverage = GuardTotal,
+        source = PublicationArchivedState,
+        commandName = "TransferOwner",
+        expectedEdge = (Just (K.EdgeRef PublicationArchivedState 1)),
+        target = Just PublicationArchivedState,
+        eventKinds = ["PublicationOwnershipTransferred"]
+      },
+    -- PublicationAbsent x CommitRevision: required rejection
     BehaviorRequirement
       { key = BehaviorKey "behavior-v1-0d81bda01f0f87f0",
         kind = RequiredRejection,
@@ -177,7 +189,7 @@ behaviorRequirements =
         guardCoverage = GuardTotal,
         source = PublicationActive,
         commandName = "SetCurrent",
-        expectedEdge = (Just (K.EdgeRef PublicationActive 2)),
+        expectedEdge = (Just (K.EdgeRef PublicationActive 3)),
         target = Just PublicationActive,
         eventKinds = ["CurrentRevisionChanged"]
       },
@@ -217,6 +229,18 @@ behaviorRequirements =
         target = Nothing,
         eventKinds = []
       },
+    -- PublicationAbsent x TransferOwner: required rejection
+    BehaviorRequirement
+      { key = BehaviorKey "behavior-v1-3b97c6a59b146036",
+        kind = RequiredRejection,
+        evidence = GeneratedAuthoritative,
+        guardCoverage = GuardNotApplicable,
+        source = PublicationAbsent,
+        commandName = "TransferOwner",
+        expectedEdge = Nothing,
+        target = Nothing,
+        eventKinds = []
+      },
     -- PublicationArchivedState x Retitle: live transition
     BehaviorRequirement
       { key = BehaviorKey "behavior-v1-43203377aec49e43",
@@ -237,7 +261,7 @@ behaviorRequirements =
         guardCoverage = GuardTotal,
         source = PublicationActive,
         commandName = "CommitRevision",
-        expectedEdge = (Just (K.EdgeRef PublicationActive 1)),
+        expectedEdge = (Just (K.EdgeRef PublicationActive 2)),
         target = Just PublicationActive,
         eventKinds = ["RevisionPublished"]
       },
@@ -261,9 +285,21 @@ behaviorRequirements =
         guardCoverage = GuardTotal,
         source = PublicationArchivedState,
         commandName = "Restore",
-        expectedEdge = (Just (K.EdgeRef PublicationArchivedState 2)),
+        expectedEdge = (Just (K.EdgeRef PublicationArchivedState 3)),
         target = Just PublicationActive,
         eventKinds = ["PublicationRestored"]
+      },
+    -- PublicationActive x TransferOwner: live transition
+    BehaviorRequirement
+      { key = BehaviorKey "behavior-v1-6300a65b4746d23d",
+        kind = LiveTransition,
+        evidence = GeneratedAuthoritative,
+        guardCoverage = GuardTotal,
+        source = PublicationActive,
+        commandName = "TransferOwner",
+        expectedEdge = (Just (K.EdgeRef PublicationActive 1)),
+        target = Just PublicationActive,
+        eventKinds = ["PublicationOwnershipTransferred"]
       },
     -- PublicationAbsent x Withdraw: required rejection
     BehaviorRequirement
@@ -357,7 +393,7 @@ behaviorRequirements =
         guardCoverage = GuardTotal,
         source = PublicationArchivedState,
         commandName = "Erase",
-        expectedEdge = (Just (K.EdgeRef PublicationArchivedState 3)),
+        expectedEdge = (Just (K.EdgeRef PublicationArchivedState 4)),
         target = Just PublicationErasedState,
         eventKinds = ["PublicationErased"]
       },
@@ -405,7 +441,7 @@ behaviorRequirements =
         guardCoverage = GuardTotal,
         source = PublicationActive,
         commandName = "SetLabel",
-        expectedEdge = (Just (K.EdgeRef PublicationActive 3)),
+        expectedEdge = (Just (K.EdgeRef PublicationActive 4)),
         target = Just PublicationActive,
         eventKinds = ["RevisionLabelled"]
       },
@@ -417,7 +453,7 @@ behaviorRequirements =
         guardCoverage = GuardTotal,
         source = PublicationArchivedState,
         commandName = "Withdraw",
-        expectedEdge = (Just (K.EdgeRef PublicationArchivedState 1)),
+        expectedEdge = (Just (K.EdgeRef PublicationArchivedState 2)),
         target = Just PublicationArchivedState,
         eventKinds = ["RevisionWithdrawn"]
       },
@@ -501,7 +537,7 @@ behaviorRequirements =
         guardCoverage = GuardTotal,
         source = PublicationActive,
         commandName = "Withdraw",
-        expectedEdge = (Just (K.EdgeRef PublicationActive 4)),
+        expectedEdge = (Just (K.EdgeRef PublicationActive 5)),
         target = Just PublicationActive,
         eventKinds = ["RevisionWithdrawn"]
       },
@@ -525,7 +561,7 @@ behaviorRequirements =
         guardCoverage = GuardTotal,
         source = PublicationActive,
         commandName = "Erase",
-        expectedEdge = (Just (K.EdgeRef PublicationActive 6)),
+        expectedEdge = (Just (K.EdgeRef PublicationActive 7)),
         target = Just PublicationErasedState,
         eventKinds = ["PublicationErased"]
       },
@@ -549,7 +585,7 @@ behaviorRequirements =
         guardCoverage = GuardTotal,
         source = PublicationActive,
         commandName = "Archive",
-        expectedEdge = (Just (K.EdgeRef PublicationActive 5)),
+        expectedEdge = (Just (K.EdgeRef PublicationActive 6)),
         target = Just PublicationArchivedState,
         eventKinds = ["PublicationArchived"]
       },
@@ -561,6 +597,18 @@ behaviorRequirements =
         guardCoverage = GuardNotApplicable,
         source = PublicationAbsent,
         commandName = "SetCurrent",
+        expectedEdge = Nothing,
+        target = Nothing,
+        eventKinds = []
+      },
+    -- PublicationErasedState x TransferOwner: required rejection
+    BehaviorRequirement
+      { key = BehaviorKey "behavior-v1-fcb53a3c921f2e0a",
+        kind = RequiredRejection,
+        evidence = GeneratedAuthoritative,
+        guardCoverage = GuardNotApplicable,
+        source = PublicationErasedState,
+        commandName = "TransferOwner",
         expectedEdge = Nothing,
         target = Nothing,
         eventKinds = []
@@ -727,6 +775,7 @@ commandKind :: PublicationCommand -> Text
 commandKind command = case command of
   Create _ -> "Create"
   Retitle _ -> "Retitle"
+  TransferOwner _ -> "TransferOwner"
   CommitRevision _ -> "CommitRevision"
   SetCurrent _ -> "SetCurrent"
   SetLabel _ -> "SetLabel"

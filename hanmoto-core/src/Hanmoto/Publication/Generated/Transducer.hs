@@ -47,6 +47,16 @@ publicationTransducer =
               }
           )
         B.goto PublicationActive
+      B.onCmd inCtorTransferOwner $ \d -> B.do
+        B.emit
+          wirePublicationOwnershipTransferred
+          ( PublicationOwnershipTransferredTermFields
+              { owner = d.owner,
+                actor = d.actor,
+                timestamp = d.timestamp
+              }
+          )
+        B.goto PublicationActive
       B.onCmd inCtorCommitRevision $ \d -> B.do
         B.emit
           wireRevisionPublished
@@ -122,6 +132,16 @@ publicationTransducer =
               }
           )
         B.goto PublicationArchivedState
+      B.onCmd inCtorTransferOwner $ \d -> B.do
+        B.emit
+          wirePublicationOwnershipTransferred
+          ( PublicationOwnershipTransferredTermFields
+              { owner = d.owner,
+                actor = d.actor,
+                timestamp = d.timestamp
+              }
+          )
+        B.goto PublicationArchivedState
       B.onCmd inCtorWithdraw $ \d -> B.do
         B.emit
           wireRevisionWithdrawn
@@ -157,7 +177,7 @@ publicationTransducer =
       _ -> False
 
 publicationFoldFingerprint :: Text
-publicationFoldFingerprint = "a76c304784f5b3f23524e81c0ee4e269"
+publicationFoldFingerprint = "0e627eeeaf003bc8688ddb313e64202d"
 
 data BehaviorOwnership = GeneratedOwned | HoleOwned
   deriving stock (Eq, Show)
@@ -169,16 +189,18 @@ publicationPredicateVerifications =
   sequence
     [ verifyTransition "transition1AbsentCreate" GeneratedOwned PublicationAbsent 0,
       verifyTransition "transition2ActiveRetitle" GeneratedOwned PublicationActive 0,
-      verifyTransition "transition4ActiveCommitRevision" GeneratedOwned PublicationActive 1,
-      verifyTransition "transition5ActiveSetCurrent" GeneratedOwned PublicationActive 2,
-      verifyTransition "transition6ActiveSetLabel" GeneratedOwned PublicationActive 3,
-      verifyTransition "transition7ActiveWithdraw" GeneratedOwned PublicationActive 4,
-      verifyTransition "transition9ActiveArchive" GeneratedOwned PublicationActive 5,
-      verifyTransition "transition11ActiveErase" GeneratedOwned PublicationActive 6,
+      verifyTransition "transition4ActiveTransferOwner" GeneratedOwned PublicationActive 1,
+      verifyTransition "transition6ActiveCommitRevision" GeneratedOwned PublicationActive 2,
+      verifyTransition "transition7ActiveSetCurrent" GeneratedOwned PublicationActive 3,
+      verifyTransition "transition8ActiveSetLabel" GeneratedOwned PublicationActive 4,
+      verifyTransition "transition9ActiveWithdraw" GeneratedOwned PublicationActive 5,
+      verifyTransition "transition11ActiveArchive" GeneratedOwned PublicationActive 6,
+      verifyTransition "transition13ActiveErase" GeneratedOwned PublicationActive 7,
       verifyTransition "transition3ArchivedStateRetitle" GeneratedOwned PublicationArchivedState 0,
-      verifyTransition "transition8ArchivedStateWithdraw" GeneratedOwned PublicationArchivedState 1,
-      verifyTransition "transition10ArchivedStateRestore" GeneratedOwned PublicationArchivedState 2,
-      verifyTransition "transition12ArchivedStateErase" GeneratedOwned PublicationArchivedState 3
+      verifyTransition "transition5ArchivedStateTransferOwner" GeneratedOwned PublicationArchivedState 1,
+      verifyTransition "transition10ArchivedStateWithdraw" GeneratedOwned PublicationArchivedState 2,
+      verifyTransition "transition12ArchivedStateRestore" GeneratedOwned PublicationArchivedState 3,
+      verifyTransition "transition14ArchivedStateErase" GeneratedOwned PublicationArchivedState 4
     ]
   where
     verifyTransition label owner source edgeIndex =

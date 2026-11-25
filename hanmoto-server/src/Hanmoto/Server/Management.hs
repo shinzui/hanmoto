@@ -1,0 +1,532 @@
+module Hanmoto.Server.Management
+  ( Management (..),
+    DatabaseEffects,
+    managementServer,
+    authorizedRevision,
+  )
+where
+
+import Control.Monad (forM, unless, when)
+import Control.Monad.Except (ExceptT (..), runExceptT, throwError)
+import Control.Monad.IO.Class (liftIO)
+import Data.Aeson (ToJSON, encode)
+import Data.ByteString qualified as Bytes
+import Data.Foldable (toList)
+import Data.IORef (newIORef, readIORef, writeIORef)
+import Data.KindID qualified as KindID
+import Data.List (sortOn)
+import Data.Map.Strict qualified as Map
+import Data.Maybe (fromMaybe, isNothing)
+import Data.Ord (Down (..))
+import Data.Set qualified as Set
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Effectful (Eff, IOE)
+import Effectful.Error.Static (Error)
+import Hanmoto.Api.Publication
+import Hanmoto.Api.Result
+import Hanmoto.Publication.Identity
+import Hanmoto.Publication.Manifest qualified as Manifest
+import Hanmoto.Publication.Revision qualified as Domain
+import Hanmoto.Publication.Storage qualified as Storage
+import Hanmoto.Publication.Storage.Publish qualified as Storage
+import Hanmoto.Publication.Storage.SignedUpload qualified as Storage
+import Hanmoto.Publication.Store qualified as Store
+import Hanmoto.Server.Authority qualified as Auth
+import Hanmoto.Server.RoleJournal qualified as Roles
+import Kiroku.Store.Effect (Store)
+import Kiroku.Store.Effect.Resource (KirokuStoreResource)
+import Kiroku.Store.Error (StoreError)
+import Kiroku.Store.Transaction (runTransaction)
+import Servant.API (SourceIO)
+import Servant.Server (Handler)
+import Servant.Server.Generic (AsServerT)
+import Servant.Types.SourceT (SourceT (..), StepT (..))
+
+type DatabaseEffects = '[Store, Error StoreError, KirokuStoreResource, IOE]
+
+data Management = Management
+  { authority :: !Auth.Authority,
+    publisher :: !Storage.Publisher,
+    database :: forall a. Eff DatabaseEffects a -> IO (Either StoreError a),
+    viewerBase :: !Text,
+    directUpload :: !(Maybe (Storage.UploadId -> Manifest.ManifestFile -> IO (Either Storage.SigningFailure Storage.SignedUpload)))
+  }
+
+data Failure
+  = Invalid !Text !Text
+  | Unauthorized
+  | PermissionDenied
+  | MissingOwner
+  | Hidden
+  | Rejected !Text !Text
+  | StaleCurrent !(Maybe RevisionId)
+  | Limit !Text !Text
+  | DependencyDown !Text
+
+type Operation a = ExceptT Failure IO a
+
+managementServer :: Maybe Management -> ManagementRoutes (AsServerT Handler)
+managementServer settings =
+  ManagementRoutes
+    { list = \bearer proof after limit ->
+        route settings bearer proof $ \environment caller -> listPublications environment caller after limit,
+      publication = \publication -> publicationServer settings publication
+    }
+
+publicationServer :: Maybe Management -> Text -> PublicationRoutes (AsServerT Handler)
+publicationServer settings raw =
+  PublicationRoutes
+    { create = write Auth.Create Auth.NewPublication $ \environment caller publication key draft ->
+        createPublication environment caller publication key draft,
+      detail = readRoute Auth.View $ \environment _ publication -> do
+        (state, stored) <- publicationState environment publication
+        details <- maybe (throwError Hidden) pure stored
+        pure (publicationView raw state details),
+      retitle = write Auth.Manage Auth.ExistingPublication $ \environment caller publication key draft ->
+        mutate environment caller publication key (Domain.RetitlePublication (metadata draft)),
+      prepare = write Auth.Publish Auth.ExistingPublication prepare,
+      upload = \uploadId digest ->
+        write Auth.Publish Auth.ExistingPublication $ \environment caller publication key source ->
+          uploadFile environment caller publication key uploadId digest source,
+      publish = write Auth.Publish Auth.ExistingPublication publish,
+      current = revisionRoute Store.Current,
+      setCurrent = write Auth.Manage Auth.ExistingPublication $ \environment caller publication key request -> do
+        revision <- parseRevision request.revision
+        expected <- precondition request.expectedCurrent
+        mutate environment caller publication key (Domain.SetCurrentRevision revision expected),
+      history = readRoute Auth.ViewHistory $ \environment _ publication -> do
+        (state, _) <- publicationState environment publication
+        forM (sortOn (Down . (.sequence)) (toList state.revisions)) (revisionView environment publication),
+      revision = \identifier bearer proof ->
+        route settings bearer proof $ \environment caller -> do
+          publication <- parsePublication raw
+          selected <- Store.ById <$> parseRevision identifier
+          authorizedRevision environment caller publication selected >>= revisionView environment publication,
+      labelled = revisionRoute . Store.ByLabel,
+      setLabel = \label ->
+        write Auth.Manage Auth.ExistingPublication $ \environment caller publication key request -> do
+          revision <- parseRevision request.revision
+          mutate environment caller publication key (Domain.SetRevisionLabel label revision),
+      withdraw = \identifier ->
+        write Auth.Manage Auth.ExistingPublication $ \environment caller publication key request -> do
+          revision <- parseRevision identifier
+          replacement <- traverse parseRevision request.replacement
+          outcome <- db environment (Storage.withdrawRevision environment.publisher publication (actor caller) key revision request.reason replacement)
+          mutationOutcome publication outcome,
+      setRole = write Auth.Manage Auth.ExistingPublication configureRole,
+      transfer = write Auth.Erase Auth.ExistingPublication transferOwner,
+      archive = lifecycle Auth.Manage Domain.ArchivePublication,
+      restore = lifecycle Auth.Manage Domain.RestorePublication,
+      erase = \bearer proof rawKey ->
+        write
+          Auth.Erase
+          Auth.ExistingPublication
+          ( \environment caller publication key () ->
+              withRoleFence environment publication $ do
+                authorize environment True caller Auth.Erase (Auth.ExistingPublication publication)
+                outcome <- db environment (Storage.erasePublication environment.publisher publication (actor caller) key)
+                mutationOutcome publication outcome
+          )
+          bearer
+          proof
+          rawKey
+          ()
+    }
+  where
+    write :: Auth.Permission -> (PublicationId -> Auth.Resource) -> (Management -> Auth.VerifiedCaller -> PublicationId -> Domain.OperationKey -> input -> Operation result) -> Maybe Text -> Maybe Text -> Maybe Text -> input -> Handler (Outcome result)
+    write permission resource command bearer proof rawKey payload =
+      route settings bearer proof $ \environment caller -> do
+        publication <- parsePublication raw
+        authorize environment True caller permission (resource publication)
+        key <- maybe (throwError (Invalid "idempotency_key" "An Idempotency-Key of 1 to 256 characters is required")) pure (rawKey >>= Domain.operationKey)
+        command environment caller publication key payload
+
+    readRoute :: Auth.Permission -> (Management -> Auth.VerifiedCaller -> PublicationId -> Operation result) -> Maybe Text -> Maybe Text -> Handler (Outcome result)
+    readRoute permission query bearer proof =
+      route settings bearer proof $ \environment caller -> do
+        publication <- parsePublication raw
+        authorize environment False caller permission (Auth.ExistingPublication publication)
+        query environment caller publication
+
+    revisionRoute selector bearer proof =
+      route settings bearer proof $ \environment caller -> do
+        publication <- parsePublication raw
+        authorizedRevision environment caller publication selector >>= revisionView environment publication
+
+    lifecycle permission mutation bearer proof rawKey =
+      write
+        permission
+        Auth.ExistingPublication
+        (\environment caller publication key () -> mutate environment caller publication key mutation)
+        bearer
+        proof
+        rawKey
+        ()
+
+route ::
+  Maybe Management ->
+  Maybe Text ->
+  Maybe Text ->
+  (Management -> Auth.VerifiedCaller -> Operation a) ->
+  Handler (Outcome a)
+route settings bearer proof operation = liftIO $ do
+  result <- runExceptT $ do
+    let authority = maybe Auth.unavailableAuthority (.authority) settings
+    caller <- provider (Auth.authenticateCaller authority bearer proof)
+    environment <- maybe (throwError (DependencyDown "authorization")) pure settings
+    operation environment caller
+  pure (either failureResponse Success result)
+
+authorize :: Management -> Bool -> Auth.VerifiedCaller -> Auth.Permission -> Auth.Resource -> Operation ()
+authorize environment fresh caller permission resource =
+  provider (Auth.requirePermission environment.authority fresh caller permission resource)
+
+provider :: IO (Either Auth.AuthorityFailure a) -> Operation a
+provider action = ExceptT $ fmap (either (Left . providerFailure) Right) action
+
+providerFailure :: Auth.AuthorityFailure -> Failure
+providerFailure = \case
+  Auth.InvalidCredentials -> Unauthorized
+  Auth.Denied -> PermissionDenied
+  Auth.AccountableOwnerMissing -> MissingOwner
+  Auth.AuthorityUnavailable -> DependencyDown "authorization"
+
+-- Check authorization before loading a title or revision. Current and labelled
+-- revisions are eligible with View. Every other revision needs ViewHistory.
+authorizedRevision :: Management -> Auth.VerifiedCaller -> PublicationId -> Store.RevisionSelector -> Operation Domain.RevisionRecord
+authorizedRevision environment caller publication selector = do
+  authorize environment False caller Auth.View target
+  (state, _) <- publicationState environment publication
+  unless (state.status == Domain.Active) (throwError Hidden)
+  revision <- db environment (Store.resolveRevision publication selector) >>= maybe (throwError Hidden) pure
+  when (revision.withdrawnAt /= Nothing) (throwError Hidden)
+  unless (state.current == Just revision.revisionId || revision.revisionId `elem` Map.elems state.labels) $
+    authorize environment False caller Auth.ViewHistory target
+  pure revision
+  where
+    target = Auth.ExistingPublication publication
+
+publicationState :: Management -> PublicationId -> Operation (Domain.PublicationState, Maybe Domain.PublicationMetadata)
+publicationState environment publication = do
+  record <- db environment (Store.readPublication publication)
+  case record of
+    Just found@(state, _) | state.status /= Domain.Erased -> pure found
+    _ -> throwError Hidden
+
+createPublication :: Management -> Auth.VerifiedCaller -> PublicationId -> Domain.OperationKey -> PublicationDraft -> Operation MutationResult
+createPublication environment caller publication key draft = withRoleFence environment publication $ do
+  authorize environment True caller Auth.Create (Auth.NewPublication publication)
+  let principal = Auth.callerPrincipal caller
+      details = metadata draft
+  when (Text.null (Text.strip details.title)) (throwError (Invalid "title" "A publication title is required"))
+  (owner, relations) <- case principal.kind of
+    Auth.Person -> pure (principal.subject, [Auth.PutRelation principal.subject Auth.Owner])
+    Auth.Agent (Just owner) -> pure (owner, [Auth.PutRelation owner Auth.Owner, Auth.PutRelation principal.subject Auth.Editor])
+    Auth.Agent Nothing -> throwError MissingOwner
+  let ownerKey = subjectText owner
+      mutation = Domain.CreatePublication ownerKey details
+  previous <- db environment (Store.lookupPublicationReceipt publication (actor caller) key mutation)
+  case previous of
+    Just result -> resultValue publication False <$> liftEither domainFailure result
+    Nothing -> do
+      state <- db environment (Store.readPublication publication)
+      unless (isNothing state) (throwError (Rejected "publication_exists" "This publication identity is already reserved"))
+      reserved <- db environment (Store.claimPublicationProvisioning publication (actor caller) key ownerKey details)
+      unless reserved (throwError (Rejected "publication_exists" "This publication identity is already reserved"))
+      provider (environment.authority.changeRelations publication (digestIntent publication (actor caller) key ("create" :: Text, ownerKey, details)) relations)
+      mutate environment caller publication key mutation
+
+configureRole :: Management -> Auth.VerifiedCaller -> PublicationId -> Domain.OperationKey -> RoleRequest -> Operation MutationResult
+configureRole environment caller publication key request =
+  changeRole environment caller publication key Auth.Manage ("role" :: Text, request) $ \_ -> do
+    let eligibility = if request.present then Auth.ActiveOnly else Auth.AnyLifecycle
+    target <- provider (environment.authority.resolveSubject eligibility request.principal)
+    let role = case request.role of
+          Manager -> Auth.Manager
+          Editor -> Auth.Editor
+          Commenter -> Auth.Commenter
+          Viewer -> Auth.Viewer
+        change = if request.present then Auth.PutRelation else Auth.RemoveRelation
+    pure ([change target role], Nothing)
+
+transferOwner :: Management -> Auth.VerifiedCaller -> PublicationId -> Domain.OperationKey -> TransferOwnership -> Operation MutationResult
+transferOwner environment caller publication key request =
+  changeRole environment caller publication key Auth.Erase ("transfer" :: Text, request) $ \state -> do
+    prior <- maybe (throwError MissingOwner) pure state.owner
+    if prior == request.owner
+      then pure ([], Nothing)
+      else do
+        old <- provider (environment.authority.resolveSubject Auth.AnyLifecycle prior)
+        new <- provider (environment.authority.resolveSubject Auth.ActiveOnly request.owner)
+        pure ([Auth.PutRelation new Auth.Owner, Auth.RemoveRelation old Auth.Owner], Just (subjectText new))
+
+changeRole :: (ToJSON a) => Management -> Auth.VerifiedCaller -> PublicationId -> Domain.OperationKey -> Auth.Permission -> a -> (Domain.PublicationState -> Operation ([Auth.RelationChange], Maybe Text)) -> Operation MutationResult
+changeRole environment caller publication key permission request plan = withRoleFence environment publication $ do
+  authorize environment True caller permission target
+  pending <- db environment (Roles.pendingRoleIntent publication)
+  case pending of
+    Nothing -> pure ()
+    Just intent -> applyRole environment publication intent >> pure ()
+  authorize environment True caller permission target
+  previous <- db environment (Roles.readRoleIntent publication author.principal operation)
+  case previous of
+    Just (intent, Just result)
+      | intent.fingerprint == fingerprint -> pure result
+      | otherwise -> throwError (Rejected "operation_key_conflict" "The operation key already names a different role change")
+    Just (_, Nothing) -> throwError (DependencyDown "database")
+    Nothing -> do
+      (state, _) <- publicationState environment publication
+      (changes, owner) <- plan state
+      let intent = Roles.RoleIntent author.principal author.agentSession operation fingerprint changes owner
+      db environment (Roles.reserveRoleIntent publication intent)
+      applyRole environment publication intent
+  where
+    target = Auth.ExistingPublication publication
+    author = actor caller
+    operation = Domain.operationKeyText key
+    fingerprint = digestIntent publication author key request
+
+applyRole :: Management -> PublicationId -> Roles.RoleIntent -> Operation MutationResult
+applyRole environment publication intent = do
+  unless (null intent.relations) $
+    provider (environment.authority.changeRelations publication intent.fingerprint intent.relations)
+  case intent.owner of
+    Just owner -> do
+      let author = Domain.CommandActor intent.actor intent.session
+      key <- maybe (throwError (DependencyDown "database")) pure (Domain.operationKey ("role-transfer:" <> intent.fingerprint))
+      accepted <-
+        db
+          environment
+          ( Store.submitPublicationWith publication author key (Domain.TransferPublicationOwner owner) $ \result ->
+              Roles.finishRoleIntent publication intent (resultValue publication False result)
+          )
+          >>= liftEither domainFailure
+      pure (resultValue publication False accepted)
+    Nothing -> do
+      (state, _) <- publicationState environment publication
+      let result = MutationResult (KindID.toText publication) Nothing (revisionIdText <$> state.current) (not (null intent.relations)) False
+      db environment (runTransaction (Roles.finishRoleIntent publication intent result))
+      pure result
+
+withRoleFence :: Management -> PublicationId -> Operation a -> Operation a
+withRoleFence environment publication operation = ExceptT $ do
+  locked <- Roles.withRoleFence environment.publisher.database publication (runExceptT operation)
+  pure (either (const (Left (DependencyDown "database"))) id locked)
+
+digestIntent :: (ToJSON a) => PublicationId -> Domain.CommandActor -> Domain.OperationKey -> a -> Text
+digestIntent publication author key request =
+  Manifest.digestText (Manifest.hashBytes (encode (KindID.toText publication, author, Domain.operationKeyText key, request)))
+
+listPublications :: Management -> Auth.VerifiedCaller -> Maybe Text -> Maybe Int -> Operation PublicationPage
+listPublications environment caller rawCursor rawLimit = do
+  let limit = fromMaybe 30 rawLimit
+  when (limit < 1 || limit > 100) (throwError (Invalid "page_limit" "The page limit must be between 1 and 100"))
+  after <- traverse parsePublication rawCursor
+  allowed <- provider (Auth.visiblePublications environment.authority caller)
+  rows <- db environment (Store.readVisiblePublications (Set.toList allowed) after (limit + 1))
+  let (page, remaining) = splitAt limit rows
+      cursor = case (remaining, reverse page) of
+        (_ : _, (identifier, _, _) : _) -> Just identifier
+        _ -> Nothing
+  pure (PublicationPage (map (\(identifier, state, details) -> publicationView identifier state details) page) cursor)
+
+publicationView :: Text -> Domain.PublicationState -> Domain.PublicationMetadata -> PublicationView
+publicationView identifier state details =
+  PublicationView identifier details.title details.description status (revisionIdText <$> state.current)
+  where
+    status = case state.status of
+      Domain.Active -> "active"
+      Domain.Archived -> "archived"
+      Domain.Erased -> "erased"
+
+revisionView :: Management -> PublicationId -> Domain.RevisionRecord -> Operation RevisionView
+revisionView environment publication revision = do
+  details <- db environment (Store.readRevisionMetadata publication revision.revisionId)
+  pure $
+    RevisionView
+      { revision = revisionIdText revision.revisionId,
+        sequence = revision.sequence,
+        digest = revision.digest,
+        author = revision.author,
+        agentSession = revision.agentSession,
+        publishedAt = revision.publishedAt,
+        withdrawnAt = revision.withdrawnAt,
+        message = details >>= (.message) . fst,
+        viewerUrl = viewerUrl environment publication revision.revisionId
+      }
+
+prepare :: Management -> Auth.VerifiedCaller -> PublicationId -> Domain.OperationKey -> ManifestDraft -> Operation PrepareResult
+prepare environment caller publication key draft = do
+  entry <- traverse (parseValue "entry_path" Manifest.relativePath) draft.entryPath
+  files <- traverse manifestFile draft.files
+  manifest <- liftEither manifestFailure $ Manifest.makeManifest environment.publisher.limits entry files
+  prepared <- db environment (Storage.prepareRevision environment.publisher publication (actor caller) key manifest) >>= liftEither storageFailure
+  let missing = Set.fromList prepared.missing
+      entries = Map.fromList [(file.sha256Digest, file) | file <- Manifest.manifestFiles manifest]
+  uploads <- case environment.directUpload of
+    Nothing -> pure []
+    Just sign -> forM (Map.elems (Map.restrictKeys entries missing)) $ \file -> do
+      signed <- liftIO (sign prepared.uploadId file) >>= liftEither (const (DependencyDown "upload_signing"))
+      pure (UploadTarget (Manifest.digestText file.sha256Digest) signed.url signed.headers)
+  pure (PrepareResult (KindID.toText prepared.uploadId) (revisionIdText prepared.revisionId) (map Manifest.digestText prepared.missing) uploads)
+  where
+    manifestFile file =
+      Manifest.ManifestFile
+        <$> parseValue "path" Manifest.relativePath file.path
+        <*> parseValue "digest" Manifest.sha256 file.sha256
+        <*> parseValue "file_size" Manifest.byteSize (toInteger file.size)
+        <*> parseValue "media_type" Manifest.mediaType file.mediaType
+
+uploadFile :: Management -> Auth.VerifiedCaller -> PublicationId -> Domain.OperationKey -> Text -> Text -> SourceIO UploadBytes -> Operation UploadResult
+uploadFile environment caller publication key uploadId digest source = do
+  upload <- parseIdentifier "upload_id" (KindID.parseText @"upload") uploadId
+  sha <- parseValue "digest" Manifest.sha256 digest
+  result <- liftIO $ unSourceT source $ \start -> do
+    cursor <- newIORef start
+    let pull =
+          readIORef cursor >>= \case
+            Stop -> pure Bytes.empty
+            Error _ -> ioError (userError "Request body could not be read")
+            Skip next -> writeIORef cursor next >> pull
+            Effect advance -> advance >>= writeIORef cursor >> pull
+            Yield (UploadBytes chunk) next -> do
+              writeIORef cursor next
+              if Bytes.null chunk then pull else pure chunk
+    runDatabase environment (Storage.stageFile environment.publisher publication (actor caller) key upload sha pull)
+  outcome <- liftEither (const (DependencyDown "database")) result
+  case outcome of
+    Left (Storage.StorageFailure (Storage.AlreadyExists _)) -> pure (UploadResult True)
+    other -> UploadResult True <$ liftEither storageFailure other
+
+publish :: Management -> Auth.VerifiedCaller -> PublicationId -> Domain.OperationKey -> PublishRequest -> Operation PublishResult
+publish environment caller publication key request = do
+  upload <- parseIdentifier "upload_id" (KindID.parseText @"upload") request.uploadId
+  expected <- precondition request.expectedCurrent
+  let details = Domain.RevisionMetadata request.message Nothing
+  result <-
+    db environment (Storage.publishRevision environment.publisher publication (actor caller) key upload details expected request.setCurrent)
+      >>= liftEither storageFailure
+  revision <- maybe (throwError (DependencyDown "database")) pure result.resultRevision
+  published <- db environment (Store.resolveRevision publication (Store.ById revision)) >>= maybe (throwError Hidden) pure
+  pure $
+    PublishResult
+      { publication = KindID.toText publication,
+        revision = revisionIdText revision,
+        sequence = published.sequence,
+        digest = published.digest,
+        viewerUrl = viewerUrl environment publication revision,
+        current = revisionIdText <$> result.resultCurrent,
+        changed = result.changed,
+        moriUri = Nothing
+      }
+
+viewerUrl :: Management -> PublicationId -> RevisionId -> Text
+viewerUrl environment publication revision =
+  Text.dropWhileEnd (== '/') environment.viewerBase <> "/publications/" <> KindID.toText publication <> "/revisions/" <> revisionIdText revision
+
+mutate :: Management -> Auth.VerifiedCaller -> PublicationId -> Domain.OperationKey -> Domain.PublicationMutation -> Operation MutationResult
+mutate environment caller publication key mutation = do
+  result <- db environment (Store.submitPublication publication (actor caller) key mutation) >>= liftEither domainFailure
+  pure (resultValue publication False result)
+
+mutationOutcome :: PublicationId -> Either Storage.PublishFailure Domain.PublicationResult -> Operation MutationResult
+mutationOutcome publication (Left (Storage.CleanupPending committed _)) = pure (resultValue publication True committed)
+mutationOutcome publication outcome = resultValue publication False <$> liftEither storageFailure outcome
+
+resultValue :: PublicationId -> Bool -> Domain.PublicationResult -> MutationResult
+resultValue publication pending result =
+  MutationResult (KindID.toText publication) (revisionIdText <$> result.resultRevision) (revisionIdText <$> result.resultCurrent) result.changed pending
+
+metadata :: PublicationDraft -> Domain.PublicationMetadata
+metadata draft = Domain.PublicationMetadata draft.title draft.description
+
+actor :: Auth.VerifiedCaller -> Domain.CommandActor
+actor caller =
+  let principal = Auth.callerPrincipal caller
+   in Domain.CommandActor (subjectText principal.subject) principal.session
+
+subjectText :: Auth.Subject -> Text
+subjectText = \case
+  Auth.PersonSubject principal -> principal
+  Auth.AgentSubject principal -> principal
+  Auth.TeamMembers team -> team
+
+precondition :: Maybe CurrentPrecondition -> Operation Domain.ExpectedCurrent
+precondition Nothing = pure Domain.AnyCurrent
+precondition (Just expected) = Domain.ExpectCurrent <$> traverse parseRevision expected.revision
+
+parseRevision :: Text -> Operation RevisionId
+parseRevision = liftEither (const (Invalid "revision_id" "Invalid revision identity")) . parseRevisionId
+
+parsePublication :: Text -> Operation PublicationId
+parsePublication = parseIdentifier "publication_id" (KindID.parseText @"pub")
+
+parseIdentifier :: Text -> (Text -> Either e a) -> Text -> Operation a
+parseIdentifier name parse = liftEither (const (Invalid name "Invalid identity")) . parse
+
+parseValue :: Text -> (a -> Maybe b) -> a -> Operation b
+parseValue name parse = maybe (throwError (Invalid name "Invalid manifest field")) pure . parse
+
+db :: Management -> Eff DatabaseEffects a -> Operation a
+db environment action = liftIO (runDatabase environment action) >>= liftEither (const (DependencyDown "database"))
+
+runDatabase :: Management -> Eff DatabaseEffects a -> IO (Either StoreError a)
+runDatabase Management {database} = database
+
+liftEither :: (e -> Failure) -> Either e a -> Operation a
+liftEither convert = either (throwError . convert) pure
+
+manifestFailure :: Manifest.ManifestError -> Failure
+manifestFailure = \case
+  Manifest.TooManyFiles maximumFiles -> Limit "max_files" ("Maximum manifest file count is " <> showText maximumFiles)
+  Manifest.FileTooLarge _ maximumBytes -> Limit "max_file_bytes" ("Maximum file size in bytes is " <> showText maximumBytes)
+  Manifest.ManifestTooLarge maximumBytes -> Limit "max_total_bytes" ("Maximum bundle size in bytes is " <> showText maximumBytes)
+  failure -> Invalid "manifest" (showText failure)
+
+storageFailure :: Storage.PublishFailure -> Failure
+storageFailure = \case
+  Storage.InvalidManifest failure -> manifestFailure failure
+  Storage.ManifestTooLong -> Limit "max_manifest_bytes" "The canonical manifest exceeds the configured byte limit"
+  Storage.StorageFailure (Storage.ObjectTooLarge _ cap) -> Limit "max_file_bytes" ("Maximum uploaded bytes for the declaration is " <> showText cap)
+  Storage.StorageFailure (Storage.SizeMismatch _) -> Invalid "file_size" "Uploaded size does not match the declaration"
+  Storage.StorageFailure (Storage.DigestMismatch _) -> Invalid "digest" "Uploaded digest does not match the declaration"
+  Storage.StorageFailure (Storage.MediaMismatch _ _) -> Invalid "media_type" "Uploaded media does not match the declaration"
+  Storage.StorageFailure (Storage.MissingObject _) -> Invalid "upload_missing" "A declared upload is missing"
+  Storage.StorageFailure (Storage.GenerationChanged _) -> Rejected "generation_changed" "The uploaded generation changed"
+  Storage.StorageFailure _ -> DependencyDown "storage"
+  Storage.DomainFailure failure -> domainFailure failure
+  Storage.AttemptMissing -> Hidden
+  Storage.AttemptConflict -> Rejected "operation_key_conflict" "The operation key already names another manifest"
+  Storage.AttemptExpired -> Rejected "upload_expired" "The upload attempt has expired"
+  Storage.FileNotDeclared -> Invalid "file_not_declared" "The manifest does not declare this digest"
+  Storage.InvalidEntryText _ -> Invalid "entry_text" "The HTML entry point cannot be decoded"
+  Storage.CleanupPending _ _ -> DependencyDown "storage"
+  Storage.CouldNotLockStorage -> DependencyDown "database"
+
+domainFailure :: Domain.PublicationFailure -> Failure
+domainFailure = \case
+  Domain.PublicationMissing -> Hidden
+  Domain.CurrentConflict current -> StaleCurrent current
+  Domain.InvalidRevision _ -> Hidden
+  Domain.InvalidMetadata -> Invalid "metadata" "Invalid publication or revision metadata"
+  Domain.PublicationStreamFailure -> DependencyDown "database"
+  Domain.ConcurrentWrite -> DependencyDown "database"
+  other -> Rejected "publication_conflict" (showText other)
+
+failureResponse :: Failure -> Outcome a
+failureResponse = \case
+  Invalid code detail -> BadRequest (problem 400 code "Invalid request" detail False Nothing)
+  Unauthorized -> Unauthenticated (problem 401 "invalid_credentials" "Authentication required" "Valid authorization credentials are required" False Nothing)
+  PermissionDenied -> Forbidden (problem 403 "permission_denied" "Permission required" "The caller has no permission for this operation" False Nothing)
+  MissingOwner -> Forbidden (problem 403 "owner_required" "Accountable owner required" "The agent needs an active accountable owner" False Nothing)
+  Hidden -> NotFound (problem 404 "publication_unavailable" "Publication or revision unavailable" "The requested resource is unavailable" False Nothing)
+  Rejected code detail -> Conflict (problem 409 code "Conflict" detail False Nothing)
+  StaleCurrent current -> Conflict (problem 409 "current_conflict" "Current revision changed" "The supplied current revision precondition failed" False (revisionIdText <$> current))
+  Limit code detail -> LimitExceeded (problem 413 code "Publication limit exceeded" detail False Nothing)
+  DependencyDown dependency -> Unavailable (problem 503 (dependency <> "_unavailable") "Dependency unavailable" ("Could not reach " <> dependency) True Nothing)
+  where
+    problem status code title detail retryable current = Problem "about:blank" title status detail code retryable current
+
+showText :: (Show a) => a -> Text
+showText = Text.pack . show

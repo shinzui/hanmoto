@@ -1,0 +1,134 @@
+{-# LANGUAGE DeriveAnyClass #-}
+
+module Hanmoto.Server.Authority
+  ( Authority (..),
+    AuthorityFailure (..),
+    Principal (..),
+    PrincipalKind (..),
+    Eligibility (..),
+    Permission (..),
+    Resource (..),
+    ForwardedProof (..),
+    Relation (..),
+    RelationChange (..),
+    Subject (..),
+    VerifiedCaller,
+    authenticateCaller,
+    callerPrincipal,
+    requirePermission,
+    visiblePublications,
+    unavailableAuthority,
+  )
+where
+
+import Control.Monad.Except (ExceptT (..), runExceptT, throwError)
+import Data.Aeson (FromJSON, ToJSON)
+import Data.Set (Set)
+import Data.Text (Text)
+import Data.Text qualified as Text
+import GHC.Generics (Generic)
+import Hanmoto.Publication.Identity (PublicationId)
+
+data AuthorityFailure
+  = InvalidCredentials
+  | Denied
+  | AccountableOwnerMissing
+  | AuthorityUnavailable
+  deriving stock (Eq, Show)
+
+-- Directory identity resolved from the verified token's subject and session.
+data Principal = Principal
+  { subject :: !Subject,
+    kind :: !PrincipalKind,
+    session :: !(Maybe Text)
+  }
+  deriving stock (Eq, Show)
+
+data Subject = PersonSubject !Text | AgentSubject !Text | TeamMembers !Text
+  deriving stock (Eq, Ord, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON)
+
+data PrincipalKind = Person | Agent !(Maybe Subject)
+  deriving stock (Eq, Show)
+
+data Eligibility = ActiveOnly | AnyLifecycle
+  deriving stock (Eq, Show)
+
+data Permission = Create | View | ViewHistory | Publish | Manage | Erase
+  deriving stock (Eq, Ord, Show)
+
+data Resource = NewPublication !PublicationId | ExistingPublication !PublicationId
+  deriving stock (Eq, Show)
+
+data ForwardedProof = InScope | OutsideScope
+  deriving stock (Eq, Show)
+
+data Relation = Owner | Manager | Editor | Commenter | Viewer
+  deriving stock (Eq, Ord, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON)
+
+data RelationChange = PutRelation !Subject !Relation | RemoveRelation !Subject !Relation
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON)
+
+-- Implementations bind the audience to Hanmoto, accept configured schema hashes,
+-- and verify issuer, expiry, revocation, subject and scope before accepting proof.
+-- OutsideScope is returned only for a valid proof bound to the authenticated caller.
+data Authority = Authority
+  { authenticate :: !(Text -> IO (Either AuthorityFailure Principal)),
+    verifyProof :: !(Principal -> Text -> Maybe (Permission, Resource) -> IO (Either AuthorityFailure ForwardedProof)),
+    check :: !(Principal -> Permission -> Resource -> IO (Either AuthorityFailure ())),
+    lookup :: !(Principal -> Permission -> IO (Either AuthorityFailure (Set PublicationId))),
+    resolveSubject :: !(Eligibility -> Text -> IO (Either AuthorityFailure Subject)),
+    -- A mutation key identifies one atomic batch of idempotent tuple updates.
+    changeRelations :: !(PublicationId -> Text -> [RelationChange] -> IO (Either AuthorityFailure ()))
+  }
+
+data VerifiedCaller = VerifiedCaller
+  { principal :: !Principal,
+    proof :: !(Maybe Text)
+  }
+
+callerPrincipal :: VerifiedCaller -> Principal
+callerPrincipal caller = caller.principal
+
+authenticateCaller :: Authority -> Maybe Text -> Maybe Text -> IO (Either AuthorityFailure VerifiedCaller)
+authenticateCaller authority header proof = runExceptT $ do
+  token <- case header >>= Text.stripPrefix "Bearer " of
+    Just token | not (Text.null token) && not (Text.any (<= ' ') token) -> pure token
+    _ -> throwError InvalidCredentials
+  principal <- ExceptT (authority.authenticate token)
+  case (principal.subject, principal.kind, principal.session, proof) of
+    (PersonSubject _, Person, _, Just _) -> pure (VerifiedCaller principal proof)
+    (AgentSubject _, Agent _, Just _, _) -> pure (VerifiedCaller principal proof)
+    _ -> throwError InvalidCredentials
+
+requirePermission :: Authority -> Bool -> VerifiedCaller -> Permission -> Resource -> IO (Either AuthorityFailure ())
+requirePermission authority fresh caller permission resource = runExceptT $ do
+  verified <- case caller.proof of
+    Nothing -> pure OutsideScope
+    Just proof -> ExceptT (authority.verifyProof caller.principal proof (Just (permission, resource)))
+  case verified of
+    InScope | not fresh -> pure ()
+    _ -> ExceptT (authority.check caller.principal permission resource)
+
+visiblePublications :: Authority -> VerifiedCaller -> IO (Either AuthorityFailure (Set PublicationId))
+visiblePublications authority caller = runExceptT $ do
+  case caller.proof of
+    Nothing -> pure ()
+    Just proof -> ExceptT (authority.verifyProof caller.principal proof Nothing) >> pure ()
+  ExceptT (authority.lookup caller.principal View)
+
+unavailableAuthority :: Authority
+unavailableAuthority =
+  Authority
+    { authenticate = \_ -> unavailable,
+      verifyProof = \_ _ _ -> unavailable,
+      check = \_ _ _ -> unavailable,
+      lookup = \_ _ -> unavailable,
+      resolveSubject = \_ _ -> unavailable,
+      changeRelations = \_ _ _ -> unavailable
+    }
+  where
+    unavailable :: IO (Either AuthorityFailure a)
+    unavailable = pure (Left AuthorityUnavailable)

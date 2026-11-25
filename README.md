@@ -81,8 +81,10 @@ permissioned pages, which is a different granularity from a site.
 
 ## Status
 
-The local service has a six-package build, PostgreSQL migrations, health routes and an
-OpenAPI artifact. The [bootstrap MasterPlan](docs/masterplans/1-bootstrap-the-hanmoto-publication-service.md)
+The local service has PostgreSQL-backed revision history, verified filesystem and GCS
+storage adapters, and management HTTP and CLI acceptance tests. Live management depends
+on the publication authorization contract and accountable-owner lookup. The
+[bootstrap MasterPlan](docs/masterplans/1-bootstrap-the-hanmoto-publication-service.md)
 tracks the publication and deployment milestones for the [initial specification](docs/initial-spec.md).
 
 Kikan tracks the cross-service acceptance as

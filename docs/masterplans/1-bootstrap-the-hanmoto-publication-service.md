@@ -49,7 +49,7 @@ Hanmoto has no local ADR or registered ADR bundle at creation. The relevant port
 | 1 | Seed the Keiro service and migrate PostgreSQL | [docs/plans/1-seed-the-keiro-service-and-migrate-postgresql.md](../plans/1-seed-the-keiro-service-and-migrate-postgresql.md) | None | None | Complete |
 | 2 | Model publication manifests and revision history | [docs/plans/2-model-publication-manifests-and-revision-history.md](../plans/2-model-publication-manifests-and-revision-history.md) | EP-1 | None | Complete |
 | 3 | Publish verified revisions with local storage and Unkai | [docs/plans/3-publish-verified-revisions-with-local-storage-and-unkai.md](../plans/3-publish-verified-revisions-with-local-storage-and-unkai.md) | EP-2 M1 to start. EP-2 complete for M2 | None | Complete |
-| 4 | Authorize management commands and ship the publishing CLI | [docs/plans/4-authorize-management-commands-and-ship-the-publishing-cli.md](../plans/4-authorize-management-commands-and-ship-the-publishing-cli.md) | EP-3 M2 | None | Not Started |
+| 4 | Authorize management commands and ship the publishing CLI | [docs/plans/4-authorize-management-commands-and-ship-the-publishing-cli.md](../plans/4-authorize-management-commands-and-ship-the-publishing-cli.md) | EP-3 M2 | None | In Progress |
 | 5 | Serve isolated revisions and revocable guest links | [docs/plans/5-serve-isolated-revisions-and-revocable-guest-links.md](../plans/5-serve-isolated-revisions-and-revocable-guest-links.md) | EP-4 M1 to start. EP-4 complete for M2 | None | Not Started |
 | 6 | Associate Mori projects and deliver publication events | [docs/plans/6-associate-mori-projects-and-deliver-publication-events.md](../plans/6-associate-mori-projects-and-deliver-publication-events.md) | EP-4 to start. EP-5 M2 for event coverage in M2 | None | Not Started |
 | 7 | Deploy Hanmoto and prove the publication use cases | [docs/plans/7-deploy-hanmoto-and-prove-the-publication-use-cases.md](../plans/7-deploy-hanmoto-and-prove-the-publication-use-cases.md) | EP-3, EP-4, EP-5, EP-6 | None | Not Started |
@@ -78,9 +78,13 @@ Carry durable decisions into docs/adr/ during implementation. EP-2 owns identity
 
 EP-1 through EP-3 are complete. The service boots on migrated PostgreSQL. Publication commands use a replayable stream with version-checked projections and operation receipts. Tests cover local publish recovery and the Unkai object and signing requests. Live dependencies include mori://shinzui/kikan-en/okf/improvement-requests/concepts/IR-6, mori://shinzui/mori/okf/improvement-requests/concepts/IR-74 and mori://shinzui/nagare/okf/improvement-requests/concepts/IR-55. Completion requires the §13 evidence for mori://shinzui/kikan/okf/use-cases/concepts/UC-42 and mori://shinzui/kikan/okf/use-cases/concepts/UC-43.
 
+EP-4 has local HTTP and CLI evidence, including the authorized revision lookup for EP-5 M1. The management executable still needs the publication authority contract and accountable-owner read. EP-5 M2 and EP-6 continue to depend on EP-4 completion.
+
 ## Surprises & Discoveries
 
 On 2026-11-24, mori://shinzui/unkai published version `0.1.0.1` of its runtime, core and GCS bindings on Hackage. The [storage ExecPlan](../plans/3-publish-verified-revisions-with-local-storage-and-unkai.md) uses that release as the baseline for Cabal and Nix and owns verifying the adapter’s conditional writes and signing integration. EP-7 verifies a live signed upload with the deployed workload identity.
+
+The publication relationship contract and accountable-owner lookup are missing from the current provider interfaces. [FRIC-5](../friction-log/5-kikan-en-has-no-released-hanmoto-publication-authorization-contract.md) and [FRIC-6](../friction-log/6-meibo-principal-reads-omit-the-accountable-agent-owner.md) record the interfaces and evidence.
 
 ## Decision Log
 

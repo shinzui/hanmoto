@@ -1,0 +1,234 @@
+{-# LANGUAGE DeriveAnyClass #-}
+
+module Hanmoto.Api.Publication
+  ( ManagementRoutes (..),
+    PublicationRoutes (..),
+    Credentials,
+    PublicationDraft (..),
+    ManifestDraft (..),
+    ManifestEntry (..),
+    PrepareResult (..),
+    UploadTarget (..),
+    UploadBytes (..),
+    UploadResult (..),
+    PublishRequest (..),
+    PublishResult (..),
+    CurrentPrecondition (..),
+    MoveCurrent (..),
+    LabelRevision (..),
+    WithdrawRequest (..),
+    RoleRequest (..),
+    AssignableRole (..),
+    TransferOwnership (..),
+    MutationResult (..),
+    PublicationView (..),
+    PublicationPage (..),
+    RevisionView (..),
+  )
+where
+
+import Data.Aeson (FromJSON, ToJSON)
+import Data.ByteString (ByteString)
+import Data.ByteString.Lazy qualified as Lazy
+import Data.Int (Int64)
+import Data.OpenApi (NamedSchema (..), ToSchema (..))
+import Data.OpenApi.ParamSchema (binarySchema)
+import Data.Text (Text)
+import Data.Time (UTCTime)
+import Data.Word (Word64)
+import GHC.Generics (Generic)
+import Hanmoto.Api.Result (Outcome, ProblemJson, Responses)
+import Servant.API (Capture, Header, JSON, MimeRender (..), MimeUnrender (..), NamedRoutes, NoFraming, OctetStream, QueryParam, ReqBody, SourceIO, StdMethod (..), StreamBody, (:-), (:>))
+import Servant.API.MultiVerb (MultiVerb)
+
+type Credentials api = Header "Authorization" Text :> Header "X-En-Biscuit" Text :> api
+
+type Retriable api = Credentials (Header "Idempotency-Key" Text :> api)
+
+type Reply method description result = MultiVerb method '[JSON, ProblemJson] (Responses description result) (Outcome result)
+
+data ManagementRoutes mode = ManagementRoutes
+  { list :: mode :- Credentials (QueryParam "after" Text :> QueryParam "limit" Int :> Reply 'GET "Visible publications" PublicationPage),
+    publication :: mode :- Capture "publication" Text :> NamedRoutes PublicationRoutes
+  }
+  deriving stock (Generic)
+
+data PublicationRoutes mode = PublicationRoutes
+  { create :: mode :- Retriable (ReqBody '[JSON] PublicationDraft :> Reply 'PUT "Publication created" MutationResult),
+    detail :: mode :- Credentials (Reply 'GET "Publication details" PublicationView),
+    retitle :: mode :- Retriable (ReqBody '[JSON] PublicationDraft :> Reply 'PATCH "Publication retitled" MutationResult),
+    prepare :: mode :- "uploads" :> Retriable (ReqBody '[JSON] ManifestDraft :> Reply 'POST "Upload prepared" PrepareResult),
+    upload :: mode :- "uploads" :> Capture "upload" Text :> Capture "digest" Text :> Retriable (StreamBody NoFraming OctetStream (SourceIO UploadBytes) :> Reply 'PUT "File staged" UploadResult),
+    publish :: mode :- "publish" :> Retriable (ReqBody '[JSON] PublishRequest :> Reply 'POST "Revision published" PublishResult),
+    current :: mode :- "current" :> Credentials (Reply 'GET "Current revision" RevisionView),
+    setCurrent :: mode :- "current" :> Retriable (ReqBody '[JSON] MoveCurrent :> Reply 'PUT "Current revision set" MutationResult),
+    history :: mode :- "revisions" :> Credentials (Reply 'GET "Revision history" [RevisionView]),
+    revision :: mode :- "revisions" :> Capture "revision" Text :> Credentials (Reply 'GET "Requested revision" RevisionView),
+    labelled :: mode :- "labels" :> Capture "label" Text :> Credentials (Reply 'GET "Labelled revision" RevisionView),
+    setLabel :: mode :- "labels" :> Capture "label" Text :> Retriable (ReqBody '[JSON] LabelRevision :> Reply 'PUT "Revision labelled" MutationResult),
+    withdraw :: mode :- "revisions" :> Capture "revision" Text :> "withdraw" :> Retriable (ReqBody '[JSON] WithdrawRequest :> Reply 'POST "Revision withdrawn" MutationResult),
+    setRole :: mode :- "roles" :> Retriable (ReqBody '[JSON] RoleRequest :> Reply 'PUT "Publication role set" MutationResult),
+    transfer :: mode :- "owner" :> Retriable (ReqBody '[JSON] TransferOwnership :> Reply 'PUT "Publication owner transferred" MutationResult),
+    archive :: mode :- "archive" :> Retriable (Reply 'POST "Publication archived" MutationResult),
+    restore :: mode :- "restore" :> Retriable (Reply 'POST "Publication restored" MutationResult),
+    erase :: mode :- Retriable (Reply 'DELETE "Publication erased" MutationResult)
+  }
+  deriving stock (Generic)
+
+data PublicationDraft = PublicationDraft
+  { title :: !Text,
+    description :: !(Maybe Text)
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+data ManifestEntry = ManifestEntry
+  { path :: !Text,
+    sha256 :: !Text,
+    size :: !Word64,
+    mediaType :: !Text
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+data ManifestDraft = ManifestDraft
+  { entryPath :: !(Maybe Text),
+    files :: ![ManifestEntry]
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+data UploadTarget = UploadTarget
+  { digest :: !Text,
+    url :: !Text,
+    headers :: ![(Text, Text)]
+  }
+  deriving stock (Eq, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+data PrepareResult = PrepareResult
+  { uploadId :: !Text,
+    revisionId :: !Text,
+    missing :: ![Text],
+    directUploads :: ![UploadTarget]
+  }
+  deriving stock (Eq, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+newtype UploadBytes = UploadBytes ByteString
+
+instance MimeRender OctetStream UploadBytes where
+  mimeRender _ (UploadBytes bytes) = Lazy.fromStrict bytes
+
+instance MimeUnrender OctetStream UploadBytes where
+  mimeUnrender _ = Right . UploadBytes . Lazy.toStrict
+
+instance ToSchema UploadBytes where
+  declareNamedSchema _ = pure (NamedSchema Nothing binarySchema)
+
+newtype UploadResult = UploadResult {staged :: Bool}
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+-- | Omit the precondition for any current revision. A supplied precondition
+-- with a null revision requires that the publication have no current revision.
+newtype CurrentPrecondition = CurrentPrecondition {revision :: Maybe Text}
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+data PublishRequest = PublishRequest
+  { uploadId :: !Text,
+    message :: !(Maybe Text),
+    expectedCurrent :: !(Maybe CurrentPrecondition),
+    setCurrent :: !Bool
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+data PublishResult = PublishResult
+  { publication :: !Text,
+    revision :: !Text,
+    sequence :: !Int64,
+    digest :: !Text,
+    viewerUrl :: !Text,
+    current :: !(Maybe Text),
+    changed :: !Bool,
+    moriUri :: !(Maybe Text)
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+data MoveCurrent = MoveCurrent
+  { revision :: !Text,
+    expectedCurrent :: !(Maybe CurrentPrecondition)
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+newtype LabelRevision = LabelRevision {revision :: Text}
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+data WithdrawRequest = WithdrawRequest
+  { reason :: !Text,
+    replacement :: !(Maybe Text)
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+data AssignableRole = Manager | Editor | Commenter | Viewer
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+data RoleRequest = RoleRequest
+  { principal :: !Text,
+    role :: !AssignableRole,
+    present :: !Bool
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+newtype TransferOwnership = TransferOwnership {owner :: Text}
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+data MutationResult = MutationResult
+  { publication :: !Text,
+    revision :: !(Maybe Text),
+    current :: !(Maybe Text),
+    changed :: !Bool,
+    cleanupPending :: !Bool
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+data PublicationView = PublicationView
+  { publication :: !Text,
+    title :: !Text,
+    description :: !(Maybe Text),
+    status :: !Text,
+    current :: !(Maybe Text)
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+data PublicationPage = PublicationPage
+  { items :: ![PublicationView],
+    nextCursor :: !(Maybe Text)
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+data RevisionView = RevisionView
+  { revision :: !Text,
+    sequence :: !Int64,
+    digest :: !Text,
+    author :: !Text,
+    agentSession :: !(Maybe Text),
+    publishedAt :: !UTCTime,
+    withdrawnAt :: !(Maybe UTCTime),
+    message :: !(Maybe Text),
+    viewerUrl :: !Text
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)

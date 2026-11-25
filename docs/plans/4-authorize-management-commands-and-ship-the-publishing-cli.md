@@ -11,6 +11,12 @@ provenance:
     model: "gpt-6.2-astra"
     harness: "codex-cli"
     at: 2026-11-24T19:07:19Z
+  revisions:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-25T05:26:10Z
+      mode: "implement"
+      note: "Implement and test the management HTTP boundary and publishing client"
 ---
 
 # Authorize management commands and ship the publishing CLI
@@ -27,14 +33,23 @@ People and agents can publish and manage revision history under their real autho
 
 ## Progress
 
-- [ ] M1. The typed management API accepts authorized identities, publishes locally and denies unauthorized detail and listings.
-- [ ] M2. The CLI publishes a single HTML file or directory, reports precondition failures and can inspect or roll back history.
+- [x] M1. The typed management API accepts authorized identities from the local authority fixture, publishes locally and denies unauthorized detail and listings. EP-5 M1 can use the accepted local revision lookup.
+- [x] M2. The CLI publishes a single HTML file or directory, reports precondition failures and can inspect or roll back history.
+- [ ] Bind the server executable to the released publication authority and directory contracts. Production management responds with a dependency error until the binding is available.
 
 ## Surprises & Discoveries
 
+The current Kikan-En action client verifies a closed action vocabulary for the Shikigami audience. The publication roles and proof contract in mori://shinzui/kikan-en/okf/improvement-requests/concepts/IR-6 remain proposed. The current Meibo principal read exposes lifecycle and credential linkage. Its owner route sets ownership, and the principal payload omits the accountable owner. See [FRIC-5](../friction-log/5-kikan-en-has-no-released-hanmoto-publication-authorization-contract.md) and [FRIC-6](../friction-log/6-meibo-principal-reads-omit-the-accountable-agent-owner.md).
+
+The Servant client checks the verb’s shared media list before decoding its response alternative. The API lists JSON and problem JSON and pins each response to its own media type. See [FRIC-7](../friction-log/7-generated-multiverb-clients-reject-an-unlisted-problem-media-type.md).
+
 ## Decision Log
 
+- 2026-11-25. Journal publication creation and role writes before applying provider relationships. Expose creation only after owner provisioning. Finish an owner transfer by committing its replayable owner fact and journal result together. See [ADR 005](../adr/005-gate-management-on-publication-authority.md).
+
 ## Outcomes & Retrospective
+
+The local HTTP suite covers direct and forwarded calls, forged proof, team access, missing owner, failed relationship writes with replay, filtered paging, denied history, owner transfer, erasure authority and session data after projection rebuild. The CLI runner uses the packaged executable against that service for single-file and directory publishes, exact retries, a labelled revision, rollback, a stale precondition, a draft without changing current, and input limits. Live provider binding is pending.
 
 ## Context and Orientation
 

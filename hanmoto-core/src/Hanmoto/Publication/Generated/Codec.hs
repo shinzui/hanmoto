@@ -79,7 +79,7 @@ parseReplacementRevisionShape :: Value -> Parser ShapeReplacementRevision.Replac
 parseReplacementRevisionShape = \value0 -> case value0 of Null -> pure Nothing; other0 -> Just <$> (parseRevisionIdLeaf) other0
 
 publicationEventTypes :: NonEmpty EventType
-publicationEventTypes = EventType "PublicationCreated" :| [EventType "PublicationRetitled", EventType "RevisionPublished", EventType "CurrentRevisionChanged", EventType "RevisionLabelled", EventType "RevisionWithdrawn", EventType "PublicationArchived", EventType "PublicationRestored", EventType "PublicationErased"]
+publicationEventTypes = EventType "PublicationCreated" :| [EventType "PublicationRetitled", EventType "PublicationOwnershipTransferred", EventType "RevisionPublished", EventType "CurrentRevisionChanged", EventType "RevisionLabelled", EventType "RevisionWithdrawn", EventType "PublicationArchived", EventType "PublicationRestored", EventType "PublicationErased"]
 
 publicationCodec :: Codec PublicationEvent
 publicationCodec =
@@ -88,6 +88,7 @@ publicationCodec =
       eventType = \case
         PublicationCreated {} -> EventType "PublicationCreated"
         PublicationRetitled {} -> EventType "PublicationRetitled"
+        PublicationOwnershipTransferred {} -> EventType "PublicationOwnershipTransferred"
         RevisionPublished {} -> EventType "RevisionPublished"
         CurrentRevisionChanged {} -> EventType "CurrentRevisionChanged"
         RevisionLabelled {} -> EventType "RevisionLabelled"
@@ -113,6 +114,13 @@ encodePublicationEvent = \case
   PublicationRetitled payload ->
     object
       [ "kind" .= ("PublicationRetitled" :: Text),
+        "actor" .= payload.actor,
+        "timestamp" .= payload.timestamp
+      ]
+  PublicationOwnershipTransferred payload ->
+    object
+      [ "kind" .= ("PublicationOwnershipTransferred" :: Text),
+        "owner" .= payload.owner,
         "actor" .= payload.actor,
         "timestamp" .= payload.timestamp
       ]
@@ -186,6 +194,13 @@ parsePublicationEvent (EventType tag) = mapLeftText . parseEither (withObject "P
           PublicationRetitled
             <$> ( PublicationRetitledData
                     <$> o .: "actor"
+                    <*> o .: "timestamp"
+                )
+        "PublicationOwnershipTransferred" ->
+          PublicationOwnershipTransferred
+            <$> ( PublicationOwnershipTransferredData
+                    <$> o .: "owner"
+                    <*> o .: "actor"
                     <*> o .: "timestamp"
                 )
         "RevisionPublished" ->

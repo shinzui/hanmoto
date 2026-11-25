@@ -6,6 +6,8 @@ module Hanmoto.Publication.Store
     lookupPublicationReceipt,
     PublicationEffects,
     readPublication,
+    readVisiblePublications,
+    claimPublicationProvisioning,
     readRevisionMetadata,
     resolveRevision,
     RevisionSelector (..),
@@ -197,6 +199,7 @@ intentFingerprint actor mutation =
     intent = case mutation of
       CreatePublication owner details -> verb "create" (owner, details)
       RetitlePublication details -> verb "retitle" details
+      TransferPublicationOwner owner -> verb "transfer-owner" owner
       PublishRevision verified notes expected setCurrent ->
         verb "publish" (digestText (manifestDigest verified.manifest), notes, expected, setCurrent)
       SetCurrentRevision revision expected -> verb "set-current" (revision, expected)
@@ -242,6 +245,9 @@ decide actor now newLabel snapshot mutation = case (snapshot.state, mutation) of
             RetitlePublication details -> do
               unless (validTitle details) (Left InvalidMetadata)
               accept (Domain.Retitle (Domain.RetitleData actor.principal now)) result
+            TransferPublicationOwner owner
+              | state.owner == Just owner -> unchanged result
+              | otherwise -> accept (Domain.TransferOwner (Domain.TransferOwnerData owner actor.principal now)) result
             PublishRevision verified _ expected setCurrent -> do
               active
               checkExpected expected state
@@ -385,6 +391,8 @@ writePrivateData publication mutation event = case mutation of
     deletePublicationRows publication "DELETE FROM hanmoto.revision_metadata WHERE publication_id = $1"
     deletePublicationRows publication "DELETE FROM hanmoto.label_names WHERE publication_id = $1"
     deletePublicationRows publication "DELETE FROM hanmoto.publication_receipts WHERE publication_id = $1"
+    deletePublicationRows publication "DELETE FROM hanmoto.publication_provisioning WHERE publication_id = $1"
+    deletePublicationRows publication "DELETE FROM hanmoto.publication_role_intents WHERE publication_id = $1"
   _ -> pure ()
   where
     upsertMetadata details =
@@ -483,6 +491,47 @@ readPublication publication =
         WHERE h.publication_id = $1
         """
         (Dec.rowMaybe ((,) <$> jsonColumn <*> nullableJsonColumn))
+
+-- | En supplies the authorized identifiers. PostgreSQL intersects that set
+-- with visible rows before reading metadata or applying the cursor and limit.
+readVisiblePublications ::
+  (Store :> es) => [PublicationId] -> Maybe PublicationId -> Int -> Eff es [(Text, PublicationState, PublicationMetadata)]
+readVisiblePublications allowed after limit =
+  runTransaction
+    $ Tx.statement
+      (object ["allowed" .= map KindID.toText allowed, "after" .= fmap KindID.toText after, "limit" .= limit])
+    $ jsonStatement
+      """
+      SELECT h.publication_id, h.state, m.details
+      FROM jsonb_to_record($1) AS request(allowed jsonb, after text, "limit" int)
+      CROSS JOIN LATERAL jsonb_array_elements_text(request.allowed) AS permitted(publication_id)
+      JOIN hanmoto.publication_state h USING (publication_id)
+      JOIN hanmoto.publication_metadata m USING (publication_id)
+      WHERE h.state->>'status' = 'Active'
+        AND (request.after IS NULL OR h.publication_id > request.after)
+      ORDER BY h.publication_id
+      LIMIT ($1->>'limit')::int
+      """
+      (Dec.rowList ((,,) <$> Dec.column (Dec.nonNullable Dec.text) <*> jsonColumn <*> jsonColumn))
+
+-- | Reserve a publication for a single create intent before writing En tuples.
+-- The public projection is committed only after the relationship write succeeds.
+claimPublicationProvisioning ::
+  (Store :> es) => PublicationId -> CommandActor -> OperationKey -> Text -> PublicationMetadata -> Eff es Bool
+claimPublicationProvisioning publication actor key owner details =
+  runTransaction
+    $ Tx.statement
+      (object ["publication" .= KindID.toText publication, "fingerprint" .= fingerprint])
+    $ jsonStatement
+      """
+      INSERT INTO hanmoto.publication_provisioning AS existing (publication_id, intent_fingerprint)
+      SELECT publication, fingerprint FROM jsonb_to_record($1) AS request(publication text, fingerprint text)
+      ON CONFLICT (publication_id) DO UPDATE SET intent_fingerprint = existing.intent_fingerprint
+      RETURNING existing.intent_fingerprint = ($1->>'fingerprint')
+      """
+      (Dec.singleRow (Dec.column (Dec.nonNullable Dec.bool)))
+  where
+    fingerprint = digestText $ hashBytes $ Json.encode (operationKeyText key, intentFingerprint actor (CreatePublication owner details))
 
 readRevisionMetadata ::
   (Store :> es) => PublicationId -> RevisionId -> Eff es (Maybe (RevisionMetadata, Maybe Text))

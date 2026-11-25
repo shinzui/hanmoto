@@ -94,3 +94,8 @@ publish-recovery-test:
 
 storage-unkai-test:
     cabal test hanmoto-core:hanmoto-core-gcs
+
+management-test:
+    cabal test hanmoto-server:hanmoto-server-management
+
+cli-publish-test: management-test
