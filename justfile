@@ -85,3 +85,6 @@ fixture-load $target $name="bootstrap":
 
 fixture-with $name="bootstrap":
     bash scripts/keiro-test-env db with --fixture "$name" -- bash -euo pipefail -c 'value=$(psql -X -tAc "SELECT value FROM hinagata_bootstrap.marker WHERE id = 1"); test "$value" = ready; printf "%s\n" "$value"'
+
+storage-local-test:
+    cabal test hanmoto-core:hanmoto-core-storage
