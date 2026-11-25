@@ -4,10 +4,12 @@ module Standalone
   ( StandaloneConfig,
     standaloneConfig,
     standaloneBindings,
+    validateSharing,
     withStandalone,
   )
 where
 
+import Control.Applicative ((<|>))
 import Data.Aeson (object, (.=))
 import Data.ByteString qualified as Bytes
 import Data.Text (Text)
@@ -17,9 +19,11 @@ import Data.Time (getCurrentTime)
 import Effectful (Eff, runEff)
 import Effectful.Error.Static (runErrorNoCallStack)
 import Hanmoto.Publication.Grant qualified as Grant
-import Hanmoto.Publication.Manifest (defaultManifestLimits)
+import Hanmoto.Publication.Manifest (ManifestFile (..), defaultManifestLimits, sizeBytes)
 import Hanmoto.Publication.Storage.Filesystem (filesystemReader, filesystemWriter)
+import Hanmoto.Publication.Storage.Gcs (GcsEnvironment, gcsReader, gcsWriter)
 import Hanmoto.Publication.Storage.Publish (Publisher (..))
+import Hanmoto.Publication.Storage.SignedUpload (iamSignBlob, signStagedPut)
 import Hanmoto.Server.Authority (AuthorityFailure (..))
 import Hanmoto.Server.En (bindStandaloneEn)
 import Hanmoto.Server.Management (DatabaseEffects, Management (..), ShareConfig (..), ViewGrantConfig (..))
@@ -41,6 +45,7 @@ import Network.URI (URI (..), URIAuth (..), parseURI)
 import Settei
 import Settei.Env (EnvBinding, EnvName (..), binding)
 import Text.Read (readMaybe)
+import Unkai qualified
 
 data StandaloneConfig = StandaloneConfig
   { shomeiUrl :: !Text,
@@ -49,7 +54,7 @@ data StandaloneConfig = StandaloneConfig
     shomeiPolicy :: !ShomeiPolicy,
     enUrl :: !Text,
     enKey :: !Text,
-    storageRoot :: !Text,
+    storage :: !(Maybe StorageConfig),
     viewerBase :: !Text,
     contentDomain :: !Grant.ContentDomain,
     signingKeyId :: !Text,
@@ -58,6 +63,11 @@ data StandaloneConfig = StandaloneConfig
     shareDefault :: !Int,
     shareMax :: !Int
   }
+
+data StorageBackend = Local | Cloud
+  deriving stock (Eq, Show)
+
+data StorageConfig = Filesystem !Text | Gcs !Text !Text
 
 standaloneConfig :: Config (Maybe StandaloneConfig)
 standaloneConfig =
@@ -73,7 +83,7 @@ standaloneConfig =
           )
       <*> required (origin "en-url" "Private En service origin")
       <*> required (secret "en-key" "En read-write service bearer")
-      <*> required (plain "storage-root" "Filesystem publication storage root")
+      <*> storageConfig
       <*> required (origin "viewer-base" "Standalone viewer origin")
       <*> required (publicSetting (managementKey "content-domain") "Dedicated content DNS suffix" (parsedDecoder "content domain" domain))
       <*> required (plain "view-signing-key-id" "active view grant key ID")
@@ -86,6 +96,24 @@ standaloneConfig =
       withDefault
         (publicShowSetting (managementKey "enabled") "Enable standalone management" boolDecoder)
         (constantDefault (RuleName "standalone-management-disabled") "Start with the bootstrap probes by default" False)
+    storageConfig =
+      (<|>)
+        <$> whenEq backend Local (Filesystem <$> required (plain "storage-root" "Filesystem publication storage root"))
+        <*> whenEq
+          backend
+          Cloud
+          ( Gcs
+              <$> required (plain "storage-bucket" "Private GCS bucket")
+              <*> required (plain "upload-signer" "Workload service account email for IAM signBlob")
+          )
+    backend =
+      withDefault
+        (publicShowSetting (managementKey "storage-backend") "Filesystem or GCS storage" (parsedDecoder "filesystem or gcs" decodeBackend))
+        (constantDefault (RuleName "filesystem-publication-storage") "Default to the filesystem adapter" Local)
+    decodeBackend = \case
+      "filesystem" -> Right Local
+      "gcs" -> Right Cloud
+      _ -> Left "Expected filesystem or gcs"
     lifetime name description fallback =
       withDefault
         (publicShowSetting (managementKey name) description (parsedDecoder "positive seconds" positive))
@@ -117,7 +145,10 @@ standaloneBindings =
       ("SHOMEI_AGENT_SCOPE", "shomei-agent-scope"),
       ("EN_URL", "en-url"),
       ("EN_KEY", "en-key"),
+      ("STORAGE_BACKEND", "storage-backend"),
       ("STORAGE_ROOT", "storage-root"),
+      ("STORAGE_BUCKET", "storage-bucket"),
+      ("UPLOAD_SIGNER", "upload-signer"),
       ("VIEWER_BASE", "viewer-base"),
       ("CONTENT_DOMAIN", "content-domain"),
       ("VIEW_SIGNING_KEY_ID", "view-signing-key-id"),
@@ -145,29 +176,44 @@ originValue value = case parseURI (Text.unpack value) of
 
 withStandalone :: Text -> StandaloneConfig -> (Management -> IO a) -> IO a
 withStandalone connection config action = do
-  shares <- traverse configureShares config.shareBase
+  shares <- either (fail . Text.unpack) pure (validateSharing config)
   manager <- Http.newManager tlsManagerSettings
   shomei <- Http.applyBasicAuth (credential config.clientId) (credential config.clientSecret) <$> Http.parseRequest (Text.unpack config.shomeiUrl)
   rawEn <- Http.parseRequest (Text.unpack config.enUrl)
   let en = rawEn {Http.requestHeaders = [(hAuthorization, "Bearer " <> encodeUtf8 config.enKey)]}
   seed <- Bytes.readFile (Text.unpack config.signingKeyFile)
   signer <- either (const (fail "Invalid Ed25519 view signing key")) pure (Grant.newSigner config.signingKeyId seed)
+  (reader, writer, upload) <- case config.storage of
+    Just (Filesystem localRoot) -> do
+      let root = Text.unpack localRoot
+      pure (filesystemReader root, filesystemWriter root, Nothing)
+    Just (Gcs bucket serviceAccount) -> do
+      credentials <- Unkai.newEnv :: IO GcsEnvironment
+      let sign = iamSignBlob credentials serviceAccount
+          signedUpload identifier file = do
+            now <- getCurrentTime
+            signStagedPut sign serviceAccount bucket now 600 identifier file.sha256Digest (sizeBytes file.size)
+      pure (gcsReader credentials bucket, gcsWriter credentials bucket, Just signedUpload)
+    Nothing -> fail "Missing publication storage configuration"
   Kiroku.withStore (Kiroku.defaultConnectionSettings connection) $ \store -> do
-    let root = Text.unpack config.storageRoot
-        publisher = Publisher (filesystemReader root) (filesystemWriter root) (Settings.connectionString connection) defaultManifestLimits 1_000_000
+    let publisher = Publisher reader writer (Settings.connectionString connection) defaultManifestLimits 1_000_000
         runDatabase :: Eff DatabaseEffects b -> IO (Either StoreError b)
         runDatabase = runEff . runKirokuStoreWith store . runErrorNoCallStack . runStoreResource
         authority = bindStandaloneEn manager en (authenticateShomei manager shomei config.shomeiPolicy) (persistDelegation runDatabase config.shomeiPolicy.issuer)
         grants = ViewGrantConfig signer config.contentDomain 600 getCurrentTime
-    action (Management authority publisher runDatabase config.viewerBase Nothing (Just grants) shares)
+    action (Management authority publisher runDatabase config.viewerBase upload (Just grants) shares)
   where
     credential = urlEncode True . encodeUtf8
+
+validateSharing :: StandaloneConfig -> Either Text (Maybe ShareConfig)
+validateSharing config = traverse configureShares config.shareBase
+  where
     configureShares base = case parseURI (Text.unpack base) >>= hostHeader of
       Just host
         | Just host /= (parseURI (Text.unpack config.viewerBase) >>= hostHeader),
           config.shareDefault <= config.shareMax ->
-            pure (ShareConfig base (encodeUtf8 host) config.shareDefault config.shareMax)
-      _ -> fail "Set a separate share origin and a default share lifetime at or below the maximum"
+            Right (ShareConfig base (encodeUtf8 host) config.shareDefault config.shareMax)
+      _ -> Left "Set a separate share origin and a default share lifetime at or below the maximum.\n"
     hostHeader uri = do
       authority <- uri.uriAuthority
       let standard = if uri.uriScheme == "https:" then ":443" else ":80"

@@ -2,6 +2,7 @@ module Hanmoto.Migrations.Config
   ( databaseKey,
     databaseConnectionString,
     databaseConfig,
+    databaseBinding,
     resolveEnvironment,
     rejectConfig,
   )
@@ -14,7 +15,7 @@ import Hasql.Connection.Settings qualified as Settings
 import Settei
 import Settei.Env
 import System.Environment (getEnvironment)
-import System.Exit (exitFailure)
+import System.Exit (ExitCode (ExitFailure), exitWith)
 import System.IO (stderr)
 
 databaseKey :: Key
@@ -34,13 +35,16 @@ databaseConnectionString =
 databaseConfig :: Config Settings.Settings
 databaseConfig = Settings.connectionString <$> databaseConnectionString
 
+databaseBinding :: EnvBinding
+databaseBinding = binding (EnvName "DATABASE_URL") databaseKey
+
 resolveEnvironment :: [EnvBinding] -> Config a -> IO (ResolveResult a)
 resolveEnvironment additionalBindings config = do
   environment <- getEnvironment
   let snapshot = envSnapshot [(Text.pack name, Text.pack value) | (name, value) <- environment]
-      declarations = binding (EnvName "DATABASE_URL") databaseKey : additionalBindings
+      declarations = databaseBinding : additionalBindings
   validatedBindings <- either (rejectConfig . renderEnvErrorsText) pure (bindings declarations)
   pure (resolve (ResolveOptions RejectUnknownKeys) [environmentSource validatedBindings snapshot] config)
 
 rejectConfig :: Text -> IO a
-rejectConfig message = TextIO.hPutStr stderr message >> exitFailure
+rejectConfig message = TextIO.hPutStr stderr message >> exitWith (ExitFailure 4)

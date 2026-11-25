@@ -10,7 +10,7 @@ import Hanmoto.Migrations
     requireCompatibleDatabase,
     resolvePlan,
   )
-import Hanmoto.Migrations.Config (databaseConnectionString, rejectConfig, resolveEnvironment)
+import Hanmoto.Migrations.Config (databaseBinding, databaseConnectionString, rejectConfig, resolveEnvironment)
 import Hanmoto.Server.App (mkApp, mkAppWithManagement)
 import Hasql.Connection.Settings qualified as Settings
 import Network.Wai.Handler.Warp qualified as Warp
@@ -18,9 +18,9 @@ import Options.Applicative (execParser, fullDesc, helper, info, progDesc, (<**>)
 import Servant.Health (ProbeVerdict (..))
 import Servant.Health.Check (newFailureTracker, safeCheck, withProbeTimeout)
 import Settei
-import Settei.Env (EnvName (..), binding)
+import Settei.Env (EnvName (..), binding, bindings, inputBindings, renderEnvErrorsText)
 import Settei.Optparse
-import Standalone (StandaloneConfig, standaloneBindings, standaloneConfig, withStandalone)
+import Standalone (StandaloneConfig, standaloneBindings, standaloneConfig, validateSharing, withStandalone)
 import Text.Read (readMaybe)
 
 data ServerConfig = ServerConfig
@@ -48,14 +48,20 @@ serverConfig =
 main :: IO ()
 main = do
   mode <- execParser (info (diagnosticModeOptions <**> helper) (fullDesc <> progDesc "Run the Hanmoto HTTP service"))
-  case prepareDiagnostic mode (describe serverConfig) Nothing of
+  let runtimeBindings = binding (EnvName "HTTP_PORT") portKey : standaloneBindings
+  declarations <- either (rejectConfig . renderEnvErrorsText) pure (bindings (databaseBinding : runtimeBindings))
+  let contract = deploymentContract (ContractInputs (inputBindings declarations) [] Nothing) serverConfig
+  case prepareDiagnostic mode (describe serverConfig) (Just contract) of
     DiagnosticRejected problems -> rejectConfig problems
     DiagnosticRendered output -> TextIO.putStr output
     DiagnosticNeedsRuntime runtimeMode -> do
-      resolved <- resolveEnvironment (binding (EnvName "HTTP_PORT") portKey : standaloneBindings) serverConfig
+      resolved <- resolveEnvironment runtimeBindings serverConfig
       case resolutionDiagnostic runtimeMode resolved of
         DiagnosticFailure problems -> rejectConfig problems
-        DiagnosticOutput output -> TextIO.putStr output
+        DiagnosticOutput output -> do
+          settings <- either (rejectConfig . renderErrorsText) pure resolved.answer
+          _ <- either rejectConfig pure (traverse validateSharing settings.standalone)
+          TextIO.putStr output
         DiagnosticContinue settings -> serve settings
 
 serve :: ServerConfig -> IO ()

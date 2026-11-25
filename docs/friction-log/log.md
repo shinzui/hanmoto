@@ -2,6 +2,12 @@
 
 ## 2026-11-25
 
+* **Update**: FRIC-10 promoted: The existing Nagare resource request tracks the typed render and workload identity gaps.
+
+
+* **Addition**: FRIC-10 records blocked interface friction with mori://shinzui/nagare/okf/improvement-requests/concepts/IR-55: Nagare application schemas lack the Hanmoto cloud resources
+
+
 * **Update**: FRIC-9 resolved: Status set to resolved.
 
 

@@ -38,6 +38,9 @@ rewrite and delete. For direct uploads, the workload asks IAM Credentials to
 sign a short-lived V4 PUT bound to one staging key, its exact byte count and
 generation zero. The SDK's ADC token store supplies the signing credential.
 The publisher still verifies the resulting generation before promotion.
+Selecting GCS in the API enables signed staging uploads through Unkai's
+workload credentials. The gateway opens its own read-only SDK environment
+for the same bucket.
 
 ## Consequences
 

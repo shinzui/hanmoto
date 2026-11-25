@@ -17,6 +17,11 @@ provenance:
       at: 2026-11-25T13:09:40Z
       mode: "update"
       note: "Define standalone acceptance with Shomei and En and scope Kikan dependencies to its integration."
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-25T15:42:59Z
+      mode: "implement"
+      note: "Wire GCS signing and export role configuration contracts while recording remaining cloud gates"
 ---
 
 # Deploy Hanmoto and prove the publication use cases
@@ -33,15 +38,21 @@ Operators can deploy Hanmoto with private GCS storage, isolated content origins 
 
 ## Progress
 
-- [ ] M1. Typed resources and separate workload identities pass render, preflight and disposable deployment checks.
-- [ ] M2a. A real person, agent and guest complete the standalone publish, view and share flows with Shomei and En.
+- [ ] M1. Typed resources and separate workload identities pass render, preflight and disposable deployment checks. The packaged API selects filesystem or keyless GCS signing through Settei. The API and gateway export deployment contracts and validate proposed settings locally. The Nagare render and live signed upload are pending.
+- [ ] M2a. A real person, agent and guest complete the standalone publish, view and share flows with Shomei and En. The real providers, PostgreSQL, packaged binaries and Chromium passed those flows in the disposable filesystem stack. The deployment infrastructure check remains open.
 - [ ] M2b. The Kikan integration completes both portfolio use cases with the specified failure, revocation and isolation evidence.
 
 ## Surprises & Discoveries
 
+Nagare's reviewed `Application` currently declares one HTTP service, workers, databases, brokers and tasks. The private bucket, per-workload signing and isolated wildcard content route in mori://shinzui/nagare/okf/improvement-requests/concepts/IR-55 remain proposed. [FRIC-10](../friction-log/10-nagare-application-schemas-lack-the-hanmoto-cloud-resources.md) records the render blocker.
+
 ## Decision Log
 
+- 2026-11-25. The standalone API selects the real Unkai reader, writer and V4 upload signer when GCS is configured. The gateway consumes the same bucket with the separate read-only adapter. See [the storage ADR](../adr/004-bind-object-operations-to-generations.md).
+
 ## Outcomes & Retrospective
+
+The disposable stack ran `just share-test` with real identity and authority services, API and CLI, signed filesystem storage, and Chromium over fixture TLS. The API and gateway validated synthetic deployment settings without reaching providers. Live bucket writes, key rotation and workload rights remain deployment criteria.
 
 ## Context and Orientation
 

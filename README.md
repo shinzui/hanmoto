@@ -101,6 +101,12 @@ point `HANMOTO_VIEW_SIGNING_KEY_FILE` to a protected file containing a raw
 read-only access to the same storage. Serve the viewer and content on separate
 registrable domains.
 
+With GCS, set `HANMOTO_STORAGE_BACKEND=gcs`, `HANMOTO_STORAGE_BUCKET` and
+`HANMOTO_UPLOAD_SIGNER` on the API. Use the workload service account email
+that has permission to sign blobs as itself. Set `HANMOTO_GATEWAY_BUCKET`
+on the gateway and give that workload read-only storage access. Both binaries
+support `--deployment-contract-json` and `--check-config`.
+
 Set `HANMOTO_SHARE_BASE` to the dedicated guest origin and include it in
 the gateway's allowed shell origins. Share lifetimes default to 7 days
 and have a 90-day maximum. Override them with `HANMOTO_SHARE_DEFAULT_SECONDS`
