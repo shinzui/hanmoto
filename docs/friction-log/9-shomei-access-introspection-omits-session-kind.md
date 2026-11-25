@@ -6,7 +6,7 @@ generated:
   by: "codex-cli/gpt-6.2-sol"
   at: "2026-11-25T13:52:26Z"
 frictionId: FRIC-9
-status: "promoted"
+status: "resolved"
 impact: blocked
 kind: interface
 origin: "mori://shinzui/hanmoto"
@@ -19,6 +19,10 @@ amended:
   - by: "codex-cli/gpt-6.2-sol"
     at: "2026-11-25T13:55:13Z"
     change: "Track trusted session-kind evidence under the existing Hanmoto verifier contract."
+  - by: "codex-cli/gpt-6.2-sol"
+    at: "2026-11-25T15:27:56Z"
+    change: "Status set to resolved."
+resolution: "Shomei now returns verified session kind for live access credentials and the packaged standalone Hanmoto stack consumes that evidence."
 ---
 # Shomei access introspection omits session kind
 

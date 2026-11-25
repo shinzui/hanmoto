@@ -31,6 +31,11 @@ provenance:
       at: 2026-11-25T13:56:13Z
       mode: "implement"
       note: "Record the standalone En and viewer checkpoints and the Shomei session-kind gate"
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-25T15:28:52Z
+      mode: "implement"
+      note: "Record real standalone management acceptance and resume guest sharing"
 ---
 
 # Bootstrap the Hanmoto publication service
@@ -88,7 +93,7 @@ Carry durable decisions into docs/adr/ during implementation. EP-2 owns identity
 
 EP-1 through EP-3 are complete. The service boots on migrated PostgreSQL. Publication commands use a replayable stream with version-checked projections and operation receipts. Tests cover local publish recovery and the Unkai object and signing requests. Live dependencies include mori://shinzui/kikan-en/okf/improvement-requests/concepts/IR-6, mori://shinzui/mori/okf/improvement-requests/concepts/IR-74 and mori://shinzui/nagare/okf/improvement-requests/concepts/IR-55. Completion requires the §13 evidence for mori://shinzui/kikan/okf/use-cases/concepts/UC-42 and mori://shinzui/kikan/okf/use-cases/concepts/UC-43.
 
-EP-4 has local HTTP and CLI evidence and a publication schema and adapter verified against a disposable En deployment. Its standalone production binding is waiting for trusted Shomei session-kind evidence under mori://shinzui/shomei/okf/improvement-requests/concepts/IR-1. EP-5 has signed gateway and standalone viewer evidence in Chromium. Its guest-link milestone requires the standalone management binding. The Kikan integration additionally needs the Kikan-En proof contract, the Meibo accountable-owner read in mori://shinzui/meibo/okf/improvement-requests/concepts/IR-3 and the member viewer in mori://shinzui/kikan/okf/improvement-requests/concepts/IR-18. EP-6 and EP-7 remain behind their declared prerequisites.
+EP-4 has local HTTP and CLI evidence and a publication schema and adapter verified against a disposable En deployment. The packaged standalone management path passed with real person, machine and delegated credentials against the implemented contract in mori://shinzui/shomei/okf/improvement-requests/concepts/IR-1. EP-5 has signed gateway and standalone viewer evidence in Chromium and can proceed with guest links. The Kikan integration additionally needs the Kikan-En proof contract, the Meibo accountable-owner read in mori://shinzui/meibo/okf/improvement-requests/concepts/IR-3 and the member viewer in mori://shinzui/kikan/okf/improvement-requests/concepts/IR-18. EP-6 and EP-7 remain behind their declared prerequisites.
 
 ## Surprises & Discoveries
 
@@ -96,7 +101,7 @@ On 2026-11-24, mori://shinzui/unkai published version `0.1.0.1` of its runtime, 
 
 The publication relationship contract and accountable-owner lookup are missing from the current provider interfaces. [FRIC-5](../friction-log/5-kikan-en-has-no-released-hanmoto-publication-authorization-contract.md) and [FRIC-6](../friction-log/6-meibo-principal-reads-omit-the-accountable-agent-owner.md) record the interfaces and evidence.
 
-The released Shomei introspection response lacks the session kind needed for standalone person and agent provisioning. [FRIC-9](../friction-log/9-shomei-access-introspection-omits-session-kind.md) records the release evidence. This also gates the EP-5 guest-link milestone and EP-7 standalone acceptance.
+Shomei now exposes verified session kind at its introspection endpoint. Hanmoto exercised the provider implementation from source because the latest release tag predates the contract. [FRIC-9](../friction-log/9-shomei-access-introspection-omits-session-kind.md) records the resolution.
 
 ## Decision Log
 

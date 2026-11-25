@@ -287,7 +287,9 @@ transferOwner environment caller publication key request =
       else do
         old <- provider (environment.authority.resolveSubject Auth.AnyLifecycle prior)
         new <- provider (environment.authority.resolveSubject Auth.ActiveOnly request.owner)
-        pure ([Auth.PutRelation new Auth.Owner, Auth.RemoveRelation old Auth.Owner], Just (subjectText new))
+        case new of
+          Auth.AgentSubject _ -> throwError (Invalid "owner" "A publication owner must be a person or team")
+          _ -> pure ([Auth.PutRelation new Auth.Owner, Auth.RemoveRelation old Auth.Owner], Just (subjectText new))
 
 changeRole :: (ToJSON a) => Management -> Auth.VerifiedCaller -> PublicationId -> Domain.OperationKey -> Auth.Permission -> a -> (Domain.PublicationState -> Operation ([Auth.RelationChange], Maybe Text)) -> Operation MutationResult
 changeRole environment caller publication key permission request plan = withRoleFence environment publication $ do

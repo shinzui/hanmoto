@@ -1,0 +1,176 @@
+{-# LANGUAGE MultilineStrings #-}
+
+module Standalone
+  ( StandaloneConfig,
+    standaloneConfig,
+    standaloneBindings,
+    withStandalone,
+  )
+where
+
+import Data.Aeson (object, (.=))
+import Data.ByteString qualified as Bytes
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Text.Encoding (encodeUtf8)
+import Data.Time (getCurrentTime)
+import Effectful (Eff, runEff)
+import Effectful.Error.Static (runErrorNoCallStack)
+import Hanmoto.Publication.Grant qualified as Grant
+import Hanmoto.Publication.Manifest (defaultManifestLimits)
+import Hanmoto.Publication.Storage.Filesystem (filesystemReader, filesystemWriter)
+import Hanmoto.Publication.Storage.Publish (Publisher (..))
+import Hanmoto.Server.Authority (AuthorityFailure (..))
+import Hanmoto.Server.En (bindStandaloneEn)
+import Hanmoto.Server.Management (DatabaseEffects, Management (..), ViewGrantConfig (..))
+import Hanmoto.Server.Shomei (ShomeiPolicy (..), authenticateShomei)
+import Hasql.Connection.Settings qualified as Settings
+import Hasql.Decoders qualified as Dec
+import Hasql.Encoders qualified as Enc
+import Hasql.Statement (preparable)
+import Hasql.Transaction qualified as Tx
+import Kiroku.Store.Connection qualified as Kiroku
+import Kiroku.Store.Effect (runStoreResource)
+import Kiroku.Store.Effect.Resource (runKirokuStoreWith)
+import Kiroku.Store.Error (StoreError)
+import Kiroku.Store.Transaction (runTransaction)
+import Network.HTTP.Client qualified as Http
+import Network.HTTP.Client.TLS (tlsManagerSettings)
+import Network.HTTP.Types (hAuthorization, urlEncode)
+import Network.URI (URI (..), URIAuth (..), parseURI)
+import Settei
+import Settei.Env (EnvBinding, EnvName (..), binding)
+
+data StandaloneConfig = StandaloneConfig
+  { shomeiUrl :: !Text,
+    clientId :: !Text,
+    clientSecret :: !Text,
+    shomeiPolicy :: !ShomeiPolicy,
+    enUrl :: !Text,
+    enKey :: !Text,
+    storageRoot :: !Text,
+    viewerBase :: !Text,
+    contentDomain :: !Grant.ContentDomain,
+    signingKeyId :: !Text,
+    signingKeyFile :: !Text
+  }
+
+standaloneConfig :: Config (Maybe StandaloneConfig)
+standaloneConfig =
+  whenConfig enabled $
+    StandaloneConfig
+      <$> required (origin "shomei-url" "Shomei service origin")
+      <*> required (plain "shomei-client-id" "Shomei introspection client ID")
+      <*> required (secret "shomei-client-secret" "Shomei introspection client secret")
+      <*> ( ShomeiPolicy
+              <$> required (plain "shomei-issuer" "Expected Shomei token issuer")
+              <*> required (plain "shomei-audience" "Expected Shomei token audience")
+              <*> required (publicShowSetting (managementKey "shomei-agent-scope") "Required machine and delegation scope" (parsedDecoder "one scope" scope))
+          )
+      <*> required (origin "en-url" "Private En service origin")
+      <*> required (secret "en-key" "En read-write service bearer")
+      <*> required (plain "storage-root" "Filesystem publication storage root")
+      <*> required (origin "viewer-base" "Standalone viewer origin")
+      <*> required (publicSetting (managementKey "content-domain") "Dedicated content DNS suffix" (parsedDecoder "content domain" domain))
+      <*> required (plain "view-signing-key-id" "active view grant key ID")
+      <*> required (plain "view-signing-key-file" "Path to the raw 32-byte Ed25519 signing seed")
+  where
+    enabled =
+      withDefault
+        (publicShowSetting (managementKey "enabled") "Enable standalone management" boolDecoder)
+        (constantDefault (RuleName "standalone-management-disabled") "Start with the bootstrap probes by default" False)
+    plain name description = publicShowSetting (managementKey name) description (parsedDecoder "nonempty text" nonempty)
+    secret name description = secretSetting (managementKey name) description (parsedDecoder "nonempty secret" nonempty)
+    origin name description = publicShowSetting (managementKey name) description (parsedDecoder "HTTPS origin or loopback HTTP" originValue)
+    nonempty value
+      | Text.null (Text.strip value) = Left "Expected nonempty text"
+      | otherwise = Right value
+    scope value = case Text.words value of
+      [single] | single == value -> Right value
+      _ -> Left "Expected one nonempty scope"
+    domain = maybe (Left "Expected a valid content domain") Right . Grant.contentDomain
+
+standaloneBindings :: [EnvBinding]
+standaloneBindings =
+  map
+    (\(name, setting) -> binding (EnvName ("HANMOTO_" <> name)) (managementKey setting))
+    [ ("MANAGEMENT_ENABLED", "enabled"),
+      ("SHOMEI_URL", "shomei-url"),
+      ("SHOMEI_CLIENT_ID", "shomei-client-id"),
+      ("SHOMEI_CLIENT_SECRET", "shomei-client-secret"),
+      ("SHOMEI_ISSUER", "shomei-issuer"),
+      ("SHOMEI_AUDIENCE", "shomei-audience"),
+      ("SHOMEI_AGENT_SCOPE", "shomei-agent-scope"),
+      ("EN_URL", "en-url"),
+      ("EN_KEY", "en-key"),
+      ("STORAGE_ROOT", "storage-root"),
+      ("VIEWER_BASE", "viewer-base"),
+      ("CONTENT_DOMAIN", "content-domain"),
+      ("VIEW_SIGNING_KEY_ID", "view-signing-key-id"),
+      ("VIEW_SIGNING_KEY_FILE", "view-signing-key-file")
+    ]
+
+managementKey :: Text -> Key
+managementKey = either (error . show) id . parseKey . ("management." <>)
+
+originValue :: Text -> Either Text Text
+originValue value = case parseURI (Text.unpack value) of
+  Just uri
+    | Just authority <- uri.uriAuthority,
+      not (null authority.uriRegName),
+      null authority.uriUserInfo,
+      null uri.uriQuery,
+      null uri.uriFragment,
+      uri.uriPath `elem` ["", "/"],
+      uri.uriScheme == "https:" || (uri.uriScheme == "http:" && authority.uriRegName `elem` ["127.0.0.1", "[::1]"]) ->
+        Right (Text.dropWhileEnd (== '/') value)
+  _ -> Left "Expected an HTTPS origin or a numeric loopback HTTP origin"
+
+withStandalone :: Text -> StandaloneConfig -> (Management -> IO a) -> IO a
+withStandalone connection config action = do
+  manager <- Http.newManager tlsManagerSettings
+  shomei <- Http.applyBasicAuth (credential config.clientId) (credential config.clientSecret) <$> Http.parseRequest (Text.unpack config.shomeiUrl)
+  rawEn <- Http.parseRequest (Text.unpack config.enUrl)
+  let en = rawEn {Http.requestHeaders = [(hAuthorization, "Bearer " <> encodeUtf8 config.enKey)]}
+  seed <- Bytes.readFile (Text.unpack config.signingKeyFile)
+  signer <- either (const (fail "Invalid Ed25519 view signing key")) pure (Grant.newSigner config.signingKeyId seed)
+  Kiroku.withStore (Kiroku.defaultConnectionSettings connection) $ \store -> do
+    let root = Text.unpack config.storageRoot
+        publisher = Publisher (filesystemReader root) (filesystemWriter root) (Settings.connectionString connection) defaultManifestLimits 1_000_000
+        runDatabase :: Eff DatabaseEffects b -> IO (Either StoreError b)
+        runDatabase = runEff . runKirokuStoreWith store . runErrorNoCallStack . runStoreResource
+        authority = bindStandaloneEn manager en (authenticateShomei manager shomei config.shomeiPolicy) (persistDelegation runDatabase config.shomeiPolicy.issuer)
+        grants = ViewGrantConfig signer config.contentDomain 600 getCurrentTime
+    action (Management authority publisher runDatabase config.viewerBase Nothing (Just grants))
+  where
+    credential = urlEncode True . encodeUtf8
+
+persistDelegation ::
+  (forall b. Eff DatabaseEffects b -> IO (Either StoreError b)) ->
+  Text ->
+  Text ->
+  Text ->
+  Text ->
+  IO (Either AuthorityFailure ())
+persistDelegation runDatabase issuer session agent represented = do
+  saved <-
+    runDatabase
+      $ runTransaction
+      $ Tx.statement
+        (object ["issuer" .= issuer, "session" .= session, "agent" .= agent, "represented" .= represented])
+      $ preparable
+        """
+        INSERT INTO hanmoto.delegated_sessions AS bindings (issuer, session_id, agent_user_id, represented_user_id)
+        SELECT issuer, session, agent, represented
+        FROM jsonb_to_record($1) AS request(issuer text, session text, agent text, represented text)
+        ON CONFLICT (issuer, session_id) DO UPDATE SET session_id = excluded.session_id
+          WHERE bindings.agent_user_id = excluded.agent_user_id
+            AND bindings.represented_user_id = excluded.represented_user_id
+        RETURNING true
+        """
+        (Enc.param (Enc.nonNullable Enc.jsonb))
+        (Dec.rowMaybe (Dec.column (Dec.nonNullable Dec.bool)))
+  pure $ case saved of
+    Right (Just True) -> Right ()
+    Right _ -> Left InvalidCredentials
+    Left _ -> Left AuthorityUnavailable

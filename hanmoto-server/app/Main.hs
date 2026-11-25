@@ -1,5 +1,6 @@
 module Main (main) where
 
+import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as TextIO
 import Data.Time (getCurrentTime)
@@ -9,8 +10,8 @@ import Hanmoto.Migrations
     requireCompatibleDatabase,
     resolvePlan,
   )
-import Hanmoto.Migrations.Config (databaseConfig, rejectConfig, resolveEnvironment)
-import Hanmoto.Server.App (mkApp)
+import Hanmoto.Migrations.Config (databaseConnectionString, rejectConfig, resolveEnvironment)
+import Hanmoto.Server.App (mkApp, mkAppWithManagement)
 import Hasql.Connection.Settings qualified as Settings
 import Network.Wai.Handler.Warp qualified as Warp
 import Options.Applicative (execParser, fullDesc, helper, info, progDesc, (<**>))
@@ -19,11 +20,13 @@ import Servant.Health.Check (newFailureTracker, safeCheck, withProbeTimeout)
 import Settei
 import Settei.Env (EnvName (..), binding)
 import Settei.Optparse
+import Standalone (StandaloneConfig, standaloneBindings, standaloneConfig, withStandalone)
 import Text.Read (readMaybe)
 
 data ServerConfig = ServerConfig
-  { database :: !Settings.Settings,
-    port :: !Int
+  { database :: !Text,
+    port :: !Int,
+    standalone :: !(Maybe StandaloneConfig)
   }
 
 portKey :: Key
@@ -32,10 +35,11 @@ portKey = either (error . show) id (parseKey "http.port")
 serverConfig :: Config ServerConfig
 serverConfig =
   ServerConfig
-    <$> databaseConfig
+    <$> databaseConnectionString
     <*> withDefault
       (publicShowSetting portKey "HTTP listen port" (parsedDecoder "port in 1–65535" decodePort))
       (constantDefault (RuleName "hanmoto-http-port") "Default HTTP listen port" 8080)
+    <*> standaloneConfig
   where
     decodePort input = case readMaybe (Text.unpack input) of
       Just port | port > 0 && port <= 65535 -> Right port
@@ -48,7 +52,7 @@ main = do
     DiagnosticRejected problems -> rejectConfig problems
     DiagnosticRendered output -> TextIO.putStr output
     DiagnosticNeedsRuntime runtimeMode -> do
-      resolved <- resolveEnvironment [binding (EnvName "HTTP_PORT") portKey] serverConfig
+      resolved <- resolveEnvironment (binding (EnvName "HTTP_PORT") portKey : standaloneBindings) serverConfig
       case resolutionDiagnostic runtimeMode resolved of
         DiagnosticFailure problems -> rejectConfig problems
         DiagnosticOutput output -> TextIO.putStr output
@@ -57,13 +61,16 @@ main = do
 serve :: ServerConfig -> IO ()
 serve settings = do
   plan <- resolvePlan
-  requireCompatibleDatabase settings.database plan
+  let database = Settings.connectionString settings.database
+  requireCompatibleDatabase database plan
   trackReadiness <- newFailureTracker
   let live = withProbeTimeout 1_000_000 "process" (pure Healthy)
       ready = trackReadiness $ safeCheck "postgres" $ do
-        checkDatabase settings.database plan >>= \case
+        checkDatabase database plan >>= \case
           Compatible -> pure Healthy
           Incompatible -> Unhealthy "migrations" <$> getCurrentTime
           Unavailable -> Unhealthy "postgres" <$> getCurrentTime
-  app <- mkApp live ready
-  Warp.run settings.port app
+  case settings.standalone of
+    Nothing -> mkApp live ready >>= Warp.run settings.port
+    Just config -> withStandalone settings.database config $ \management ->
+      mkAppWithManagement management live ready >>= Warp.run settings.port

@@ -36,7 +36,12 @@ workload holds the read-write En credential.
 
 At the standalone identity boundary, require verified session provenance when
 assigning a person or agent role. A Shomei subject and session ID alone can
-identify either a person or a service account’s backing user.
+identify either a person or a service account’s backing user. Introspect
+against the configured issuer on each standalone management request. En
+registers person and agent subjects separately and assigns the agent exactly
+one active accountable person before it can own new publication work. A
+service delegation uses the verified actor’s agent authority. Hanmoto retains
+its session ID and stores both the verified actor and represented user for audit.
 
 ## Consequences
 

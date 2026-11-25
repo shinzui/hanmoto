@@ -1,5 +1,6 @@
 module Hanmoto.Migrations.Config
   ( databaseKey,
+    databaseConnectionString,
     databaseConfig,
     resolveEnvironment,
     rejectConfig,
@@ -19,16 +20,19 @@ import System.IO (stderr)
 databaseKey :: Key
 databaseKey = either (error . show) id (parseKey "database.url")
 
-databaseConfig :: Config Settings.Settings
-databaseConfig =
+databaseConnectionString :: Config Text
+databaseConnectionString =
   required
     ( secretSetting databaseKey "PostgreSQL connection string" $
         parsedDecoder "nonempty PostgreSQL connection string" $ \value ->
           let settings = Settings.connectionString value
            in if settings == mempty
                 then Left "Expected a PostgreSQL connection string"
-                else Right settings
+                else Right value
     )
+
+databaseConfig :: Config Settings.Settings
+databaseConfig = Settings.connectionString <$> databaseConnectionString
 
 resolveEnvironment :: [EnvBinding] -> Config a -> IO (ResolveResult a)
 resolveEnvironment additionalBindings config = do

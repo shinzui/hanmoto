@@ -79,6 +79,28 @@ Hanmoto is not a static-site builder. Websites with build steps, custom domains,
 deployments stay on Nagare's static hosting. Hanmoto hosts many small, versioned, individually
 permissioned pages, which is a different granularity from a site.
 
+## Standalone management
+
+Run the Hanmoto migrations, load [the publication schema](config/publication.en)
+in a private En instance, and enable `HANMOTO_MANAGEMENT_ENABLED=true`.
+Set the Shomei origin, introspection client ID and secret, expected issuer and
+audience, and agent scope using the `HANMOTO_SHOMEI_*` settings. Supply the En
+origin and write credential through `HANMOTO_EN_URL` and `HANMOTO_EN_KEY`.
+`hanmoto-server --help` shows the Settei schema and configuration diagnostics.
+
+Provision Shomei users as En `person` subjects with their verified `user_…` ID.
+Provision a service backing user as an En `agent` with ID `agent:user_…`. Set
+`member` and any required `creator` relationships on `publication_policy:hanmoto`.
+Give each publishing agent one `responsible_person` relationship to an active
+member. Provisioned teams use `team:NAME` as the En object ID.
+
+Configure `HANMOTO_STORAGE_ROOT`, `HANMOTO_VIEWER_BASE` and
+`HANMOTO_CONTENT_DOMAIN`. Set the active `HANMOTO_VIEW_SIGNING_KEY_ID` and
+point `HANMOTO_VIEW_SIGNING_KEY_FILE` to a protected file containing a raw
+32-byte Ed25519 seed. Give the gateway the corresponding public verifier and
+read-only access to the same storage. Serve the viewer and content on separate
+registrable domains.
+
 ## Status
 
 Hanmoto is a standalone service. People and agents use its API and CLI with Shomei
@@ -87,9 +109,10 @@ directory-backed principals and agent ownership through Meibo.
 
 The local service has PostgreSQL-backed revision history, verified filesystem and GCS
 storage adapters, management HTTP and CLI acceptance tests, and a signed content gateway
-and standalone viewer tested in Chromium. The standalone En schema and adapter pass
-against a disposable En deployment. The production binding waits on verified session
-kind from Shomei under `mori://shinzui/shomei/okf/improvement-requests/concepts/IR-1`.
+and standalone viewer tested in Chromium. The packaged standalone service passed
+publish and view checks with real Shomei and En in a disposable deployment.
+Use a Shomei build that includes the session-kind introspection contract in
+`mori://shinzui/shomei/okf/improvement-requests/concepts/IR-1`.
 The Kikan integration also needs its publication proof contract and the Meibo
 accountable-owner lookup. The
 [bootstrap MasterPlan](docs/masterplans/1-bootstrap-the-hanmoto-publication-service.md)

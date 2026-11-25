@@ -2,6 +2,9 @@
 
 ## 2026-11-25
 
+* **Update**: FRIC-9 resolved: Status set to resolved.
+
+
 * **Update**: FRIC-9 promoted: Track trusted session-kind evidence under the existing Hanmoto verifier contract.
 
 

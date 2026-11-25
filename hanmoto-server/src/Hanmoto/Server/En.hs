@@ -1,20 +1,19 @@
-module Hanmoto.Server.En (bindEn) where
+module Hanmoto.Server.En (bindEn, bindStandaloneEn) where
 
-import Control.Exception (try)
-import Control.Monad (unless)
-import Control.Monad.Except (ExceptT (..), runExceptT, throwError)
-import Data.Aeson (Value, eitherDecode, encode, object, withObject, (.:), (.=))
+import Control.Monad (forM_, unless)
+import Control.Monad.Except (ExceptT (..), catchError, runExceptT, throwError)
+import Data.Aeson (Value, encode, object, withObject, (.:), (.=))
 import Data.Aeson.Types (Pair, Parser, parseEither)
 import Data.ByteString (ByteString)
-import Data.ByteString qualified as Bytes
-import Data.ByteString.Lazy qualified as Lazy
 import Data.KindID qualified as KindID
 import Data.Set qualified as Set
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Hanmoto.Publication.Identity (PublicationId)
 import Hanmoto.Server.Authority
+import Hanmoto.Server.ProviderHttp (postProvider)
+import Hanmoto.Server.Shomei (Session (..))
 import Network.HTTP.Client qualified as Http
-import Network.HTTP.Types (hAccept, hContentType, status200)
 
 -- The configured request targets a private En v1 endpoint. A caller's
 -- Shomei credential never travels to En. Identity and subject resolution
@@ -40,7 +39,7 @@ bindEn manager endpoint authority =
     }
   where
     post :: ByteString -> [Pair] -> (Value -> Parser a) -> ExceptT AuthorityFailure IO a
-    post route fields decode = ExceptT (requestJson manager endpoint route (object fields) decode)
+    post route fields decode = enPost manager endpoint route fields decode
     pages query seen accumulated cursor = do
       (identifiers, next) <-
         post "/v1/lookup" (query <> ["objectType" .= ("publication" :: Text), "limit" .= (100 :: Int), "cursor" .= cursor]) lookupResponse
@@ -53,37 +52,116 @@ bindEn manager endpoint authority =
 
     common principal permission =
       [ "subject" .= subjectWire principal.subject,
-        "permission" .= permissionName permission,
-        "consistency" .= object ["mode" .= ("fullyConsistent" :: Text)],
-        "context" .= object ["values" .= object []]
+        "permission" .= permissionName permission
       ]
+        <> fullyConsistent
 
-requestJson :: Http.Manager -> Http.Request -> ByteString -> Value -> (Value -> Parser a) -> IO (Either AuthorityFailure a)
-requestJson manager endpoint route payload decode = do
-  response <- try @Http.HttpException $
-    Http.withResponse request manager $ \reply ->
-      if Http.responseStatus reply == status200
-        then do
-          let limit = 1_000_000
-          body <- Http.brReadSome (Http.responseBody reply) limit
-          pure $
-            if Lazy.length body >= fromIntegral limit
-              then Left AuthorityUnavailable
-              else either (const (Left AuthorityUnavailable)) Right (eitherDecode body >>= parseEither decode)
-        else pure (Left AuthorityUnavailable)
-  pure (either (const (Left AuthorityUnavailable)) id response)
+-- Standalone deployments provision Shomei users and service backing users
+-- explicitly in En. Delegated tokens use the agent's authority.
+bindStandaloneEn ::
+  Http.Manager ->
+  Http.Request ->
+  (Text -> IO (Either AuthorityFailure Session)) ->
+  (Text -> Text -> Text -> IO (Either AuthorityFailure ())) ->
+  Authority
+bindStandaloneEn manager endpoint verify recordDelegation =
+  bindEn manager endpoint $
+    unavailableAuthority
+      { authenticate = \token -> runExceptT $ do
+          session <- ExceptT (verify token)
+          case session of
+            MemberSession user -> do
+              let person = PersonSubject user
+              requireMember person
+              pure (Principal person Person Nothing)
+            AgentSession agent sid represented -> do
+              let subject = AgentSubject ("agent:" <> agent)
+              requireMember subject
+              forM_ represented (requireMember . PersonSubject)
+              owner <- accountableOwner subject
+              forM_ represented (\user -> ExceptT (recordDelegation sid agent user))
+              pure (Principal subject (Agent owner) (Just sid)),
+        verifyProof = \_ _ _ -> pure (Left InvalidCredentials),
+        resolveSubject = \eligibility identifier -> runExceptT $ do
+          subject <- maybe (throwError Denied) pure (parseSubject identifier)
+          case eligibility of
+            ActiveOnly -> requireMember subject
+            AnyLifecycle -> pure ()
+          pure subject
+      }
   where
-    request =
-      endpoint
-        { Http.method = "POST",
-          Http.path = Bytes.dropWhileEnd (== 47) (Http.path endpoint) <> route,
-          Http.queryString = "",
-          Http.requestHeaders = [(hContentType, "application/json"), (hAccept, "application/json")] <> Http.requestHeaders endpoint,
-          Http.requestBody = Http.RequestBodyLBS (encode payload),
-          Http.redirectCount = 0,
-          Http.responseTimeout = Http.responseTimeoutMicro 5_000_000,
-          Http.checkResponse = \_ _ -> pure ()
-        }
+    requireMember subject = do
+      let candidate = case subject of
+            TeamMembers team -> concrete "team" team
+            _ -> subjectWire subject
+      allowed <-
+        enPost
+          manager
+          endpoint
+          "/v1/check"
+          (fullyConsistent <> ["subject" .= candidate, "permission" .= ("can_access" :: Text), "object" .= objectRef "publication_policy" "hanmoto"])
+          checkResponse
+      unless allowed (throwError Denied)
+    accountableOwner (AgentSubject agent) = do
+      owner <-
+        enPost
+          manager
+          endpoint
+          "/v1/lookup-subjects"
+          ( fullyConsistent
+              <> [ "object" .= objectRef "agent" agent,
+                   "permission" .= ("accountable_owner" :: Text),
+                   "subjectType" .= ("person" :: Text),
+                   "limit" .= (2 :: Int)
+                 ]
+          )
+          ownerResponse
+      case owner of
+        Nothing -> pure Nothing
+        Just person ->
+          (requireMember person >> pure (Just person)) `catchError` \case
+            Denied -> pure Nothing
+            failure -> throwError failure
+    accountableOwner _ = pure Nothing
+
+parseSubject :: Text -> Maybe Subject
+parseSubject identifier
+  | Just agent <- Text.stripPrefix "agent:" identifier, isUser agent = Just (AgentSubject identifier)
+  | Just team <- Text.stripPrefix "team:" identifier,
+    not (Text.null team),
+    Text.length team <= 128,
+    Text.all (\c -> c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') team =
+      Just (TeamMembers identifier)
+  | isUser identifier = Just (PersonSubject identifier)
+  | otherwise = Nothing
+  where
+    isUser = either (const False) (const True) . KindID.parseText @"user"
+
+ownerResponse :: Value -> Parser (Maybe Subject)
+ownerResponse = withObject "En owner lookup" $ \reply -> do
+  subjects <- reply .: "subjects" >>= traverse readOwner
+  state <- reply .: "state" >>= withObject "En lookup state" (.: "status")
+  pure $ case (state :: Text, subjects) of
+    ("exhausted", [Just person]) -> Just person
+    _ -> Nothing
+  where
+    readOwner = withObject "En owner" $ \entry -> do
+      allowed <- entry .: "decision" >>= readDecision
+      subject <- entry .: "subject" >>= withObject "En owner subject" (.: "objectId")
+      pure $ case parseSubject subject of
+        Just person@(PersonSubject _) | allowed -> Just person
+        _ -> Nothing
+
+fullyConsistent :: [Pair]
+fullyConsistent =
+  [ "consistency" .= object ["mode" .= ("fullyConsistent" :: Text)],
+    "context" .= object ["values" .= object []]
+  ]
+
+enPost :: Http.Manager -> Http.Request -> ByteString -> [Pair] -> (Value -> Parser a) -> ExceptT AuthorityFailure IO a
+enPost manager endpoint route fields decode = ExceptT $ do
+  result <- postProvider manager endpoint route "application/json" (Http.RequestBodyLBS (encode (object fields)))
+  pure (result >>= either (const (Left AuthorityUnavailable)) Right . parseEither decode)
 
 objectRef :: Text -> Text -> Value
 objectRef kind identifier = object ["objectType" .= kind, "objectId" .= identifier]
@@ -94,9 +172,9 @@ subjectWire = \case
   AgentSubject identifier -> concrete "agent" identifier
   TeamMembers identifier ->
     object ["kind" .= ("set" :: Text), "objectType" .= ("team" :: Text), "objectId" .= identifier, "relation" .= ("member" :: Text)]
-  where
-    concrete :: Text -> Text -> Value
-    concrete kind identifier = object ["kind" .= ("id" :: Text), "objectType" .= kind, "objectId" .= identifier]
+
+concrete :: Text -> Text -> Value
+concrete kind identifier = object ["kind" .= ("id" :: Text), "objectType" .= kind, "objectId" .= identifier]
 
 tuple :: PublicationId -> Subject -> Relation -> Value
 tuple publication subject relation =

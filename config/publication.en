@@ -1,12 +1,18 @@
 object person {}
-object agent {}
+object agent {
+  relation responsible_person: person
+  permission accountable_owner = responsible_person
+}
 
 object team {
   relation member: person, agent
 }
 
 object publication_policy {
+  relation member: person, agent
+  relation team: team
   relation creator: person, agent, team#member
+  permission can_access = member | team
   permission can_create = creator
 }
 
