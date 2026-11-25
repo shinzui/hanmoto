@@ -29,7 +29,7 @@ keiro-tool:
     trap 'rmdir "$scratch"' EXIT
     cd "$scratch"
     cabal install keiro-dsl-0.22.0.0 --index-state=2026-10-27T18:24:47Z --installdir="$root/.bin"
-    "$root/.bin/keiro-dsl" --version
+    "$root/.bin/keiro-dsl" --help >/dev/null
 
 keiro-check:
     mkdir -p .artifacts

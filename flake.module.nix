@@ -7,6 +7,17 @@
     {
       haskellProject = {
         runtime = {
+          applicationRegistry.unicode-transforms = [{
+            min = "0.4.0.1";
+            max = "0.4.0.2";
+            patch = { pkg, haskellLib, ... }: haskellLib.overrideCabal
+              (_: {
+                # Hackage r10 admits the retained Unicode tables and QuickCheck version.
+                revision = "10";
+                editedCabalFile = "b9162641de63cfe4eda8ad3ab4b483f6197173736751c7b3246c62b2b7107168";
+              })
+              pkg;
+          }];
           runtimeSelection = {
             name = "keiro-runtime";
             generation = 6;

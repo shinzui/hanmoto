@@ -16,6 +16,7 @@ tests: True
 test-show-details: direct
 -- First-party versions from the retained Keiro runtime generation 6 (Hackage).
 constraints:
+  crypton ==1.1.5,
   keiro ==0.22.0.0,
   keiro-core ==0.22.0.0,
   keiro-migrations ==0.22.0.0,
@@ -27,4 +28,5 @@ constraints:
   pg-migrate-embed ==1.2.0.0,
   settei ==0.3.0.0,
   settei-env ==0.3.0.0,
-  settei-optparse-applicative ==0.3.0.0
+  settei-optparse-applicative ==0.3.0.0,
+  unicode-data ==0.9.0

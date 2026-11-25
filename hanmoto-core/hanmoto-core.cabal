@@ -10,6 +10,12 @@ author: Nadeem Bitar
 maintainer: nadeem@gmail.com
 copyright: 2026 Nadeem Bitar
 build-type: Simple
+extra-source-files:
+  test/fixtures/manifest-bundle/canonical.json
+  test/fixtures/manifest-bundle/canonical.sha256
+  test/fixtures/manifest-bundle/files/assets/*.css
+  test/fixtures/manifest-bundle/files/assets/*.txt
+  test/fixtures/manifest-bundle/files/index.html
 
 common warnings
   ghc-options:
@@ -35,7 +41,31 @@ library
   exposed-modules:
     Hanmoto.Bootstrap
     Hanmoto.Prelude
+    Hanmoto.Publication.Identity
+    Hanmoto.Publication.Manifest
 
   build-depends:
+    aeson >=2.2 && <2.4,
     base >=4.21 && <4.22,
+    bytestring >=0.12 && <0.13,
+    containers >=0.7 && <0.8,
+    crypton >=1.1 && <1.2,
     lens >=5.3 && <5.4,
+    mmzk-typeid ==0.7.1.2,
+    text >=2.1 && <2.2,
+    unicode-transforms ==0.4.0.1,
+
+test-suite hanmoto-core-manifest
+  import: warnings, shared
+  type: exitcode-stdio-1.0
+  hs-source-dirs: test
+  main-is: ManifestTest.hs
+  build-depends:
+    base >=4.21 && <4.22,
+    bytestring >=0.12 && <0.13,
+    filepath >=1.5 && <1.6,
+    hanmoto-core,
+    mmzk-typeid ==0.7.1.2,
+    tasty >=1.4 && <1.6,
+    tasty-hunit >=0.10 && <0.11,
+    text >=2.1 && <2.2,

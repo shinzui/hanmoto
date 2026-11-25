@@ -47,7 +47,7 @@ Hanmoto has no local ADR or registered ADR bundle at creation. The relevant port
 | # | Title | Path | Hard Deps | Soft Deps | Status |
 |---|---|---|---|---|---|
 | 1 | Seed the Keiro service and migrate PostgreSQL | [docs/plans/1-seed-the-keiro-service-and-migrate-postgresql.md](../plans/1-seed-the-keiro-service-and-migrate-postgresql.md) | None | None | Complete |
-| 2 | Model publication manifests and revision history | [docs/plans/2-model-publication-manifests-and-revision-history.md](../plans/2-model-publication-manifests-and-revision-history.md) | EP-1 | None | Not Started |
+| 2 | Model publication manifests and revision history | [docs/plans/2-model-publication-manifests-and-revision-history.md](../plans/2-model-publication-manifests-and-revision-history.md) | EP-1 | None | In Progress |
 | 3 | Publish verified revisions with local storage and Unkai | [docs/plans/3-publish-verified-revisions-with-local-storage-and-unkai.md](../plans/3-publish-verified-revisions-with-local-storage-and-unkai.md) | EP-2 M1 to start. EP-2 complete for M2 | None | Not Started |
 | 4 | Authorize management commands and ship the publishing CLI | [docs/plans/4-authorize-management-commands-and-ship-the-publishing-cli.md](../plans/4-authorize-management-commands-and-ship-the-publishing-cli.md) | EP-3 M2 | None | Not Started |
 | 5 | Serve isolated revisions and revocable guest links | [docs/plans/5-serve-isolated-revisions-and-revocable-guest-links.md](../plans/5-serve-isolated-revisions-and-revocable-guest-links.md) | EP-4 M1 to start. EP-4 complete for M2 | None | Not Started |
@@ -76,7 +76,7 @@ Carry durable decisions into docs/adr/ during implementation. EP-2 owns identity
 
 ## Progress
 
-EP-1 is complete. The service boots against PostgreSQL with a verified migration ledger, and EP-2 can begin. Local publish/recovery, browser isolation, real GCS signing and the real-service use cases are outstanding. Live dependencies include mori://shinzui/kikan-en/okf/improvement-requests/concepts/IR-6, mori://shinzui/mori/okf/improvement-requests/concepts/IR-74 and mori://shinzui/nagare/okf/improvement-requests/concepts/IR-55. Completion requires the §13 evidence for mori://shinzui/kikan/okf/use-cases/concepts/UC-42 and mori://shinzui/kikan/okf/use-cases/concepts/UC-43.
+EP-1 is complete. The service boots against PostgreSQL with a verified migration ledger. EP-2 is implementing the publication domain, beginning with canonical manifests. Local publish/recovery, browser isolation, real GCS signing and the real-service use cases are outstanding. Live dependencies include mori://shinzui/kikan-en/okf/improvement-requests/concepts/IR-6, mori://shinzui/mori/okf/improvement-requests/concepts/IR-74 and mori://shinzui/nagare/okf/improvement-requests/concepts/IR-55. Completion requires the §13 evidence for mori://shinzui/kikan/okf/use-cases/concepts/UC-42 and mori://shinzui/kikan/okf/use-cases/concepts/UC-43.
 
 ## Surprises & Discoveries
 

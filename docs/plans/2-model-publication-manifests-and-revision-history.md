@@ -11,6 +11,12 @@ provenance:
     model: "gpt-6.2-astra"
     harness: "codex-cli"
     at: 2026-11-24T19:07:19Z
+  revisions:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-25T04:16:44Z
+      mode: "implement"
+      note: "Implement the publication manifest and identity contract and advance the revision lifecycle"
 ---
 
 # Model publication manifests and revision history
@@ -27,12 +33,16 @@ Publishing gives a page a stable identity, immutable history and a movable curre
 
 ## Progress
 
-- [ ] M1. A single canonical manifest codec and stable identity types pass cross-component golden fixtures.
+- [x] 2026-11-25. M1. The shared manifest codec reproduced the checked-in bundle's canonical bytes and SHA-256 `85bc9999524b073b9b17c758871c82c66e9c73e0368d436279ceeac3f5c94962`. Six tests cover the fixture bytes, normalized paths, case sensitivity, malformed metadata, limits and TypeID prefixes. The bundle is available for the downstream CLI, storage and gateway checks.
 - [ ] M2. Publication commands survive restart, conflicts, replay and projection rebuild against migrated PostgreSQL.
 
 ## Surprises & Discoveries
 
+The retained Nix scope needed the published Hackage revision 10 of the unicode-transforms 0.4.0.1 package metadata to accept the retained Unicode tables and QuickCheck versions. Cabal's pinned index-state already includes revision 10. See FRIC-3 in docs/friction-log/.
+
 ## Decision Log
+
+- 2026-11-25. Use one canonical JSON codec for manifest writes and storage reads, with the exact wire rules in [the canonical manifest ADR](../adr/002-canonical-manifest-bytes.md). Enforce configured upload limits at preparation. Historical manifests are decoded with the same structural contract after a limit changes.
 
 ## Outcomes & Retrospective
 
@@ -65,7 +75,7 @@ just test
 
 ## Validation and Acceptance
 
-M1 acceptance requires a checked-in bundle whose known digest can be reproduced by the CLI and gateway. For M2 run a command-level integration test on a fresh database, replay the same key after a later publish, roll back to revision one, withdraw the current revision and rebuild projections. Two writers with the same expectedCurrent and distinct changes yield exactly one winner. Confirm a no-op adds no event, previously published revisions remain addressable by id, sequence and label, and rebuild of an erased publication restores only identity, actor and time. Re-scaffolding and running the DSL diff against a committed baseline must preserve the hand-owned behavior. Follow mori://shinzui/keiro-runtime-patterns/docs/architecture-spec-and-scaffolding.
+M1 acceptance uses the [checked-in bundle](../../hanmoto-core/test/fixtures/manifest-bundle/) and `cabal test hanmoto-core:hanmoto-core-manifest`. The CLI and gateway use this fixture when their implementations are available. For M2 run a command-level integration test on a fresh database, replay the same key after a later publish, roll back to revision one, withdraw the current revision and rebuild projections. Two writers with the same expectedCurrent and distinct changes yield exactly one winner. Confirm a no-op adds no event, previously published revisions remain addressable by id, sequence and label, and rebuild of an erased publication restores only identity, actor and time. Re-scaffolding and running the DSL diff against a committed baseline must preserve the hand-owned behavior. Follow mori://shinzui/keiro-runtime-patterns/docs/architecture-spec-and-scaffolding.
 
 ## Idempotence and Recovery
 

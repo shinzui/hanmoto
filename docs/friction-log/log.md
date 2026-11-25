@@ -2,6 +2,9 @@
 
 ## 2026-11-25
 
+* **Addition**: FRIC-3 records detour tooling friction with https://github.com/NixOS/nixpkgs: Pinned Nix metadata predates the Unicode normalization bounds revision
+
+
 * **Update**: FRIC-2 accepted: The server and migration outputs both build using separate bin outputs.
 
 
