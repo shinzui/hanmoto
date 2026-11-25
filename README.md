@@ -10,6 +10,12 @@ Initial specification: `mori://shinzui/hanmoto/docs/initial-spec`, available loc
 [docs/initial-spec.md](docs/initial-spec.md).
 Platform boundary: `mori://shinzui/kikan/docs/hanmoto-publication-boundary`.
 
+See the [user documentation](docs/user/README.md) for publishing, sharing, and
+operating Hanmoto. The [capability catalog](docs/capabilities/index.md) records
+what is implemented and links to its verification evidence. Run
+`nix develop -c just docs-check` to validate both bundles with the OKF CLI from
+the development shell.
+
 ## Local development
 
 Enter `nix develop` at the repository root. Start PostgreSQL and create the local

@@ -1,0 +1,7 @@
+# Bundle Update Log
+
+## 2026-11-25
+
+* **Documentation**: Catalog versioned HTML, standalone authorization, isolated revision serving, guest sharing, and fixture-verified discussion sources.
+
+* **Adoption**: Adopt the `capabilities` profile (`coordination.capabilities`) from https://raw.githubusercontent.com/shinzui/okf-profiles/v0.25.0/package.dhall.

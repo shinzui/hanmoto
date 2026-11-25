@@ -11,6 +11,20 @@ let package = \(suffix : Text) ->
       , language = Schema.Language.Haskell
       }
 
+let documentationProfile = \(exportName : Text) ->
+      Some
+        ( Schema.ProfileBinding.Published
+            Schema.PinnedImport::{
+            , publisher = "shinzui/okf-profiles"
+            , publisherRef = Some
+                Schema.MoriRef::{ namespace = "shinzui", name = "okf-profiles" }
+            , export = Some exportName
+            , version = Some "v0.25.0"
+            , pin = Some
+                "sha256:ec74cc6f7b8ee1a5af81ee7fc8804f35cf2c9ba4010671d9e881da72eb6719d3"
+            }
+        )
+
 in  Schema.Project::{
     , project = Schema.ProjectIdentity::{
       , name = "hanmoto"
@@ -61,6 +75,21 @@ in  Schema.Project::{
         , profile = Some "docs/friction-log/profile.dhall"
         , description = Some "Friction encountered while implementing plans"
         }
+      , Schema.OkfBundle::{
+        , name = "user-documentation"
+        , path = "docs/user"
+        , okfVersion = "0.2"
+        , profileBinding = documentationProfile "documentation.userDocumentation"
+        , isDocumentation = True
+        , description = Some "Guides, reference, and operational procedures for Hanmoto"
+        }
+      , Schema.OkfBundle::{
+        , name = "capabilities"
+        , path = "docs/capabilities"
+        , okfVersion = "0.2"
+        , profileBinding = documentationProfile "coordination.capabilities"
+        , description = Some "Implemented Hanmoto capabilities and their verification evidence"
+        }
       ]
     , docs =
       [ Schema.DocRef::{
@@ -68,7 +97,7 @@ in  Schema.Project::{
         , kind = Schema.DocKind.Guide
         , audience = Schema.DocAudience.Internal
         , description = Some
-            "Hanmoto charter, the meaning of the name, ownership boundaries, and specification-stage status."
+            "Hanmoto charter, ownership boundaries, documentation links, and implementation status."
         , location = Schema.DocLocation.LocalFile "README.md"
         }
       , Schema.DocRef::{

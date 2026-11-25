@@ -1,0 +1,24 @@
+---
+okf_version: "0.2"
+---
+
+# Files
+
+- [profile.dhall](profile.dhall)
+
+# Guide
+
+- [Publish and revise HTML](publish-and-revise.md) - Publish a finished HTML bundle, share a pinned review link, and move the current revision safely.
+- [Share a publication with a guest](share-a-publication.md) - Create, pin, and revoke guest links for a published revision.
+
+# Navigation
+
+- [Hanmoto user documentation](README.md) - Find the publishing, sharing, operations, and API documentation for Hanmoto.
+
+# Reference
+
+- [Publication API and discussion sources](publication-api.md) - Find the typed management contract and the status of revision-bound discussion operations.
+
+# Runbook
+
+- [Operate standalone Hanmoto](operate-standalone.md) - Configure and verify the standalone API, viewer, and content gateway with Shomei and En.

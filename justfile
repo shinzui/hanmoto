@@ -8,6 +8,10 @@ test:
 format:
     nix fmt
 
+docs-check:
+    okf validate docs/user --strict --profile docs/user/profile.dhall --profile-enforce --log-enforce
+    okf validate docs/capabilities --profile docs/capabilities/profile.dhall --profile-enforce --log-enforce
+
 # Required by the nix-haskell-flake process-compose create_schema process.
 # Create the database for the separate migration job.
 create-database:

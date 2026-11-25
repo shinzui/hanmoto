@@ -1,0 +1,44 @@
+---
+type: Runbook
+title: "Operate standalone Hanmoto"
+description: "Configure and verify the standalone API, viewer, and content gateway with Shomei and En."
+docId: DOC-2
+tags: ["operations", "deployment", "configuration"]
+generated:
+  by: codex-cli/gpt-6.2-sol
+  at: "2026-11-25T18:25:08Z"
+---
+
+# Operate standalone Hanmoto
+
+## Prepare identity and storage
+
+Use a Shomei build with session-kind introspection from `mori://shinzui/shomei/okf/improvement-requests/concepts/IR-1` and load the [publication schema](../../config/publication.en) in a private En instance. Give the API a confidential Shomei introspection credential and an En credential that can read and write relationships. Provision each person as a `person` with their Shomei `user_…` ID. Provision each agent as an `agent` with ID `agent:user_…`, using the verified backing user ID. Set `member` on `publication_policy:hanmoto` and grant `creator` to principals who may start new publications. Give a publishing agent one `responsible_person` relationship to an active person.
+
+Set `DATABASE_URL` and apply migrations before enabling management traffic.
+
+```bash
+hanmoto-migrate up
+hanmoto-migrate verify
+```
+
+## Configure the API and gateway
+
+Use `--deployment-contract-json` on `hanmoto-server` and `hanmoto-gateway` to obtain each executable's environment contract. Set `HANMOTO_MANAGEMENT_ENABLED=true` on the API. Set the Shomei origin, introspection client credentials, expected issuer and audience, and agent scope through the `HANMOTO_SHOMEI_*` settings. Set `HANMOTO_EN_URL` and `HANMOTO_EN_KEY` for En.
+
+| Storage | API | Gateway |
+| --- | --- | --- |
+| Filesystem | `HANMOTO_STORAGE_ROOT` | `HANMOTO_GATEWAY_FS_ROOT` points to the same storage with read-only access. |
+| GCS | `HANMOTO_STORAGE_BACKEND=gcs`, `HANMOTO_STORAGE_BUCKET`, and `HANMOTO_UPLOAD_SIGNER` identify the bucket and the API service account. | `HANMOTO_GATEWAY_BUCKET` names the same bucket. The gateway uses its own read-only workload identity. |
+
+Use Application Default Credentials for GCS. The API service account needs object read/write access and permission to call IAM `signBlob` on itself. Configure the API with `HANMOTO_VIEW_SIGNING_KEY_ID` and `HANMOTO_VIEW_SIGNING_KEY_FILE`. The file holds the raw 32-byte Ed25519 seed. Give the gateway `HANMOTO_VIEW_VERIFY_KEYS_FILE`, a JSON array of pairs containing key IDs and unpadded base64url Ed25519 public keys. During rotation, deploy the new public key before switching the API signer. Keep the previous public key through the longest outstanding grant.
+
+Set `HANMOTO_VIEWER_BASE` and, for guest links, `HANMOTO_SHARE_BASE`. Set `HANMOTO_CONTENT_DOMAIN` on both workloads. Use a separate registrable domain for content and include the exact HTTPS viewer and share origins in `HANMOTO_SHELL_ORIGINS` on the gateway. Route wildcard publication hosts to the gateway and preserve the original Host header. Configure access logs to redact guest tokens and view grants in request paths.
+
+## Verify
+
+Run each role's `--check-config` with its intended environment, then confirm the API's readiness after migration. Verify a publish, a viewer load, and a guest redemption through the deployed routes.
+
+For a disposable filesystem test from the repository root, set `SHOMEI_SERVER`, `SHOMEI_ADMIN`, `EN_SERVER`, and `EN_MIGRATE` to the provider binary paths and run `just share-test`. Set `HANMOTO_PLAYWRIGHT_MODULE` to the local Playwright `index.mjs` to include the guest browser flow. The runner uses temporary databases and service credentials.
+
+The disposable run verifies the packaged flows with real Shomei and En. The GCS adapter and IAM signing request have fixture evidence. Live keyless upload and workload permissions remain deployment gates. [Standalone acceptance runner](../../tests/acceptance/standalone-management.py) · [Deployment plan](../plans/7-deploy-hanmoto-and-prove-the-publication-use-cases.md)
