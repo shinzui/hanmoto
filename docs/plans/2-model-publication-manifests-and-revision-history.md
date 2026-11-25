@@ -34,7 +34,7 @@ Publishing gives a page a stable identity, immutable history and a movable curre
 ## Progress
 
 - [x] 2026-11-25. M1. The shared manifest codec reproduced the checked-in bundle's canonical bytes and SHA-256 `85bc9999524b073b9b17c758871c82c66e9c73e0368d436279ceeac3f5c94962`. Six tests cover the fixture bytes, normalized paths, case sensitivity, malformed metadata, limits and TypeID prefixes. The bundle is available for the downstream CLI, storage and gateway checks.
-- [ ] M2. Publication commands survive restart, conflicts, replay and projection rebuild against migrated PostgreSQL.
+- [x] 2026-11-25. M2. PostgreSQL tests passed across independent writers and closed and reopened store pools. They cover receipt replay, a pinned publish, identical-content no-op, stale current, rollback, revision addressing, withdrawal, archive and restoration, erasure, and rebuilding removed projection rows. The generated conformance suite passed with behavior-complete enabled. Two re-scaffolds followed by formatting preserved the source bytes.
 
 ## Surprises & Discoveries
 
@@ -43,8 +43,12 @@ The retained Nix scope needed the published Hackage revision 10 of the unicode-t
 ## Decision Log
 
 - 2026-11-25. Use one canonical JSON codec for manifest writes and storage reads, with the exact wire rules in [the canonical manifest ADR](../adr/002-canonical-manifest-bytes.md). Enforce configured upload limits at preparation. Historical manifests are decoded with the same structural contract after a limit changes.
+- 2026-11-25. Let the workspace context supply the Haskell root so that the generator writes `Hanmoto.Publication.Generated` beside the hand-owned modules. The explicit seed prefix duplicated the context in generated paths.
+- 2026-11-25. Use the Keiro controlled append callback to commit publication facts, projections, reference rows, erasable metadata and receipts together. Verify the observed publication version inside the transaction. See [the revision durability ADR](../adr/003-commit-revision-facts-and-receipts-together.md).
 
 ## Outcomes & Retrospective
+
+Publication mutations and reads are available through `Hanmoto.Publication.Store`. The storage plan can now submit a verified manifest and query its committed revision. `just test`, `just keiro-conformance`, `just keiro-diff` and `just openapi-check` passed. FRIC-3 was accepted once the official Hackage metadata revision built in the retained scope.
 
 ## Context and Orientation
 

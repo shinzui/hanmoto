@@ -1,0 +1,520 @@
+{-# LANGUAGE MultilineStrings #-}
+
+module Hanmoto.Publication.Store
+  ( submitPublication,
+    readPublication,
+    readRevisionMetadata,
+    resolveRevision,
+    RevisionSelector (..),
+    rebuildPublicationProjection,
+  )
+where
+
+import Control.Monad (forM_, unless)
+import Data.Aeson (FromJSON, Value, object, (.=))
+import Data.Aeson qualified as Json
+import Data.Foldable (find, toList)
+import Data.Int (Int64)
+import Data.KindID qualified as KindID
+import Data.Map.Strict qualified as Map
+import Data.Maybe (fromMaybe, isNothing)
+import Data.Set qualified as Set
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Time (UTCTime, getCurrentTime)
+import Effectful (Eff, IOE, liftIO, (:>))
+import Effectful.Error.Static (Error)
+import Hanmoto.Generated.Nominals (labelIdText, parseLabelId)
+import Hanmoto.Publication.EventFields
+import Hanmoto.Publication.Generated.Codec (publicationCodec)
+import Hanmoto.Publication.Generated.Domain qualified as Domain
+import Hanmoto.Publication.Generated.EventStream (publicationCategory, publicationEventStream)
+import Hanmoto.Publication.Generated.Transducer (publicationTransducer)
+import Hanmoto.Publication.Identity
+import Hanmoto.Publication.Manifest
+import Hanmoto.Publication.Revision
+import Hasql.Decoders qualified as Dec
+import Hasql.Encoders qualified as Enc
+import Hasql.Statement (Statement, preparable)
+import Hasql.Transaction qualified as Tx
+import Keiki.Core qualified as Keiki
+import Keiro.Codec (decodeRecorded)
+import Keiro.Command qualified as Keiro
+import Keiro.Stream (entityStream, streamName)
+import Kiroku.Store.Effect (Store)
+import Kiroku.Store.Effect.Resource (KirokuStoreResource)
+import Kiroku.Store.Error (StoreError)
+import Kiroku.Store.HistoryRetention (lockStreamHistoryForReplayTx, readStreamForwardTx)
+import Kiroku.Store.Transaction (runTransaction)
+import Kiroku.Store.Types (AppendResult (..), StreamVersion (..))
+import Kiroku.Store.Types qualified as Kiroku
+
+type PublicationEffects es =
+  ( IOE :> es,
+    Store :> es,
+    KirokuStoreResource :> es,
+    Error StoreError :> es
+  )
+
+data Snapshot = Snapshot
+  { version :: !Int64,
+    state :: !(Maybe PublicationState),
+    receipt :: !(Maybe (Text, PublicationResult)),
+    label :: !(Maybe Text)
+  }
+
+data PendingWrite = PendingWrite
+  { command :: !Domain.PublicationCommand,
+    result :: !PublicationResult
+  }
+
+-- | The caller supplies a publication-specific, authorized actor. The same
+-- operation key and intent return the original response even after current moves.
+submitPublication ::
+  (PublicationEffects es) =>
+  PublicationId ->
+  CommandActor ->
+  OperationKey ->
+  PublicationMutation ->
+  Eff es (Either PublicationFailure PublicationResult)
+submitPublication publication actor key mutation = do
+  now <- liftIO getCurrentTime
+  labelCandidate <- case mutation of
+    SetRevisionLabel {} -> liftIO (KindID.toText <$> KindID.genKindID @"label")
+    _ -> pure ""
+  attempt now labelCandidate (8 :: Int)
+  where
+    publicationKey = KindID.toText publication
+    target = entityStream publicationCategory publicationKey
+    fingerprint = intentFingerprint actor mutation
+    labelName = case mutation of
+      SetRevisionLabel name _ -> name
+      _ -> ""
+    request =
+      object
+        [ "publication" .= publicationKey,
+          "actor" .= actor.principal,
+          "operation" .= operationKeyText key,
+          "label" .= labelName
+        ]
+
+    attempt _ _ 0 = pure (Left ConcurrentWrite)
+    attempt now labelCandidate remaining = do
+      snapshot <- runTransaction (readSnapshot request)
+      case snapshot.receipt of
+        Just receipt -> pure (replayReceipt fingerprint receipt)
+        Nothing -> case decide actor now labelCandidate snapshot mutation of
+          Left rejected -> pure (Left rejected)
+          Right (Left noChange) -> do
+            outcome <- runTransaction $ do
+              current <- lockAndRead publicationKey request
+              if current.version /= snapshot.version
+                then pure Nothing
+                else case current.receipt of
+                  Just receipt -> pure (Just (replayReceipt fingerprint receipt))
+                  Nothing -> do
+                    writeReceipt publicationKey actor key fingerprint noChange
+                    pure (Just (Right noChange))
+            maybe (attempt now labelCandidate (remaining - 1)) pure outcome
+          Right (Right pending) -> do
+            committed <-
+              Keiro.runCommandWithSqlEventsControlled
+                Keiro.defaultRunCommandOptions
+                publicationEventStream
+                target
+                pending.command
+                (persist snapshot pending)
+            case committed of
+              Right (Keiro.SqlCommandCommitted _ result) -> pure (fromMaybe (Left PublicationStreamFailure) result)
+              Right (Keiro.SqlCommandRolledBack outcome) ->
+                maybe (attempt now labelCandidate (remaining - 1)) pure outcome
+              Right (Keiro.SqlCommandNoOp _) -> pure (Left PublicationStreamFailure)
+              Left _ -> do
+                current <- runTransaction (readSnapshot request)
+                if current.version == snapshot.version && isNothing current.receipt
+                  then pure (Left PublicationStreamFailure)
+                  else attempt now labelCandidate (remaining - 1)
+
+    persist snapshot pending events appended = do
+      latest <- lockAndRead publicationKey request
+      let StreamVersion committedVersion = appended.streamVersion
+      case latest.receipt of
+        Just receipt -> pure (Keiro.RollbackSqlTransaction (Just (replayReceipt fingerprint receipt)))
+        Nothing
+          | snapshot.version /= latest.version || committedVersion /= latest.version + 1 ->
+              pure (Keiro.RollbackSqlTransaction Nothing)
+          | [(event, _)] <- events,
+            Just projection <- projectEvent latest.state event -> do
+              writeProjection publicationKey committedVersion projection
+              writePrivateData publicationKey mutation event
+              advanceReferences publicationKey event
+              writeReceipt publicationKey actor key fingerprint pending.result
+              pure (Keiro.CommitSqlTransaction (Just (Right pending.result)))
+          | otherwise ->
+              pure (Keiro.RollbackSqlTransaction (Just (Left PublicationStreamFailure)))
+
+replayReceipt :: Text -> (Text, PublicationResult) -> Either PublicationFailure PublicationResult
+replayReceipt fingerprint (previous, result)
+  | fingerprint == previous = Right result
+  | otherwise = Left OperationKeyConflict
+
+intentFingerprint :: CommandActor -> PublicationMutation -> Text
+intentFingerprint actor mutation =
+  digestText $ hashBytes $ Json.encode (actor, intent)
+  where
+    intent = case mutation of
+      CreatePublication owner details -> verb "create" (owner, details)
+      RetitlePublication details -> verb "retitle" details
+      PublishRevision verified notes expected setCurrent ->
+        verb "publish" (digestText (manifestDigest verified.manifest), notes, expected, setCurrent)
+      SetCurrentRevision revision expected -> verb "set-current" (revision, expected)
+      SetRevisionLabel label revision -> verb "label" (label, revision)
+      WithdrawRevision revision reason replacement -> verb "withdraw" (revision, reason, replacement)
+      ArchivePublication -> verb "archive" ()
+      RestorePublication -> verb "restore" ()
+      ErasePublication -> verb "erase" ()
+    verb name details = object ["command" .= (name :: Text), "details" .= details]
+
+decide ::
+  CommandActor ->
+  UTCTime ->
+  Text ->
+  Snapshot ->
+  PublicationMutation ->
+  Either PublicationFailure (Either PublicationResult PendingWrite)
+decide actor now newLabel snapshot mutation = case (snapshot.state, mutation) of
+  (Nothing, CreatePublication owner details)
+    | validTitle details -> accept (Domain.Create (Domain.CreateData owner actor.principal now)) emptyResult
+    | otherwise -> Left InvalidMetadata
+  (Nothing, _) -> Left PublicationMissing
+  (Just state, _) | state.status == Erased -> Left (InvalidLifecycle Erased)
+  (Just _, CreatePublication {}) -> Left PublicationAlreadyExists
+  (Just state, _) -> decideExisting state
+  where
+    accept command result = Right (Right (PendingWrite command result))
+    unchanged result = Right (Left result {changed = False})
+    emptyResult = PublicationResult Nothing Nothing Nothing True
+
+    decideExisting state =
+      let result = emptyResult {resultCurrent = state.current}
+          active = unless (state.status == Active) (Left (InvalidLifecycle state.status))
+          archived = unless (state.status == Archived) (Left (InvalidLifecycle state.status))
+          requireRevision revision =
+            case lookupRevision state revision of
+              Just record | isNothing record.withdrawnAt -> Right record
+              _ -> Left (InvalidRevision revision)
+          revisionResult record =
+            result {resultRevision = Just record.revisionId, resultSequence = Just record.sequence}
+       in case mutation of
+            CreatePublication {} -> Left PublicationAlreadyExists
+            RetitlePublication details -> do
+              unless (validTitle details) (Left InvalidMetadata)
+              accept (Domain.Retitle (Domain.RetitleData actor.principal now)) result
+            PublishRevision verified _ expected setCurrent -> do
+              active
+              checkExpected expected state
+              let digest = digestText (manifestDigest verified.manifest)
+              case state.current >>= lookupRevision state of
+                Just current | current.digest == digest -> unchanged (revisionResult current)
+                _ -> do
+                  unless (isNothing (lookupRevision state verified.revisionId)) (Left (RevisionAlreadyExists verified.revisionId))
+                  unless (state.lastSequence < maxBound) (Left SequenceExhausted)
+                  let next = state.lastSequence + 1
+                      newCurrent = if setCurrent then Just verified.revisionId else state.current
+                      blobs = Set.toAscList (Set.fromList (map (digestText . (.sha256Digest)) (manifestFiles verified.manifest)))
+                      command =
+                        Domain.CommitRevision $
+                          Domain.CommitRevisionData
+                            verified.revisionId
+                            (fromIntegral next)
+                            digest
+                            (BlobDigests blobs)
+                            setCurrent
+                            actor.principal
+                            (AgentSession actor.agentSession)
+                            now
+                  accept command (PublicationResult (Just verified.revisionId) (Just next) newCurrent True)
+            SetCurrentRevision revision expected -> do
+              active
+              checkExpected expected state
+              record <- requireRevision revision
+              let updated = (revisionResult record) {resultCurrent = Just revision}
+              if state.current == Just revision
+                then unchanged updated
+                else accept (Domain.SetCurrent (Domain.SetCurrentData revision actor.principal now)) updated
+            SetRevisionLabel label revision -> do
+              active
+              unless (not (Text.null (Text.strip label)) && Text.length label <= 256) (Left InvalidMetadata)
+              record <- requireRevision revision
+              identifier <- either (const (Left PublicationStreamFailure)) Right (parseLabelId (fromMaybe newLabel snapshot.label))
+              accept (Domain.SetLabel (Domain.SetLabelData identifier revision actor.principal now)) (revisionResult record)
+            WithdrawRevision revision reason replacement -> do
+              unless (not (Text.null (Text.strip reason))) (Left InvalidMetadata)
+              record <- requireRevision revision
+              forM_ replacement $ \target -> do
+                unless (target /= revision && state.current == Just revision) (Left InvalidReplacement)
+                _ <- requireRevision target
+                pure ()
+              let newCurrent = if state.current == Just revision then replacement else state.current
+              accept
+                (Domain.Withdraw (Domain.WithdrawData revision (ReplacementRevision replacement) actor.principal now))
+                ((revisionResult record) {resultCurrent = newCurrent})
+            ArchivePublication -> active >> accept (Domain.Archive (Domain.ArchiveData actor.principal now)) result
+            RestorePublication -> archived >> accept (Domain.Restore (Domain.RestoreData actor.principal now)) result
+            ErasePublication -> accept (Domain.Erase (Domain.EraseData actor.principal now)) emptyResult
+
+    validTitle details = not (Text.null (Text.strip details.title))
+
+checkExpected :: ExpectedCurrent -> PublicationState -> Either PublicationFailure ()
+checkExpected expected state = case expected of
+  AnyCurrent -> Right ()
+  ExpectCurrent current
+    | current == state.current -> Right ()
+    | otherwise -> Left (CurrentConflict state.current)
+
+readSnapshot :: Value -> Tx.Transaction Snapshot
+readSnapshot request =
+  Tx.statement request $
+    jsonStatement
+      """
+      SELECT coalesce(h.stream_version, 0), h.state, r.intent_digest, r.result, l.label_id
+      FROM jsonb_to_record($1) AS request(publication text, actor text, operation text, label text)
+      LEFT JOIN hanmoto.publication_state h ON h.publication_id = request.publication
+      LEFT JOIN hanmoto.publication_receipts r
+        ON (r.publication_id, r.actor, r.operation_key) = (request.publication, request.actor, request.operation)
+      LEFT JOIN hanmoto.label_names l ON (l.publication_id, l.label_name) = (request.publication, request.label)
+      """
+      ( Dec.singleRow $
+          Snapshot
+            <$> Dec.column (Dec.nonNullable Dec.int8)
+            <*> nullableJsonColumn
+            <*> ((\digest result -> (,) <$> digest <*> result) <$> Dec.column (Dec.nullable Dec.text) <*> nullableJsonColumn)
+            <*> Dec.column (Dec.nullable Dec.text)
+      )
+
+lockAndRead :: Text -> Value -> Tx.Transaction Snapshot
+lockAndRead publication request = do
+  Tx.statement publication $
+    textStatement
+      "SELECT 1 FROM hanmoto.publication_state WHERE publication_id = $1 FOR UPDATE"
+      Dec.noResult
+  readSnapshot request
+
+writeProjection :: Text -> Int64 -> PublicationState -> Tx.Transaction ()
+writeProjection publication version state =
+  writeJson
+    """
+    INSERT INTO hanmoto.publication_state (publication_id, stream_version, state)
+    SELECT publication, version, state FROM jsonb_to_record($1) AS new(publication text, version bigint, state jsonb)
+    ON CONFLICT (publication_id) DO UPDATE SET stream_version = excluded.stream_version, state = excluded.state
+    """
+    (object ["publication" .= publication, "version" .= version, "state" .= state])
+
+writeReceipt :: Text -> CommandActor -> OperationKey -> Text -> PublicationResult -> Tx.Transaction ()
+writeReceipt publication actor key fingerprint result =
+  writeJson
+    """
+    INSERT INTO hanmoto.publication_receipts (publication_id, actor, operation_key, intent_digest, result)
+    SELECT publication, actor, operation, fingerprint, result
+    FROM jsonb_to_record($1) AS receipt(publication text, actor text, operation text, fingerprint text, result jsonb)
+    """
+    (object ["publication" .= publication, "actor" .= actor.principal, "operation" .= operationKeyText key, "fingerprint" .= fingerprint, "result" .= result])
+
+writePrivateData :: Text -> PublicationMutation -> Domain.PublicationEvent -> Tx.Transaction ()
+writePrivateData publication mutation event = case mutation of
+  CreatePublication _ details -> upsertMetadata details
+  RetitlePublication details -> upsertMetadata details
+  PublishRevision verified notes _ _ ->
+    writeJson
+      """
+      INSERT INTO hanmoto.revision_metadata (publication_id, revision_id, details)
+      SELECT publication, revision, notes FROM jsonb_to_record($1) AS metadata(publication text, revision text, notes jsonb)
+      """
+      (object ["publication" .= publication, "revision" .= revisionIdText verified.revisionId, "notes" .= notes])
+  SetRevisionLabel name _
+    | Domain.RevisionLabelled fields <- event ->
+        writeJson
+          """
+          INSERT INTO hanmoto.label_names (publication_id, label_name, label_id)
+          SELECT publication, name, identifier FROM jsonb_to_record($1) AS label(publication text, name text, identifier text)
+          ON CONFLICT (publication_id, label_name) DO NOTHING
+          """
+          (object ["publication" .= publication, "name" .= name, "identifier" .= labelIdText fields.labelId])
+  WithdrawRevision revision reason _ ->
+    writeJson
+      """
+      UPDATE hanmoto.revision_metadata AS m SET withdrawal_reason = request.reason
+      FROM jsonb_to_record($1) AS request(publication text, revision text, reason text)
+      WHERE (m.publication_id, m.revision_id) = (request.publication, request.revision)
+      """
+      (object ["publication" .= publication, "revision" .= revisionIdText revision, "reason" .= reason])
+  ErasePublication -> do
+    deletePublicationRows publication "DELETE FROM hanmoto.publication_metadata WHERE publication_id = $1"
+    deletePublicationRows publication "DELETE FROM hanmoto.revision_metadata WHERE publication_id = $1"
+    deletePublicationRows publication "DELETE FROM hanmoto.label_names WHERE publication_id = $1"
+    deletePublicationRows publication "DELETE FROM hanmoto.publication_receipts WHERE publication_id = $1"
+  _ -> pure ()
+  where
+    upsertMetadata details =
+      writeJson
+        """
+        INSERT INTO hanmoto.publication_metadata (publication_id, details)
+        SELECT publication, details FROM jsonb_to_record($1) AS metadata(publication text, details jsonb)
+        ON CONFLICT (publication_id) DO UPDATE SET details = excluded.details
+        """
+        (object ["publication" .= publication, "details" .= details])
+
+advanceReferences :: Text -> Domain.PublicationEvent -> Tx.Transaction ()
+advanceReferences publication = \case
+  Domain.RevisionPublished fields ->
+    let BlobDigests digests = fields.blobDigests
+     in insertReferences publication fields.revisionId digests
+  Domain.RevisionWithdrawn fields ->
+    writeJson
+      """
+      DELETE FROM hanmoto.blob_references AS r
+      USING jsonb_to_record($1) AS command(publication text, revision text)
+      WHERE (r.publication_id, r.revision_id) = (command.publication, command.revision)
+      """
+      (object ["publication" .= publication, "revision" .= revisionIdText fields.revisionId])
+  Domain.PublicationErased _ ->
+    deletePublicationRows publication "DELETE FROM hanmoto.blob_references WHERE publication_id = $1"
+  _ -> pure ()
+
+insertReferences :: Text -> RevisionId -> [Text] -> Tx.Transaction ()
+insertReferences publication revision digests =
+  writeJson
+    """
+    INSERT INTO hanmoto.blob_references (publication_id, revision_id, digest)
+    SELECT publication, revision, item.digest FROM
+    jsonb_to_record($1) AS command(publication text, revision text, digests jsonb)
+    CROSS JOIN LATERAL jsonb_array_elements_text(command.digests) AS item(digest)
+    """
+    (object ["publication" .= publication, "revision" .= revisionIdText revision, "digests" .= digests])
+
+-- | Replace the rebuildable projections from one full, locked stream. Private
+-- metadata has its own lifetime and is never reconstructed from historical events.
+rebuildPublicationProjection :: (Store :> es) => PublicationId -> Eff es (Either PublicationFailure PublicationState)
+rebuildPublicationProjection publication = runTransaction $ do
+  locked <- lockStreamHistoryForReplayTx stream
+  case locked of
+    Left _ -> pure (Left PublicationMissing)
+    Right info
+      | isNothing info.deletedAt && info.truncateBefore <= StreamVersion 1 -> do
+          events <- readHistory (StreamVersion 0) info.version []
+          case events >>= replay info of
+            Left problem -> pure (Left problem)
+            Right state -> do
+              let StreamVersion version = info.version
+              writeProjection publicationKey version state
+              deletePublicationRows publicationKey "DELETE FROM hanmoto.blob_references WHERE publication_id = $1"
+              forM_ (Map.elems state.revisions) $ \revision ->
+                whenLive revision (insertReferences publicationKey revision.revisionId revision.blobs)
+              pure (Right state)
+    Right _ -> pure (Left PublicationStreamFailure)
+  where
+    publicationKey = KindID.toText publication
+    stream = streamName (entityStream publicationCategory publicationKey)
+
+    readHistory cursor limit pages
+      | cursor == limit = pure (Right (concat (reverse pages)))
+      | otherwise = do
+          page <- toList <$> readStreamForwardTx stream cursor 1_000
+          case reverse page of
+            [] -> pure (Left PublicationStreamFailure)
+            lastEvent : _
+              | lastEvent.streamVersion > limit -> pure (Left PublicationStreamFailure)
+              | otherwise -> readHistory lastEvent.streamVersion limit (page : pages)
+
+    replay info recorded = do
+      let StreamVersion end = info.version
+          expected = map StreamVersion [1 .. end]
+      unless (map (.streamVersion) recorded == expected && all (belongsTo info) recorded) (Left PublicationStreamFailure)
+      events <- either (const (Left PublicationStreamFailure)) Right (traverse (decodeRecorded publicationCodec) recorded)
+      case Keiki.applyEventsDetailedEither publicationTransducer (Domain.PublicationAbsent, Domain.initialPublicationRegs) events of
+        Left _ -> Left PublicationStreamFailure
+        Right _ -> maybe (Left PublicationStreamFailure) Right (foldl' projectEvent Nothing events)
+
+    belongsTo info event =
+      event.originalStreamId == info.id && event.originalVersion == event.streamVersion
+
+    whenLive revision insert = if isNothing revision.withdrawnAt then insert else pure ()
+
+readPublication :: (Store :> es) => PublicationId -> Eff es (Maybe (PublicationState, Maybe PublicationMetadata))
+readPublication publication =
+  runTransaction $
+    Tx.statement (KindID.toText publication) $
+      textStatement
+        """
+        SELECT h.state, m.details FROM hanmoto.publication_state h
+        LEFT JOIN hanmoto.publication_metadata m USING (publication_id)
+        WHERE h.publication_id = $1
+        """
+        (Dec.rowMaybe ((,) <$> jsonColumn <*> nullableJsonColumn))
+
+readRevisionMetadata ::
+  (Store :> es) => PublicationId -> RevisionId -> Eff es (Maybe (RevisionMetadata, Maybe Text))
+readRevisionMetadata publication revision =
+  runTransaction $
+    Tx.statement (object ["publication" .= KindID.toText publication, "revision" .= revisionIdText revision]) $
+      jsonStatement
+        """
+        SELECT m.details, m.withdrawal_reason
+        FROM hanmoto.revision_metadata m
+        CROSS JOIN jsonb_to_record($1) AS request(publication text, revision text)
+        WHERE (m.publication_id, m.revision_id) = (request.publication, request.revision)
+        """
+        (Dec.rowMaybe ((,) <$> jsonColumn <*> Dec.column (Dec.nullable Dec.text)))
+
+data RevisionSelector = Current | ById !RevisionId | BySequence !RevisionSequence | ByLabel !Text
+  deriving stock (Eq, Show)
+
+resolveRevision :: (Store :> es) => PublicationId -> RevisionSelector -> Eff es (Maybe RevisionRecord)
+resolveRevision publication selector =
+  runTransaction $ do
+    result <-
+      Tx.statement (object ["publication" .= KindID.toText publication, "label" .= label]) $
+        jsonStatement
+          """
+          SELECT h.state, l.label_id FROM hanmoto.publication_state h
+          CROSS JOIN jsonb_to_record($1) AS request(publication text, label text)
+          LEFT JOIN hanmoto.label_names l ON (h.publication_id, request.label) = (l.publication_id, l.label_name)
+          WHERE h.publication_id = request.publication
+          """
+          (Dec.rowMaybe ((,) <$> jsonColumn <*> Dec.column (Dec.nullable Dec.text)))
+    pure $ do
+      (state, labelIdentifier) <- result
+      case selector of
+        Current -> state.current >>= lookupRevision state
+        ById revision -> lookupRevision state revision
+        BySequence number -> find ((== sequenceNumber number) . (.sequence)) (Map.elems state.revisions)
+        ByLabel _ -> labelIdentifier >>= flip Map.lookup state.labels >>= lookupRevision state
+  where
+    label = case selector of
+      ByLabel name -> name
+      _ -> ""
+
+deletePublicationRows :: Text -> Text -> Tx.Transaction ()
+deletePublicationRows publication sql = Tx.statement publication (textStatement sql Dec.noResult)
+
+writeJson :: Text -> Value -> Tx.Transaction ()
+writeJson sql value = Tx.statement value (jsonStatement sql Dec.noResult)
+
+textStatement :: Text -> Dec.Result a -> Statement Text a
+textStatement sql = preparable sql (Enc.param (Enc.nonNullable Enc.text))
+
+jsonStatement :: Text -> Dec.Result a -> Statement Value a
+jsonStatement sql = preparable sql (Enc.param (Enc.nonNullable Enc.jsonb))
+
+jsonColumn :: (FromJSON a) => Dec.Row a
+jsonColumn = Dec.column (Dec.nonNullable jsonValue)
+
+nullableJsonColumn :: (FromJSON a) => Dec.Row (Maybe a)
+nullableJsonColumn = Dec.column (Dec.nullable jsonValue)
+
+jsonValue :: (FromJSON a) => Dec.Value a
+jsonValue = Dec.refine parse Dec.jsonb
+  where
+    parse value = case Json.fromJSON value of
+      Json.Success decoded -> Right decoded
+      Json.Error message -> Left (Text.pack message)

@@ -50,6 +50,9 @@
                 let package = final.callCabal2nix name (./. + "/${name}") { };
                 in if name == "hanmoto-migrations"
                 then pkgs.haskell.lib.disableCabalFlag package "test-support"
+                # The core PostgreSQL suite runs through Cabal in the development shell.
+                else if name == "hanmoto-core"
+                then pkgs.haskell.lib.dontCheck package
                 else package;
             })
             config.haskellProject.ownPackages))

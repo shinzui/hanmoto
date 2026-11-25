@@ -44,7 +44,7 @@ keiro-diff:
     .bin/keiro-dsl diff domain/hanmoto.keiro-workspace --since HEAD --explain --emit-goldens golden-payloads --report-out .artifacts/keiro-diff.json --replay-impact-out .artifacts/replay-impact.json
 
 keiro-conformance:
-    cabal test keiro-hanmoto-conformance:conformance
+    cabal test keiro-hanmoto-conformance:conformance --test-options=--behavior-complete
 
 # Build first: stdout from the executable is schema JSON only.
 openapi:

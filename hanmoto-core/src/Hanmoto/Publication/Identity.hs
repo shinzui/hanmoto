@@ -1,6 +1,9 @@
 module Hanmoto.Publication.Identity
   ( PublicationId,
     RevisionId,
+    revisionIdText,
+    parseRevisionId,
+    newRevisionId,
     ShareId,
     RevisionSequence,
     revisionSequence,
@@ -10,10 +13,15 @@ where
 
 import Data.Int (Int64)
 import Data.KindID (KindID)
+import Data.KindID qualified as KindID
+import Data.Text qualified as Text
+import Hanmoto.Generated.Nominals (RevisionId, parseRevisionId, revisionIdText)
 
 type PublicationId = KindID "pub"
 
-type RevisionId = KindID "rev"
+newRevisionId :: IO RevisionId
+newRevisionId =
+  KindID.genKindID @"rev" >>= either (fail . Text.unpack) pure . parseRevisionId . KindID.toText
 
 type ShareId = KindID "share"
 

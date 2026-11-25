@@ -66,12 +66,12 @@ main =
             [ManifestLimits 100 1 1000, ManifestLimits 100 1000 1],
         testCase "publication, revision and share identifiers retain distinct TypeID prefixes" $ do
           publication <- KindID.genKindID @"pub"
-          revision <- KindID.genKindID @"rev"
+          revision <- newRevisionId
           share <- KindID.genKindID @"share"
           KindID.parseText (KindID.toText publication) @?= Right (publication :: PublicationId)
-          KindID.parseText (KindID.toText revision) @?= Right (revision :: RevisionId)
+          parseRevisionId (revisionIdText revision) @?= Right (revision :: RevisionId)
           KindID.parseText (KindID.toText share) @?= Right (share :: ShareId)
-          assertBool "a publication ID is rejected as a revision ID" (isLeft (KindID.parseText @"rev" (KindID.toText publication)))
+          assertBool "a publication ID is rejected as a revision ID" (isLeft (parseRevisionId (KindID.toText publication)))
           (sequenceNumber <$> revisionSequence 1) @?= Just 1
           revisionSequence 0 @?= Nothing
       ]

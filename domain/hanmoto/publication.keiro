@@ -1,0 +1,118 @@
+language keiro-dsl 6
+context hanmoto
+
+id RevisionId prefix=rev
+id LabelId prefix=label
+
+mapped structural value BlobDigests {
+  haskell package=hanmoto-core module=Hanmoto.Publication.EventFields type=BlobDigests
+  binding = "Hanmoto.Publication.EventBindings.blobDigestsBinding"
+  binding-version = "1"
+  canonical-type = "hanmoto.publication.BlobDigests.v1"
+  fixtures = "Hanmoto.Publication.EventBindings.blobDigestsFixtures"
+  wire List Text
+}
+
+mapped structural value AgentSession {
+  haskell package=hanmoto-core module=Hanmoto.Publication.EventFields type=AgentSession
+  binding = "Hanmoto.Publication.EventBindings.agentSessionBinding"
+  binding-version = "1"
+  canonical-type = "hanmoto.publication.AgentSession.v1"
+  fixtures = "Hanmoto.Publication.EventBindings.agentSessionFixtures"
+  wire Optional Text
+}
+
+mapped structural value ReplacementRevision {
+  haskell package=hanmoto-core module=Hanmoto.Publication.EventFields type=ReplacementRevision
+  binding = "Hanmoto.Publication.EventBindings.replacementRevisionBinding"
+  binding-version = "1"
+  canonical-type = "hanmoto.publication.ReplacementRevision.v1"
+  fixtures = "Hanmoto.Publication.EventBindings.replacementRevisionFixtures"
+  wire Optional RevisionId
+}
+
+aggregate Publication
+  regs
+  states Absent Active ArchivedState ErasedState!
+
+  # Descriptive metadata is stored in the application schema so erasure can remove it.
+  command Create { owner:Text actor:Text timestamp:Time }
+  command Retitle { actor:Text timestamp:Time }
+  command CommitRevision {
+    revisionId:RevisionId
+    sequence:Natural
+    contentDigest:Text
+    blobDigests:BlobDigests
+    setCurrent:Bool
+    actor:Text
+    agentSession:AgentSession
+    timestamp:Time
+  }
+  command SetCurrent { revisionId:RevisionId actor:Text timestamp:Time }
+  command SetLabel { labelId:LabelId revisionId:RevisionId actor:Text timestamp:Time }
+  command Withdraw {
+    revisionId:RevisionId
+    replacement:ReplacementRevision
+    actor:Text
+    timestamp:Time
+  }
+  command Archive { actor:Text timestamp:Time }
+  command Restore { actor:Text timestamp:Time }
+  command Erase { actor:Text timestamp:Time }
+
+  event PublicationCreated = fields(Create)
+  event PublicationRetitled = fields(Retitle)
+  event RevisionPublished = fields(CommitRevision)
+  event CurrentRevisionChanged = fields(SetCurrent)
+  event RevisionLabelled = fields(SetLabel)
+  event RevisionWithdrawn = fields(Withdraw)
+  event PublicationArchived = fields(Archive)
+  event PublicationRestored = fields(Restore)
+  event PublicationErased = fields(Erase)
+
+  Absent -- Create -->
+    emit PublicationCreated
+    goto Active
+
+  Active -- Retitle -->
+    emit PublicationRetitled
+    goto Active
+  ArchivedState -- Retitle -->
+    emit PublicationRetitled
+    goto ArchivedState
+
+  Active -- CommitRevision -->
+    emit RevisionPublished
+    goto Active
+
+  Active -- SetCurrent -->
+    emit CurrentRevisionChanged
+    goto Active
+
+  Active -- SetLabel -->
+    emit RevisionLabelled
+    goto Active
+
+  Active -- Withdraw -->
+    emit RevisionWithdrawn
+    goto Active
+  ArchivedState -- Withdraw -->
+    emit RevisionWithdrawn
+    goto ArchivedState
+
+  Active -- Archive -->
+    emit PublicationArchived
+    goto ArchivedState
+
+  ArchivedState -- Restore -->
+    emit PublicationRestored
+    goto Active
+
+  Active -- Erase -->
+    emit PublicationErased
+    goto ErasedState
+  ArchivedState -- Erase -->
+    emit PublicationErased
+    goto ErasedState
+
+  wire kind=ctorName fields=camelCase schemaVersion=1

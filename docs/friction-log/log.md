@@ -2,6 +2,9 @@
 
 ## 2026-11-25
 
+* **Update**: FRIC-3 accepted: The published metadata admits the retained scope and preserves upstream tests.
+
+
 * **Addition**: FRIC-3 records detour tooling friction with https://github.com/NixOS/nixpkgs: Pinned Nix metadata predates the Unicode normalization bounds revision
 
 

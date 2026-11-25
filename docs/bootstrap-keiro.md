@@ -53,8 +53,9 @@ install or assume the tool already on PATH matches the selected release.
 
 ## Author one workspace before domain Haskell
 
-Use `domain/hanmoto.keiro-workspace` as the single command target. Preserve the explicit
-`module Hanmoto`, `layout collocated`, and `runtime-package hanmoto-core`.
+Use `domain/hanmoto.keiro-workspace` as the single command target. The `hanmoto`
+context supplies the Haskell root. Preserve `layout collocated` and
+`runtime-package hanmoto-core`.
 Keep shared declarations in `domain/hanmoto/shared.keiro`; each aggregate has one complete
 member in the same directory, registered once by a manifest-relative `spec` clause. All members
 share the same context and explicit Language 6 contract. Preserve the Language 6 preamble
