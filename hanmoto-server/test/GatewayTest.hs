@@ -18,10 +18,11 @@ import Data.Text.Encoding (encodeUtf8)
 import Data.Time (UTCTime, addUTCTime)
 import Hanmoto.Gateway
 import Hanmoto.Publication.Grant
-import Hanmoto.Publication.Identity (PublicationId, RevisionId, newRevisionId)
+import Hanmoto.Publication.Identity (PublicationId, RevisionId, newRevisionId, revisionIdText)
 import Hanmoto.Publication.Manifest
 import Hanmoto.Publication.Storage
 import Hanmoto.Publication.Storage.Filesystem
+import Hanmoto.Server.Viewer (serveViewer)
 import Network.HTTP.Types
 import Network.Wai (Application, pathInfo, requestHeaderHost, requestHeaders, requestMethod, responseLBS)
 import Network.Wai.Handler.Warp (testWithApplication)
@@ -117,19 +118,47 @@ exerciseBrowser :: FilePath -> IO ()
 exerciseBrowser script = withFixture $ \fixture -> do
   active <- newMVar Nothing
   clock <- newIORef instant
-  let application :: Application
+  revoked <- newIORef False
+  let publication = KindID.toText fixture.publication
+      revision = revisionIdText fixture.revision
+      memberApi domain inbound respond = do
+        denied <- readIORef revoked
+        if lookup hAuthorization (requestHeaders inbound) /= Just "Bearer viewer-fixture-token"
+          then respond (responseLBS status401 [] "")
+          else
+            if denied
+              then respond (responseLBS status403 [] "")
+              else case (requestMethod inbound, pathInfo inbound) of
+                ("GET", ["v1", "publications", pub]) | pub == publication -> reply (object ["title" .= ("Browser report" :: Text), "current" .= revision])
+                ("GET", ["v1", "publications", pub, "current"]) | pub == publication -> revisionReply
+                ("GET", ["v1", "publications", pub, "revisions", rev]) | pub == publication && rev == revision -> revisionReply
+                ("POST", ["v1", "publications", pub, "revisions", rev, "view-grant"]) | pub == publication && rev == revision -> do
+                  now <- readIORef clock
+                  (token, claims) <- requireRight (mintGrant fixture.active domain now 5 fixture.publication fixture.revision (PrincipalGrant "browser"))
+                  reply (object ["url" .= grantUrl token claims, "expiresAt" .= grantExpiry claims])
+                _ -> respond (responseLBS status404 [] "")
+        where
+          revisionReply = reply (object ["revision" .= revision, "sequence" .= (1 :: Int)])
+          reply value = respond (responseLBS status200 [(hContentType, "application/json")] (encode value))
+      application :: Application
       application inbound respond = case pathInfo inbound of
         [".fixture", portText] | Just (_ :: Int) <- readMaybe (Text.unpack portText) -> do
           domain <- requireJust (contentDomain ("content.test:" <> portText))
           origin <- requireJust (shellOrigin ("https://ui.app.test:" <> portText))
           verifiers <- requireRight (newVerifiers [verificationKey fixture.active])
           gateway <- mkGateway (GatewaySettings domain verifiers fixture.reader [origin] (readIORef clock) 30 10 50_000)
-          modifyMVar_ active (const (pure (Just gateway)))
+          let serve inbound' = case pathInfo inbound' of
+                "~g" : _ -> gateway inbound'
+                _ -> serveViewer domain (memberApi domain) inbound'
+          modifyMVar_ active (const (pure (Just serve)))
           (token, claims) <- requireRight (mintGrant fixture.active domain instant 600 fixture.publication fixture.revision (PrincipalGrant "browser"))
           (second, other) <- requireRight (mintGrant fixture.active domain instant 600 fixture.otherPublication fixture.otherRevision (PrincipalGrant "browser"))
           respond $
             responseLBS status200 [(hContentType, "application/json")] $
-              encode (object ["entry" .= grantUrl token claims, "other" .= grantUrl second other])
+              encode (object ["entry" .= grantUrl token claims, "other" .= grantUrl second other, "publication" .= publication, "revision" .= revision])
+        [".fixture", "revoke-member"] -> do
+          writeIORef revoked True
+          respond (responseLBS status204 [] "")
         [".fixture", "advance", amount] | Just seconds <- readMaybe (Text.unpack amount) -> do
           writeIORef clock (addUTCTime (fromInteger seconds) instant)
           respond (responseLBS status204 [] "")

@@ -2,6 +2,12 @@
 
 ## 2026-11-25
 
+* **Update**: FRIC-9 promoted: Track trusted session-kind evidence under the existing Hanmoto verifier contract.
+
+
+* **Addition**: FRIC-9 records blocked interface friction with mori://shinzui/shomei/okf/improvement-requests/concepts/IR-1: Shomei access introspection omits session kind
+
+
 * **Update**: FRIC-6 promoted: Filed the owner-side request for a typed, authorized accountable-owner read.
 
 

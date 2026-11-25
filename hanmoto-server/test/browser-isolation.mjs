@@ -33,8 +33,9 @@ try {
   let contentCookies = false;
   server = https.createServer({key: readFileSync(key), cert: certificate}, (req, res) => {
     const host = req.headers.host?.split(":")[0] ?? "";
-    if (host.endsWith(".content.test")) {
-      contentCookies ||= (req.headers.cookie ?? "").includes("kikan_session");
+    const content = host.endsWith(".content.test");
+    if (content || /^\/(publications|viewer|v1)\//u.test(req.url)) {
+      if (content) contentCookies ||= (req.headers.cookie ?? "").includes("kikan_session");
       const upstream = http.request(
         {host: "127.0.0.1", port: internalPort, method: req.method, path: req.url, headers: req.headers},
         response => {
@@ -151,8 +152,50 @@ try {
   const untrusted = await browser.newPage();
   await untrusted.goto(`https://evil.app.test:${port}`);
   assert.equal(await untrusted.frameLocator("#publication").locator("#quote").count(), 0);
+
+  const member = await browser.newPage();
+  const memberRoute = shellUrl + "/publications/" + grants.publication;
+  await member.goto(memberRoute);
+  assert.equal(await member.locator("h1").textContent(), "Hanmoto viewer");
+  await openMember("invalid-token");
+  await member.getByRole("status").filter({hasText: "access token was rejected"}).waitFor();
+  assert.equal(await member.locator("iframe").count(), 0);
+  await openMember("viewer-fixture-token");
+  await member.frameLocator("iframe").locator("#quote").waitFor();
+  assert.equal(await member.locator("h1").textContent(), "Browser report");
+  assert.equal(await member.locator("#revision").textContent(), "Revision 1 · Current");
+  assert.equal(await member.locator("iframe").getAttribute("sandbox"), "allow-scripts");
+  assert.equal(await member.locator("#token").inputValue(), "");
+  const popupPromise = member.waitForEvent("popup");
+  await member.getByRole("link", {name: "Open full screen"}).click();
+  const fullScreen = await popupPromise;
+  await fullScreen.locator("#quote").waitFor();
+  await fullScreen.close();
+
+  await member.goto(memberRoute + "/revisions/" + grants.revision);
+  await openMember("viewer-fixture-token");
+  await member.frameLocator("iframe").locator("#quote").waitFor();
+  assert.equal((await fetch(`http://127.0.0.1:${internalPort}/.fixture/advance/6`)).status, 204);
+  const memberFrame = member.frames().find(frame => new URL(frame.url()).hostname === contentHost);
+  assert.ok(memberFrame, "the viewer uses the same isolated content origin");
+  const expiredMemberGrant = await memberFrame.goto(await member.locator("iframe").getAttribute("src"));
+  assert.equal(expiredMemberGrant.status(), 410);
+  await member.getByRole("status").filter({hasText: "request a new viewer link"}).waitFor();
+  await member.getByRole("button", {name: "Refresh access"}).click();
+  await member.frameLocator("iframe").locator("#quote").waitFor();
+  assert.equal((await fetch(`http://127.0.0.1:${internalPort}/.fixture/revoke-member`)).status, 204);
+  await member.getByRole("button", {name: "Refresh access"}).click();
+  await member.getByRole("status").filter({hasText: "do not have access"}).waitFor();
+  assert.equal(await member.locator("iframe").count(), 0);
+  assert.equal(await member.locator("h1").textContent(), "Hanmoto viewer");
+
+  async function openMember(token) {
+    await member.getByLabel("Shomei access token").fill(token);
+    await member.getByRole("button", {name: "Open publication"}).click();
+  }
+
   assert.equal((await fetch(`http://127.0.0.1:${internalPort}/.fixture/withdraw`)).status, 204);
-  assert.equal((await fetch(`http://127.0.0.1:${internalPort}/.fixture/advance/30`)).status, 204);
+  assert.equal((await fetch(`http://127.0.0.1:${internalPort}/.fixture/advance/36`)).status, 204);
   const withdrawn = await direct.reload();
   assert.equal(withdrawn.status(), 404);
   assert.equal((await fetch(`http://127.0.0.1:${internalPort}/.fixture/advance/601`)).status, 204);

@@ -22,6 +22,11 @@ provenance:
       at: 2026-11-25T13:09:40Z
       mode: "update"
       note: "Define standalone acceptance with Shomei and En and scope Kikan dependencies to its integration."
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-25T13:56:13Z
+      mode: "implement"
+      note: "Implement the standalone viewer and verify it against the signed gateway in Chromium"
 ---
 
 # Serve isolated revisions and revocable guest links
@@ -39,7 +44,7 @@ A member can open one authorized revision and a guest can open an expiring link 
 ## Progress
 
 - [x] M1. A locally signed grant loads exactly one revision through a read-only gateway and passes Chromium isolation checks.
-- [ ] The standalone Hanmoto viewer opens authorized revisions and refreshes grants through the direct management API.
+- [x] The standalone Hanmoto viewer opens authorized revisions and refreshes grants through the direct management API. Chromium exercised the viewer and actual gateway using fixture authority. Live Shomei and En evidence belongs to EP-7.
 - [ ] M2. Pinned and follow-current guest links enforce audience, expiry, revocation and lifecycle bounds through the real gateway.
 
 ## Surprises & Discoveries
@@ -49,10 +54,13 @@ Chromium blocked same-site CORP on scripts and styles loaded by the opaque sandb
 ## Decision Log
 
 - 2026-11-25. Use the Ed25519 view grant and dedicated read-only gateway described in [ADR 006](../adr/006-bind-view-grants-to-isolated-origins.md). Cap manifest freshness at 30 seconds. Keep the frame opaque and use a parent-initiated message port for selection.
+- 2026-11-25. Serve the standalone viewer at the CLI's pinned revision URL and at the publication URL for current. Use the existing direct bearer API with a reader-supplied Shomei access token kept in memory. Scope the shell to one content origin and require a reader action to refresh after the bound frame signals expiry.
 
 ## Outcomes & Retrospective
 
 Local HTTP tests cover host and revision binding, expiry, key overlap and retirement, undeclared paths, security headers, author-byte digest stability and withdrawal at the cache boundary. Chromium loads relative scripts, styles and fonts across the fixture TLS domains. The browser checks block shell-cookie and application API access, cross-publication DOM access, local storage, popups and untrusted parent framing. The selection bridge returns the normalized quote only through the bound frame channel. Reloads demonstrate withdrawal and the expiry signal.
+
+The production shell assets are embedded in the management application and served when grant signing is configured. The Chromium fixture uses those assets and the content gateway to check current and pinned loads, invalid credentials, full-screen navigation, expiry, refresh and denial after revocation.
 
 The separate `hanmoto-gateway` executable takes `HANMOTO_CONTENT_DOMAIN`, `HANMOTO_SHELL_ORIGINS` and `HANMOTO_VIEW_VERIFY_KEYS_FILE`. The key file is an array of `[key ID, unpadded base64url public key]` pairs for the active and optional previous key. Choose `HANMOTO_GATEWAY_FS_ROOT` or `HANMOTO_GATEWAY_BUCKET`. EP-7 supplies production TLS, origins and credentials. Guest links wait for the standalone Shomei and En management bindings under EP-4. The Kikan member viewer is tracked by mori://shinzui/kikan/okf/improvement-requests/concepts/IR-18.
 

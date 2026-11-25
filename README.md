@@ -87,8 +87,10 @@ directory-backed principals and agent ownership through Meibo.
 
 The local service has PostgreSQL-backed revision history, verified filesystem and GCS
 storage adapters, management HTTP and CLI acceptance tests, and a signed content gateway
-with Chromium isolation tests. Standalone live management still needs its Shomei and En
-bindings. The Kikan integration also needs its publication proof contract and Meibo
+and standalone viewer tested in Chromium. The standalone En schema and adapter pass
+against a disposable En deployment. The production binding waits on verified session
+kind from Shomei under `mori://shinzui/shomei/okf/improvement-requests/concepts/IR-1`.
+The Kikan integration also needs its publication proof contract and the Meibo
 accountable-owner lookup. The
 [bootstrap MasterPlan](docs/masterplans/1-bootstrap-the-hanmoto-publication-service.md)
 tracks the publication and deployment milestones for the [initial specification](docs/initial-spec.md).

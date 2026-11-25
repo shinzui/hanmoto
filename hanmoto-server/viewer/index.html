@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hanmoto viewer</title>
+<link rel="stylesheet" href="/viewer/viewer.css">
+<main id="viewer" data-content-origin="__CONTENT_ORIGIN__">
+  <header>
+    <h1 id="title">Hanmoto viewer</h1>
+    <p id="revision" hidden></p>
+  </header>
+  <form id="open">
+    <label for="token">Shomei access token</label>
+    <input id="token" type="password" autocomplete="off" required>
+    <button type="submit">Open publication</button>
+  </form>
+  <p id="status" role="status"></p>
+  <div id="actions" hidden>
+    <a id="full-screen" target="_blank" rel="noopener noreferrer">Open full screen</a>
+    <button id="refresh" type="button">Refresh access</button>
+    <button id="close" type="button">Close publication</button>
+  </div>
+  <div id="document"></div>
+</main>
+<script type="module" src="/viewer/viewer.js"></script>
+</html>

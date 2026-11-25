@@ -24,6 +24,14 @@ assets. The response freshness also ends at grant expiry. The expiry page sends
 a credential-free signal to the shell, which checks its frame and requests a
 fresh authorization decision before issuing a replacement link.
 
+The standalone viewer resolves current and pinned routes through the same
+management API. In the direct bearer flow the reader enters a Shomei access
+token, which the shell holds in memory for the lifetime of the viewer. Requests
+carry it only to same-origin management endpoints. The shell renders the title
+and revision after grant issuance. It restricts its frame to the exact content
+origin derived for the publication. The reader initiates reauthorization after
+an expiry signal, which authored content can also emit.
+
 Serve the member iframe and direct loads with an opaque sandbox. Permit scripts,
 styles and media from the content origin and the specified inline data sources.
 Limit embedding to the configured shell origins. Use no-referrer and disable

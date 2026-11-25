@@ -22,6 +22,11 @@ provenance:
       at: 2026-11-25T13:09:40Z
       mode: "update"
       note: "Define standalone acceptance with Shomei and En and scope Kikan dependencies to its integration."
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-25T13:56:13Z
+      mode: "implement"
+      note: "Verify standalone En publication authority and record the remaining Shomei prerequisite"
 ---
 
 # Authorize management commands and ship the publishing CLI
@@ -40,7 +45,7 @@ People and agents can publish and manage revision history under their real autho
 
 - [x] M1. The typed management API accepts authorized identities from the local authority fixture, publishes locally and denies unauthorized detail and listings. EP-5 M1 can use the accepted local revision lookup.
 - [x] M2. The CLI publishes a single HTML file or directory, reports precondition failures and can inspect or roll back history.
-- [ ] Bind standalone management to Shomei and an En deployment with the publication schema.
+- [ ] Bind standalone management to Shomei and En. On 2026-11-25 the En publication schema and adapter passed against a disposable En service with migrated PostgreSQL. The Shomei session-kind contract still gates production wiring and live publishing.
 - [ ] Bind the Kikan integration to its forwarded proof and Meibo directory contracts.
 
 ## Surprises & Discoveries
@@ -49,13 +54,16 @@ The current Kikan-En action client verifies a closed action vocabulary for the S
 
 The Servant client checks the verb’s shared media list before decoding its response alternative. The API lists JSON and problem JSON and pins each response to its own media type. See [FRIC-7](../friction-log/7-generated-multiverb-clients-reject-an-unlisted-problem-media-type.md).
 
+Shomei v0.3.0.1 verifies access tokens through introspection and returns `sub`, `sid`, `iss`, `aud`, `exp`, scope and optional `act`. It omits session kind from both introspection and current-session replies. Machine sessions use a backing user as their subject and can have no `act`, like interactive sessions. [FRIC-9](../friction-log/9-shomei-access-introspection-omits-session-kind.md) is tracked by mori://shinzui/shomei/okf/improvement-requests/concepts/IR-1.
+
 ## Decision Log
 
 - 2026-11-25. Journal publication creation and role writes before applying provider relationships. Expose creation only after owner provisioning. Finish an owner transfer by committing its replayable owner fact and journal result together. See [ADR 005](../adr/005-gate-management-on-publication-authority.md).
+- 2026-11-25. The standalone schema checks creation against `publication_policy:hanmoto`. Use En's fully consistent reads and atomically batch owner changes. Keep identity and active-subject resolution at the Shomei integration boundary. See [ADR 005](../adr/005-gate-management-on-publication-authority.md).
 
 ## Outcomes & Retrospective
 
-The local HTTP suite covers direct and forwarded calls, forged proof, team access, missing owner, failed relationship writes with replay, filtered paging, denied history, owner transfer, erasure authority and session data after projection rebuild. The CLI runner uses the packaged executable against that service for single-file and directory publishes, exact retries, a labelled revision, rollback, a stale precondition, a draft without changing current, and input limits. Live provider binding is pending.
+The local HTTP suite covers direct and forwarded calls, forged proof, team access, missing owner, failed relationship writes with replay, filtered paging, denied history, owner transfer, erasure authority and session data after projection rebuild. The CLI runner uses the packaged executable against that service for single-file and directory publishes, exact retries, a labelled revision, rollback, a stale precondition, a draft without changing current, and input limits. The real En test proved creation permissions, team access, lookup across 101 visible publications, and ownership transfer and replay. The production executable still needs its Shomei identity and subject-resolution binding before it can serve management traffic.
 
 ## Context and Orientation
 
@@ -83,6 +91,8 @@ cabal run hanmoto -- publish --help
 cabal run hanmoto -- revisions --help
 cabal run hanmoto -- current set --help
 ```
+
+For the En adapter check, run a disposable En deployment and load [the publication schema](../../config/publication.en). The integration test seeds the global creation policy and writes test publications to that deployment. Provide its base URL through `HANMOTO_TEST_EN_URL` and its write credential through `HANMOTO_TEST_EN_KEY`, then run `just management-test`. The 2026-11-25 run used upstream mori://shinzui/en at commit `5bb3f80d2bd54854c2d875bd89183d08d59b2106`.
 
 ## Validation and Acceptance
 

@@ -26,11 +26,25 @@ stable key on retry, and reconcile an unfinished mutation before the next role
 operation. Serialize creation, role changes and erasure for one publication.
 Commit the ownership fact and role journal result in one transaction.
 
+Use the [standalone En schema](../../config/publication.en) to separate creation
+authority from the roles on an existing publication. En checks the
+`publication_policy:hanmoto` object for creation and the concrete publication for
+subsequent actions. The management adapter uses fully consistent checks and
+paged lookups. It applies relationship additions and deletions in a single
+En batch so an owner transfer is atomic and replayable. Only the management
+workload holds the read-write En credential.
+
+At the standalone identity boundary, require verified session provenance when
+assigning a person or agent role. A Shomei subject and session ID alone can
+identify either a person or a service account’s backing user.
+
 ## Consequences
 
 The managed server can surface a dependency outage without disclosing
 publication metadata. The local fixture exercises the typed authority
-boundary. Standalone binding requires Shomei and the En publication schema.
+boundary. A standalone En deployment loads the publication schema and seeds
+creation authority for its authorized subjects. The Shomei verifier contract
+is tracked by mori://shinzui/shomei/okf/improvement-requests/concepts/IR-1.
 Forwarded proofs and the directory read belong to the Kikan integration. See
 mori://shinzui/kikan/docs/architecture-atlas,
 mori://shinzui/kikan-en/okf/improvement-requests/concepts/IR-6 and

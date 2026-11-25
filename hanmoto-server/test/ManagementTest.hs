@@ -10,6 +10,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Time (getCurrentTime)
+import EnAcceptance (exerciseEn)
 import Hanmoto.Api (ServiceApi (..))
 import Hanmoto.Api.Publication
 import Hanmoto.Api.Result
@@ -30,12 +31,22 @@ import Network.Wai.Handler.Warp (testWithApplication)
 import Servant.Client (BaseUrl (..), ClientM, Scheme (..), mkClientEnv, runClientM)
 import Servant.Health (ProbeVerdict (..))
 import Servant.Types.SourceT (source)
+import System.Environment (getEnv, lookupEnv)
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Tasty (defaultMain)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
 main :: IO ()
-main = withHanmotoSuite $ \fixture ->
+main = do
+  en <- lookupEnv "HANMOTO_TEST_EN_URL"
+  case en of
+    Just endpoint -> do
+      key <- getEnv "HANMOTO_TEST_EN_KEY"
+      defaultMain (testCase "standalone authority against En" (exerciseEn endpoint key))
+    Nothing -> exerciseManagement
+
+exerciseManagement :: IO ()
+exerciseManagement = withHanmotoSuite $ \fixture ->
   defaultMain $
     testCase "management authorizes, publishes, and returns authority-filtered history" $
       withFreshResourceStoresSameDatabaseWithConnection fixture $ \connection ((_, StoreRunner runStore), _) ->
