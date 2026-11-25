@@ -40,19 +40,24 @@ An authorized caller can stage a bundle, verify its bytes and publish once. A re
 
 - [x] 2026-11-25. M1. Four filesystem tests exercised staged streaming, verification and deduplication, canonical manifests, generation conflicts, bounded reads and writes, and concurrent create-if-absent. The adapter exposes separate reader and writer records within the core storage sublibrary.
 - [x] 2026-11-25. M2. PostgreSQL and filesystem tests injected interruptions after manifest creation and after commit, then retried the same operation. They verified invalid upload rejection, text selection, no-op receipt replay, durable withdrawal cleanup, concurrent publication of shared bytes and reclamation after the last reference was erased.
-- [ ] M3. The Unkai adapter passes object-operation and V4 upload-signing contract tests and builds from a reproducible dependency selection.
+- [x] M3. The Unkai adapter passes object-operation and V4 upload-signing contract tests and builds from a reproducible dependency selection.
 
 ## Surprises & Discoveries
 
-On 2026-11-24, version `0.1.0.1` of the runtime, core and GCS bindings became available on Hackage. The upstream repository has a matching `v0.1.0.1` tag. The release includes streaming upload and download and generated GCS object requests. M3 still needs to verify the credential and signing paths against the adapter contract. [unkai on Hackage](https://hackage.haskell.org/package/unkai-0.1.0.1), [unkai-core on Hackage](https://hackage.haskell.org/package/unkai-core-0.1.0.1), [unkai-storage on Hackage](https://hackage.haskell.org/package/unkai-storage-0.1.0.1)
+On 2026-11-24, version `0.1.0.1` of the runtime, core and GCS bindings became available on Hackage. The upstream repository has a matching `v0.1.0.1` tag. The release includes streaming upload and download and generated GCS object requests. [unkai on Hackage](https://hackage.haskell.org/package/unkai-0.1.0.1), [unkai-core on Hackage](https://hackage.haskell.org/package/unkai-core-0.1.0.1), [unkai-storage on Hackage](https://hackage.haskell.org/package/unkai-storage-0.1.0.1)
+
+The retained versions of five dependencies fell outside the released SDK bounds. Cabal and Nix now use the same retained versions with scoped SDK bounds. See [FRIC-4](../friction-log/4-unkai-release-bounds-exclude-the-retained-runtime-dependencies.md).
 
 ## Decision Log
 
 - 2026-11-24. Use the Hackage release as the M3 dependency baseline now that all three libraries are available at the same version.
+- 2026-11-25. Use the SDK's ADC token store and HTTP manager for IAM Credentials signing. The signing request binds the exact staging object, content length, expiry and generation-zero condition. See [ADR 004](../adr/004-bind-object-operations-to-generations.md).
 - 2026-11-25. Store each local generation and payload in one immutable inode. Publish by atomic hard link and serialize generation-checked deletes and source copies with a stable per-object lock. See [the storage ADR](../adr/004-bind-object-operations-to-generations.md).
 - 2026-11-25. Reserve a proposed revision ID in PostgreSQL before staging. Hold publication and ordered blob advisory locks through verification, object publication and the event transaction. The event transaction commits the receipt, text map and completion state together. Failed withdrawal deletion leaves a durable queue record with the exact manifest generation.
 
 ## Outcomes & Retrospective
+
+M3 passed through `nix develop -c just test`. The local HTTP fixture checked SDK authentication, bounded multipart creation, generation-bound media, rewrite continuation, deletion and paginated inventory. A separate fixture checked the independently calculated V4 string-to-sign, IAM request and resulting PUT headers. EP-7 owns the live bucket and workload-identity proof.
 
 ## Context and Orientation
 

@@ -91,3 +91,6 @@ storage-local-test:
 
 publish-recovery-test:
     cabal test hanmoto-core:hanmoto-core-publish-recovery
+
+storage-unkai-test:
+    cabal test hanmoto-core:hanmoto-core-gcs

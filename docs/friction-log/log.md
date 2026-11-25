@@ -2,6 +2,9 @@
 
 ## 2026-11-25
 
+* **Addition**: FRIC-4 records detour tooling friction with mori://shinzui/unkai: Unkai release bounds exclude the retained runtime dependencies
+
+
 * **Update**: FRIC-3 accepted: The published metadata admits the retained scope and preserves upstream tests.
 
 

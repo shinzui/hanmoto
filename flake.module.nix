@@ -3,10 +3,33 @@
   perSystem = { config, lib, pkgs, ... }:
     let
       executables = package: lib.getBin (pkgs.haskell.lib.enableSeparateBinOutput package);
+      unkaiPackage = name: sha256: [{
+        always = true;
+        patch = { hself, haskellLib, ... }:
+          let package = hself.callHackageDirect { pkg = name; ver = "0.1.0.1"; inherit sha256; } { };
+          in if name == "unkai" || name == "unkai-core" then
+            haskellLib.overrideCabal
+              (old: {
+                postPatch = (old.postPatch or "") + (if name == "unkai" then ''
+                  substituteInPlace unkai.cabal \
+                    --replace-fail 'crypton >=1.0 && <1.1' 'crypton >=1.0 && <1.2' \
+                    --replace-fail 'crypton-x509 ^>=1.7' 'crypton-x509 >=1.7 && <1.10' \
+                    --replace-fail 'crypton-x509-store ^>=1.6' 'crypton-x509-store >=1.6 && <1.10'
+                '' else ''
+                  substituteInPlace unkai-core.cabal \
+                    --replace-fail 'base64 ^>=1.0' 'base64 >=1.0 && <2.1' \
+                    --replace-fail 'http-api-data ^>=0.6' 'http-api-data >=0.6 && <0.8'
+                '');
+              })
+              package else package;
+      }];
     in
     {
       haskellProject = {
         runtime = {
+          applicationRegistry.unkai = unkaiPackage "unkai" "sha256-EQnkRUvLSU8tUEDb9lhmHXhBxvQDHWVv5NR2JXHoL/Y=";
+          applicationRegistry.unkai-core = unkaiPackage "unkai-core" "sha256-t2TLMfQZp4rZL1DBirRWR7qldtc8Qlp5V/YTDQZnbZ8=";
+          applicationRegistry.unkai-storage = unkaiPackage "unkai-storage" "sha256-LY/eff8uaDol95AQ1RwoHMyfbmLPKdpSiNJmKt6qEqA=";
           applicationRegistry.unicode-transforms = [{
             min = "0.4.0.1";
             max = "0.4.0.2";

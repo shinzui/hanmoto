@@ -1,4 +1,4 @@
-index-state: 2026-10-27T18:24:47Z
+index-state: 2026-11-24T23:59:59Z
 with-compiler: ghc-9.12.4
 packages:
   hanmoto-core
@@ -16,7 +16,11 @@ tests: True
 test-show-details: direct
 -- First-party versions from the retained Keiro runtime generation 6 (Hackage).
 constraints:
+  base64 ==2.0,
   crypton ==1.1.5,
+  crypton-x509 ==1.9.1,
+  crypton-x509-store ==1.9.0,
+  http-api-data ==0.7,
   keiro ==0.22.0.0,
   keiro-core ==0.22.0.0,
   keiro-migrations ==0.22.0.0,
@@ -30,3 +34,6 @@ constraints:
   settei-env ==0.3.0.0,
   settei-optparse-applicative ==0.3.0.0,
   unicode-data ==0.9.0
+
+-- Build the released SDK against the versions retained by the Nix application scope.
+allow-newer: unkai:crypton, unkai:crypton-x509, unkai:crypton-x509-store, unkai-core:base64, unkai-core:http-api-data
