@@ -11,6 +11,12 @@ provenance:
     model: "gpt-6.2-astra"
     harness: "codex-cli"
     at: 2026-11-24T19:07:19Z
+  revisions:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-24T23:48:58Z
+      mode: "update"
+      note: "Use the published Unkai 0.1.0.1 packages as the M3 dependency baseline"
 ---
 
 # Publish verified revisions with local storage and Unkai
@@ -33,9 +39,11 @@ An authorized caller can stage a bundle, verify its bytes and publish once. A re
 
 ## Surprises & Discoveries
 
-On 2026-11-24 Hackage returned 404 for both unkai and unkai-storage and the upstream remote advertised no release tags. The source includes streaming upload/download and generated object requests. The registered package inventory does not establish IAM Credentials or V4 signing support.
+On 2026-11-24, version `0.1.0.1` of the runtime, core and GCS bindings became available on Hackage. The upstream repository has a matching `v0.1.0.1` tag. The release includes streaming upload and download and generated GCS object requests. M3 still needs to verify the credential and signing paths against the adapter contract. [unkai on Hackage](https://hackage.haskell.org/package/unkai-0.1.0.1), [unkai-core on Hackage](https://hackage.haskell.org/package/unkai-core-0.1.0.1), [unkai-storage on Hackage](https://hackage.haskell.org/package/unkai-storage-0.1.0.1)
 
 ## Decision Log
+
+- 2026-11-24. Use the Hackage release as the M3 dependency baseline now that all three libraries are available at the same version.
 
 ## Outcomes & Retrospective
 
@@ -51,16 +59,18 @@ M2. With the domain child complete, implement PrepareRevision and PublishRevisio
 
 Implement immediate manifest invalidation/removal on withdrawal and erasure with durable retry on storage failure. Queue cleanup of unshared bytes and private text. A periodic worker computes candidates from the event-derived reference set, protects in-flight promotions and rechecks reference/lease state under a per-digest serialization rule before deletion. A grace period alone cannot protect a concurrent reference. Test restart and shared blobs.
 
-M3. Look up mori://shinzui/unkai/packages/unkai, mori://shinzui/unkai/packages/unkai-storage and mori://shinzui/unkai/packages/unkai-core. Inspect credential discovery, streaming media, conditional insert/rewrite/get/delete and IAM support. Verify Hackage and upstream tags again. If still unreleased, select a verified reachable immutable upstream commit, pin all three subdirectories together for both Cabal and Nix, and document the transition to a release. Exercise a streaming write/read/conditional promotion first. Test pagination or rewrite continuation wherever the selected operation needs it. Implement keyless, short-lived V4 PUTs scoped to one staging key with the workload identity’s IAM signBlob. For missing generic capabilities add a focused Unkai test and upstream change, then consume the tested revision. Keep bucket naming, lifecycle, expiry policy and error mapping in Hanmoto.
+M3. Start with Hackage version `0.1.0.1` of mori://shinzui/unkai/packages/unkai, mori://shinzui/unkai/packages/unkai-storage and mori://shinzui/unkai/packages/unkai-core. Check the published Cabal metadata and tagged source before setting dependency bounds. Use a Cabal index-state that includes the selected releases and verify that Cabal and Nix resolve the same versions. Inspect credential discovery, streaming media, conditional insert/rewrite/get/delete and IAM support. Exercise a streaming write/read/conditional promotion first. Test pagination or rewrite continuation wherever the selected operation needs it. Implement keyless, short-lived V4 PUTs scoped to one staging key with the workload identity’s IAM signBlob. For missing generic capabilities add a focused Unkai test and upstream change, then consume the tested revision. Keep bucket naming, lifecycle, expiry policy and error mapping in Hanmoto.
 
 ## Concrete Steps
 
-From the root inspect upstream availability, then run the proposed storage acceptance targets in the development shell. Implement these recipes as part of this child.
+From the root, confirm the release in Hackage and upstream tags, then run the proposed storage acceptance targets in the development shell. Implement these recipes as part of this child.
 
 ```bash
 mori registry show shinzui/unkai --full
 git ls-remote --tags https://github.com/shinzui/unkai.git
-curl -sS -w '%{http_code}\n' https://hackage.haskell.org/package/unkai-storage.json
+for package in unkai unkai-core unkai-storage; do
+  curl -fsSL "https://hackage.haskell.org/package/$package-0.1.0.1/$package.cabal"
+done
 nix develop
 just storage-local-test
 just publish-recovery-test

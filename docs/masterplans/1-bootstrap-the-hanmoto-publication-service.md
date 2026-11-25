@@ -10,6 +10,12 @@ provenance:
     model: "gpt-6.2-astra"
     harness: "codex-cli"
     at: 2026-11-24T19:07:09Z
+  revisions:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-24T23:48:58Z
+      mode: "update"
+      note: "Record the Unkai Hackage release and the remaining adapter and deployment checks"
 ---
 
 # Bootstrap the Hanmoto publication service
@@ -27,7 +33,7 @@ The bootstrap includes the text map and selection protocol that future discussio
 
 ## Decomposition Strategy
 
-Use the existing Seihou Keiro seed. Its six-package layout separates the public HTTP contract, server, client, domain, workers and migrations. Plan by observable behavior across those packages. A pure manifest fixture can be accepted before the database-backed revision lifecycle, and a local publish can exercise the management API while Unkai support matures. Keep guest access and content serving together so that revocation is tested through the browser. Keep optional project resolution and downstream delivery off the standalone publish path.
+Use the existing Seihou Keiro seed. Its six-package layout separates the public HTTP contract, server, client, domain, workers and migrations. Plan by observable behavior across those packages. A pure manifest fixture can be accepted before the database-backed revision lifecycle, and a local publish can exercise the management API before the GCS adapter is ready. Keep guest access and content serving together so that revocation is tested through the browser. Keep optional project resolution and downstream delivery off the standalone publish path.
 
 Hanmoto has no local ADR or registered ADR bundle at creation. The relevant portfolio decisions are separate store/framework/application schemas (mori://shinzui/keiro-runtime-patterns/okf/adrs/concepts/ADR-1), checked DSL contracts (mori://shinzui/keiro-runtime-patterns/okf/adrs/concepts/ADR-2), transport selection by failure semantics (mori://shinzui/keiro-runtime-patterns/okf/adrs/concepts/ADR-3), six packages with generated and hand-owned concept modules (mori://shinzui/keiro-runtime-patterns/okf/adrs/concepts/ADR-4), and Settei configuration (mori://shinzui/keiro-runtime-patterns/okf/adrs/concepts/ADR-5). The accompanying implementation references are mori://shinzui/keiro-runtime-patterns/docs/architecture-spec-and-scaffolding, mori://shinzui/haskell-jitsurei/docs/core-standards and mori://shinzui/haskell-jitsurei/docs/api-servant-routes.
 
@@ -69,7 +75,7 @@ All seven children are Not Started. EP-1 can start now. Local publish/recovery, 
 
 ## Surprises & Discoveries
 
-Unkai exposes streaming GCS bindings. The Hackage lookup and upstream tag check on 2026-11-24 found no released selection for the adapter. EP-3 owns verifying its workload-identity and conditional-write capabilities and feeding gaps back to the library.
+On 2026-11-24, mori://shinzui/unkai published version `0.1.0.1` of its runtime, core and GCS bindings on Hackage. The [storage ExecPlan](../plans/3-publish-verified-revisions-with-local-storage-and-unkai.md) uses that release as the baseline for Cabal and Nix and owns verifying the adapter’s conditional writes and signing integration. EP-7 verifies a live signed upload with the deployed workload identity.
 
 ## Decision Log
 
