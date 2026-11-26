@@ -49,8 +49,9 @@ outside Nagare.
 
 No workload holds a Google key or the other workload's rights. The gateway
 manifest never names the private key Secret. Key rotation and credential
-refresh need no restart. The declared bucket and key set names `publications`
-and `view-grants` are part of the executables' environment contract.
+refresh need no restart. The declared bucket and key set names `hanmoto-publications`
+and `hanmoto-view-grants` are part of the executables' environment contract. They carry
+the application's name because a bucket name is shared across a context.
 
 A cluster rebuild generates new keys, so outstanding view grants fail once and
 the viewer requests a replacement. The image builds only for `x86_64-linux`,

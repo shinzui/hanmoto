@@ -109,8 +109,8 @@ applicationConfig settings = do
   ns <- mkNamespace (namespaceName settings)
   img <- mkImageRef (imageName settings)
   tag <- mkTag (imageTag settings)
-  publications <- BucketBinding <$> mkBucketName "publications"
-  viewGrants <- mkKeySetName "view-grants"
+  publications <- BucketBinding <$> mkBucketName "hanmoto-publications"
+  viewGrants <- mkKeySetName "hanmoto-view-grants"
   database <- appDatabaseBinding <$> mkAppDatabaseName "hanmoto-pg"
   domain <- mkContentDomain (contentDomainName settings)
   route <- mkContentRoute domain []

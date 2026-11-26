@@ -35,13 +35,13 @@ PLANNING = {
 # mori://shinzui/nagare/okf/user-documentation/concepts/DOC-48 (object storage) and
 # mori://shinzui/nagare/okf/user-documentation/concepts/DOC-47 (signing keys).
 BUCKET = {
-    "NAGARE_BUCKET_PUBLICATIONS_BACKEND": "gcs",
-    "NAGARE_BUCKET_PUBLICATIONS_NAME": "project-context-publications",
-    "NAGARE_BUCKET_PUBLICATIONS_ENDPOINT": "https://storage.googleapis.com",
-    "NAGARE_BUCKET_PUBLICATIONS_CREDENTIALS": "/var/run/nagare/identity/credentials.json",
+    "NAGARE_BUCKET_HANMOTO_PUBLICATIONS_BACKEND": "gcs",
+    "NAGARE_BUCKET_HANMOTO_PUBLICATIONS_NAME": "project-context-hanmoto-publications",
+    "NAGARE_BUCKET_HANMOTO_PUBLICATIONS_ENDPOINT": "https://storage.googleapis.com",
+    "NAGARE_BUCKET_HANMOTO_PUBLICATIONS_CREDENTIALS": "/var/run/nagare/identity/credentials.json",
     "GOOGLE_APPLICATION_CREDENTIALS": "/var/run/nagare/identity/credentials.json",
 }
-KEYSET = {"NAGARE_KEYSET_VIEW_GRANTS_DIR": "/var/run/nagare/keysets/view-grants"}
+KEYSET = {"NAGARE_KEYSET_HANMOTO_VIEW_GRANTS_DIR": "/var/run/nagare/keysets/hanmoto-view-grants"}
 
 
 def fail(message):
@@ -86,8 +86,8 @@ def main():
     service, (gateway,), (migrate,) = application["service"], application["workers"], application["tasks"]
 
     # The API writes and signs. It is the only workload with the application's secrets.
-    assert service["buckets"] == [{"name": "publications"}], service["buckets"]
-    assert service["keySets"] == [{"name": "view-grants", "use": "sign"}], service["keySets"]
+    assert service["buckets"] == [{"name": "hanmoto-publications"}], service["buckets"]
+    assert service["keySets"] == [{"name": "hanmoto-view-grants", "use": "sign"}], service["keySets"]
     assert service["appDatabases"] == [{"name": "hanmoto-pg"}], service["appDatabases"]
     assert [d["domain"] for d in service["domains"]] == ["hanmoto.example.org", "hanmoto-share.example.org"]
     assert service["scaleMin"] >= 1 and service["probes"]["readiness"]["path"] == "/health/ready"
@@ -95,8 +95,8 @@ def main():
 
     # The gateway reads and verifies. It has no database, no secrets and no private key.
     assert gateway["command"] == ["hanmoto-gateway"], gateway["command"]
-    assert gateway["buckets"] == [{"name": "publications"}], gateway["buckets"]
-    assert gateway["keySets"] == [{"name": "view-grants", "use": "verify"}], gateway["keySets"]
+    assert gateway["buckets"] == [{"name": "hanmoto-publications"}], gateway["buckets"]
+    assert gateway["keySets"] == [{"name": "hanmoto-view-grants", "use": "verify"}], gateway["keySets"]
     assert gateway["databases"] == [] and gateway.get("appDatabases", []) == []
     assert gateway["managedEnv"] == "None" and gateway["serviceAccount"] is None
     assert gateway["http"] == {"content": {"domain": "content.example.net", "fixedHosts": []}, "port": 8081}
@@ -116,21 +116,21 @@ def main():
         **api_settings,
         **BUCKET,
         **KEYSET,
-        "NAGARE_BUCKET_PUBLICATIONS_SERVICE_ACCOUNT": "nagare-wl-hanmoto@project.iam.gserviceaccount.com",
+        "NAGARE_BUCKET_HANMOTO_PUBLICATIONS_SERVICE_ACCOUNT": "nagare-wl-hanmoto@project.iam.gserviceaccount.com",
         "DATABASE_URL": "postgresql://hanmoto_pg_runtime@shared-pg/hanmoto",
         "HANMOTO_SHOMEI_CLIENT_SECRET": "fixture",
         "HANMOTO_EN_KEY": "fixture",
     }
     check_config("HANMOTO_SERVER", api_environment)
     # The API refuses to start without the account that signs uploads.
-    unsigned = {k: v for k, v in api_environment.items() if k != "NAGARE_BUCKET_PUBLICATIONS_SERVICE_ACCOUNT"}
+    unsigned = {k: v for k, v in api_environment.items() if k != "NAGARE_BUCKET_HANMOTO_PUBLICATIONS_SERVICE_ACCOUNT"}
     check_config("HANMOTO_SERVER", unsigned, expect_ok=False)
     # A local context binds the packaged S3 store, which Hanmoto does not speak.
-    check_config("HANMOTO_SERVER", {**api_environment, "NAGARE_BUCKET_PUBLICATIONS_BACKEND": "s3"}, expect_ok=False)
+    check_config("HANMOTO_SERVER", {**api_environment, "NAGARE_BUCKET_HANMOTO_PUBLICATIONS_BACKEND": "s3"}, expect_ok=False)
 
     gateway_environment = {**literals(gateway), **BUCKET, **KEYSET}
     check_config("HANMOTO_GATEWAY", gateway_environment)
-    check_config("HANMOTO_GATEWAY", {**gateway_environment, "NAGARE_BUCKET_PUBLICATIONS_BACKEND": "s3"}, expect_ok=False)
+    check_config("HANMOTO_GATEWAY", {**gateway_environment, "NAGARE_BUCKET_HANMOTO_PUBLICATIONS_BACKEND": "s3"}, expect_ok=False)
 
     print(f"deployment render: ok (nagare {rendered['nagareVersion']}, config {rendered['configDigest'][:12]})")
 

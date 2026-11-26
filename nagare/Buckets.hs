@@ -29,7 +29,7 @@ import System.Environment (lookupEnv)
 
 publications :: Text -> Either Text ObjectBucket
 publications namespaceName = do
-  bucket <- mkBucketName "publications"
+  bucket <- mkBucketName "hanmoto-publications"
   ns <- mkNamespace namespaceName
   api <- mkServiceName "hanmoto"
   gateway <- mkServiceName "hanmoto-gateway"

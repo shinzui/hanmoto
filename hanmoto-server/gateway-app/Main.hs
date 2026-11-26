@@ -68,9 +68,9 @@ environmentBindings =
       binding (EnvName "HANMOTO_GATEWAY_FS_ROOT") (gatewayKey "filesystem-root"),
       binding (EnvName "HANMOTO_GATEWAY_BUCKET") (gatewayKey "gcs-bucket"),
       -- The platform names these after the bucket and key set declared in nagare/.
-      binding (EnvName "NAGARE_KEYSET_VIEW_GRANTS_DIR") (gatewayKey "verification-key-set-dir"),
-      binding (EnvName "NAGARE_BUCKET_PUBLICATIONS_BACKEND") (gatewayKey "platform-bucket-backend"),
-      binding (EnvName "NAGARE_BUCKET_PUBLICATIONS_NAME") (gatewayKey "platform-bucket-name"),
+      binding (EnvName "NAGARE_KEYSET_HANMOTO_VIEW_GRANTS_DIR") (gatewayKey "verification-key-set-dir"),
+      binding (EnvName "NAGARE_BUCKET_HANMOTO_PUBLICATIONS_BACKEND") (gatewayKey "platform-bucket-backend"),
+      binding (EnvName "NAGARE_BUCKET_HANMOTO_PUBLICATIONS_NAME") (gatewayKey "platform-bucket-name"),
       binding (EnvName "HANMOTO_GATEWAY_PORT") (gatewayKey "port"),
       binding (EnvName "HANMOTO_GATEWAY_CACHE_SECONDS") (gatewayKey "cache-seconds")
     ]

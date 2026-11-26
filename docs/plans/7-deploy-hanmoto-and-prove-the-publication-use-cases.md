@@ -61,7 +61,7 @@ The guest share shell is served by the API under its own Host. A content route o
 
 The selected runtime generation retains `x86_64-linux` and `aarch64-darwin`. The image output does not evaluate for `aarch64-linux`, so a local Apple container cannot build it natively.
 
-Read-only `bucket plan` and `keyset plan` against the throwaway local context `mp39` ended with `dangling-reference: dependency producer is absent`. The context was bootstrapped before the final Nagare revision. The cause is open with the Nagare session.
+The bucket and key set first used the names `publications` and `view-grants`. A bucket name is shared across a context, and on the throwaway local context `mp39` those names belonged to another application, so the plans were refused. They are now `hanmoto-publications` and `hanmoto-view-grants`. On 2026-11-26 read-only `bucket plan` and `keyset plan` runs against `mp39` with nagarectl 0.29.0 listed only creations. Nothing was applied.
 
 ## Decision Log
 

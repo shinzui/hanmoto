@@ -21,7 +21,7 @@ import System.Environment (lookupEnv)
 
 viewGrants :: Text -> Either Text KeySet
 viewGrants namespaceName = do
-  name <- mkKeySetName "view-grants"
+  name <- mkKeySetName "hanmoto-view-grants"
   ns <- mkNamespace namespaceName
   day <- mkMinutes (24 * 60)
   twoHours <- mkMinutes 120

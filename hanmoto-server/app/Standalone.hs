@@ -150,10 +150,10 @@ standaloneConfig =
 standaloneBindings :: [EnvBinding]
 standaloneBindings =
   -- The platform names these after the bucket and key set declared in nagare/.
-  [ binding (EnvName "NAGARE_BUCKET_PUBLICATIONS_BACKEND") (managementKey "platform-bucket-backend"),
-    binding (EnvName "NAGARE_BUCKET_PUBLICATIONS_NAME") (managementKey "platform-bucket-name"),
-    binding (EnvName "NAGARE_BUCKET_PUBLICATIONS_SERVICE_ACCOUNT") (managementKey "platform-bucket-account"),
-    binding (EnvName "NAGARE_KEYSET_VIEW_GRANTS_DIR") (managementKey "view-key-set-dir")
+  [ binding (EnvName "NAGARE_BUCKET_HANMOTO_PUBLICATIONS_BACKEND") (managementKey "platform-bucket-backend"),
+    binding (EnvName "NAGARE_BUCKET_HANMOTO_PUBLICATIONS_NAME") (managementKey "platform-bucket-name"),
+    binding (EnvName "NAGARE_BUCKET_HANMOTO_PUBLICATIONS_SERVICE_ACCOUNT") (managementKey "platform-bucket-account"),
+    binding (EnvName "NAGARE_KEYSET_HANMOTO_VIEW_GRANTS_DIR") (managementKey "view-key-set-dir")
   ]
     <> hanmotoBindings
 

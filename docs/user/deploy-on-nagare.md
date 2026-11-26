@@ -84,11 +84,11 @@ Nagare injects the bindings. Hanmoto reads them under the names Nagare gives the
 
 | Variable | Read by | Meaning |
 | --- | --- | --- |
-| `NAGARE_BUCKET_PUBLICATIONS_BACKEND` | API, gateway | Must be `gcs`. |
-| `NAGARE_BUCKET_PUBLICATIONS_NAME` | API, gateway | The Google bucket. |
-| `NAGARE_BUCKET_PUBLICATIONS_SERVICE_ACCOUNT` | API | The account that signs upload URLs. |
+| `NAGARE_BUCKET_HANMOTO_PUBLICATIONS_BACKEND` | API, gateway | Must be `gcs`. |
+| `NAGARE_BUCKET_HANMOTO_PUBLICATIONS_NAME` | API, gateway | The Google bucket. |
+| `NAGARE_BUCKET_HANMOTO_PUBLICATIONS_SERVICE_ACCOUNT` | API | The account that signs upload URLs. |
 | `GOOGLE_APPLICATION_CREDENTIALS` | API, gateway | The keyless credential configuration. |
-| `NAGARE_KEYSET_VIEW_GRANTS_DIR` | API, gateway | The key set directory. |
+| `NAGARE_KEYSET_HANMOTO_VIEW_GRANTS_DIR` | API, gateway | The key set directory. |
 | `DATABASE_URL` | API, hook | The runtime or migration connection. |
 
 The API sets `HANMOTO_STORAGE_BACKEND=platform` to select the bound bucket. It signs each view grant with the key whose status is `active`. The gateway accepts every published key. Both reread the key set every 30 seconds, so a rotation needs no restart. The API obtains its Google access token by exchanging the workload's identity token and holds no key.
