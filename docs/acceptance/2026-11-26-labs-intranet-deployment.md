@@ -56,4 +56,4 @@ These need the owner's interactive session, which needs a passkey sign-in:
 
 Not exercised: a workload restart during a rotation, and a browser load in the viewer shell.
 
-The acceptance agent's service account holds `token-exchange:subject` for the delegated-session check. Remove that account after acceptance. Six test publications titled "Deployment acceptance" remain.
+The acceptance agent's service account holds `token-exchange:subject` for the delegated-session check. Remove that account after acceptance. Five test publications titled "Deployment acceptance" remain.
