@@ -25,6 +25,7 @@ A platform plan after the tenant and domain stages, and again after the bucket s
 - Certificates `hanmoto.labs.topagentnetwork.net`, `hanmoto-share.labs.topagentnetwork.net` and the wildcard `nagare-content-hanmoto-gateway` are Ready.
 - `https://pub-test.hanmoto-content.topagentnetwork.net/~g/invalid/` reaches the gateway over verified TLS and answers 403 for the invalid grant.
 - The gateway Deployment runs as `nagare-wl-hanmoto-gateway`. Its environment holds the bucket and key set variables and no database, Shomei or En setting. Its mounts are the key set directory and the identity directory.
+- The bucket's IAM policy grants `roles/storage.objectUser` to the API's Google account and `roles/storage.objectViewer` to the gateway's, and names no public member. Each account admits only its own Kubernetes account as a workload identity user. The API's account may also create tokens as itself, which signing needs. Neither account has a user-managed key.
 - Both workloads exchange their identity token for Google credentials at startup and stop if the exchange fails. Both are running.
 - A `client_credentials` token for a service account with scope `hanmoto:publish` introspects as active with issuer `https://auth.labs.topagentnetwork.net`, audience `nagare-access` and that scope. The reply has no `session_kind`. The API answers that token with 503 `authorization_unavailable` and an anonymous call with 401.
 
