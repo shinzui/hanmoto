@@ -78,7 +78,7 @@ standaloneConfig :: Config (Maybe StandaloneConfig)
 standaloneConfig =
   whenConfig enabled $
     StandaloneConfig
-      <$> required (origin "shomei-url" "Shomei service origin")
+      <$> required (privateOrigin "shomei-url" "Shomei service origin")
       <*> required (plain "shomei-client-id" "Shomei introspection client ID")
       <*> required (secret "shomei-client-secret" "Shomei introspection client secret")
       <*> ( ShomeiPolicy
@@ -86,7 +86,7 @@ standaloneConfig =
               <*> required (plain "shomei-audience" "Expected Shomei token audience")
               <*> required (publicShowSetting (managementKey "shomei-agent-scope") "Required machine and delegation scope" (parsedDecoder "one scope" scope))
           )
-      <*> required (origin "en-url" "Private En service origin")
+      <*> required (privateOrigin "en-url" "Private En service origin")
       <*> required (secret "en-key" "En read-write service bearer")
       <*> storageConfig
       <*> required (origin "viewer-base" "Standalone viewer origin")
@@ -138,7 +138,9 @@ standaloneConfig =
       _ -> Left "Expected an integer from 1 to 31536000"
     plain name description = publicShowSetting (managementKey name) description (parsedDecoder "nonempty text" nonempty)
     secret name description = secretSetting (managementKey name) description (parsedDecoder "nonempty secret" nonempty)
-    origin name description = publicShowSetting (managementKey name) description (parsedDecoder "HTTPS origin or loopback HTTP" originValue)
+    origin name description = publicShowSetting (managementKey name) description (parsedDecoder "HTTPS origin or loopback HTTP" (originValue False))
+    -- Providers that never leave the cluster may be reached over its own network.
+    privateOrigin name description = publicShowSetting (managementKey name) description (parsedDecoder "HTTPS origin, loopback HTTP or cluster service HTTP" (originValue True))
     nonempty value
       | Text.null (Text.strip value) = Left "Expected nonempty text"
       | otherwise = Right value
@@ -186,8 +188,8 @@ hanmotoBindings =
 managementKey :: Text -> Key
 managementKey = either (error . show) id . parseKey . ("management." <>)
 
-originValue :: Text -> Either Text Text
-originValue value = case parseURI (Text.unpack value) of
+originValue :: Bool -> Text -> Either Text Text
+originValue allowClusterService value = case parseURI (Text.unpack value) of
   Just uri
     | Just authority <- uri.uriAuthority,
       not (null authority.uriRegName),
@@ -195,7 +197,9 @@ originValue value = case parseURI (Text.unpack value) of
       null uri.uriQuery,
       null uri.uriFragment,
       uri.uriPath `elem` ["", "/"],
-      uri.uriScheme == "https:" || (uri.uriScheme == "http:" && authority.uriRegName `elem` ["127.0.0.1", "[::1]"]) ->
+      uri.uriScheme == "https:"
+        || (uri.uriScheme == "http:" && authority.uriRegName `elem` ["127.0.0.1", "[::1]"])
+        || (allowClusterService && uri.uriScheme == "http:" && ".svc.cluster.local" `Text.isSuffixOf` Text.pack authority.uriRegName) ->
         Right (Text.dropWhileEnd (== '/') value)
   _ -> Left "Expected an HTTPS origin or a numeric loopback HTTP origin"
 
