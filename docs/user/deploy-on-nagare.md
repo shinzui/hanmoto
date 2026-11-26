@@ -101,4 +101,4 @@ The API sets `HANMOTO_STORAGE_BACKEND=platform` to select the bound bucket. It s
 
 `just deployment-render-test` renders the application without a context and validates both executables against the rendered settings. Set `NAGARECTL` when `nagarectl` is not on `PATH`.
 
-These steps deployed Hanmoto on the labs intranet on 2026-11-26. See [the deployment evidence](../acceptance/2026-11-26-labs-intranet-deployment.md). A signed upload from an unprivileged client, a refused gateway write and a key rotation under traffic remain deployment gates. [Deployment plan](../plans/7-deploy-hanmoto-and-prove-the-publication-use-cases.md)
+These steps deployed Hanmoto on the labs intranet on 2026-11-26. See [the deployment evidence](../acceptance/2026-11-26-labs-intranet-deployment.md). Run `tests/acceptance/deployed.py` with `HANMOTO_ENDPOINT`, `HANMOTO_TOKEN` and `HANMOTO_CLI` to publish, view and probe the signed upload through public routes. [Deployment plan](../plans/7-deploy-hanmoto-and-prove-the-publication-use-cases.md)

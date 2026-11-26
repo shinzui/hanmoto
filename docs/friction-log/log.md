@@ -2,6 +2,9 @@
 
 ## 2026-11-26
 
+* **Update**: FRIC-9 resolved: Status set to resolved.
+
+
 * **Addition**: FRIC-13 records detour interface friction with mori://shinzui/nagare/okf/user-documentation/concepts/DOC-48: An application's service cannot bind an app database
 
 

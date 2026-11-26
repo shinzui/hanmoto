@@ -22,7 +22,10 @@ amended:
   - by: "codex-cli/gpt-6.2-sol"
     at: "2026-11-25T15:27:56Z"
     change: "Status set to resolved."
-resolution: "Shomei now returns verified session kind for live access credentials and the packaged standalone Hanmoto stack consumes that evidence."
+  - by: "claude-code/claude-fable-5-2"
+    at: "2026-11-26T18:40:28Z"
+    change: "Status set to resolved."
+resolution: "Shomei v0.4.0.0 returns session_kind from introspection, and the labs intranet runs it through Nagare 0.30.0."
 ---
 # Shomei access introspection omits session kind
 

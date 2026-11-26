@@ -43,8 +43,8 @@ Operators can deploy Hanmoto with private GCS storage, isolated content origins 
 
 ## Progress
 
-- [ ] M1. Typed resources and separate workload identities pass render, preflight and disposable deployment checks. The packaged API selects filesystem or keyless GCS signing through Settei. The API and gateway export deployment contracts and validate proposed settings locally. On 2026-11-26 the declarations in `nagare/` rendered under Nagare 0.29.0 and both executables accepted the rendered settings (`just deployment-render-test`). The image definition evaluates for `x86_64-linux`. The image built for `x86_64-linux` in a local Apple container under Rosetta. On 2026-11-26 the bucket, key set, app database, image and application reviews were accepted on the labs intranet, migrations ran as the release hook, and the API, the gateway and the wildcard content route are live. See [the deployment evidence](../acceptance/2026-11-26-labs-intranet-deployment.md). The live signed upload, the refused gateway write and the key rotation wait for the platform Shomei upgrade.
-- [ ] M2a. A real person, agent and guest complete the standalone publish, view and share flows with Shomei and En. The real providers, PostgreSQL, packaged binaries and Chromium passed those flows in the disposable filesystem stack. The deployment infrastructure check remains open.
+- [x] M1. Typed resources and separate workload identities pass render, preflight and disposable deployment checks. The packaged API selects filesystem or keyless GCS signing through Settei. The API and gateway export deployment contracts and validate proposed settings locally. On 2026-11-26 the declarations in `nagare/` rendered under Nagare 0.29.0 and both executables accepted the rendered settings (`just deployment-render-test`). The image definition evaluates for `x86_64-linux`. The image built for `x86_64-linux` in a local Apple container under Rosetta. On 2026-11-26 the bucket, key set, app database, image and application reviews were accepted on the labs intranet, migrations ran as the release hook, and the API, the gateway and the wildcard content route are live. See [the deployment evidence](../acceptance/2026-11-26-labs-intranet-deployment.md). After the intranet moved to Shomei v0.4.0.0 the same day, a machine session published through signed uploads, the gateway's identity was refused a write and a delete, and a key rotation passed under traffic with no restart.
+- [ ] M2a. A real person, agent and guest complete the standalone publish, view and share flows with Shomei and En. The real providers, PostgreSQL, packaged binaries and Chromium passed those flows in the disposable filesystem stack. On 2026-11-26 the agent flow passed on the labs intranet. The person and guest flows there need the owner's passkey session.
 - [ ] M2b. The Kikan integration completes both portfolio use cases with the specified failure, revocation and isolation evidence.
 
 ## Surprises & Discoveries
@@ -61,7 +61,9 @@ The guest share shell is served by the API under its own Host. A content route o
 
 An application's service cannot bind an app database. Only its pre-deploy hooks can. The API reads the runtime Secret through an external Secret dependency. See [FRIC-13](../friction-log/13-an-application-s-service-cannot-bind-an-app-database.md).
 
-The intranet serves Shomei and En only inside the cluster, so the two provider origins accept cluster service HTTP. The platform Shomei predates session-kind introspection. Its reply carries the expected issuer, audience and scope and no `session_kind`, so the API answers every token with 503 until the intranet runs Shomei v0.4.0.0, which Nagare 0.30.0 will carry.
+The intranet serves Shomei and En only inside the cluster, so the two provider origins accept cluster service HTTP. The platform Shomei predates session-kind introspection. Its reply carries the expected issuer, audience and scope and no `session_kind`, so the API answered every token with 503 until the intranet ran Shomei v0.4.0.0, which Nagare 0.30.0 carries.
+
+`roles/storage.objectViewer` lets the gateway's account list the bucket as well as read objects. The gateway never lists.
 
 Nix under Rosetta in an Apple container cannot load its seccomp filter. The image build sets `filter-syscalls = false` and `sandbox = false` inside the container.
 

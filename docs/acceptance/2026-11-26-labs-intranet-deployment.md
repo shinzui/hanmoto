@@ -29,14 +29,31 @@ A platform plan after the tenant and domain stages, and again after the bucket s
 - Both workloads exchange their identity token for Google credentials at startup and stop if the exchange fails. Both are running.
 - A `client_credentials` token for a service account with scope `hanmoto:publish` introspects as active with issuer `https://auth.labs.topagentnetwork.net`, audience `nagare-access` and that scope. The reply has no `session_kind`. The API answers that token with 503 `authorization_unavailable` and an anonymous call with 401.
 
+## Authenticated checks
+
+The intranet moved to Nagare 0.30.0 with Shomei v0.4.0.0 later the same day. A fresh service-account token then introspected with `session_kind` `machine`. The acceptance agent is a member and creator of `publication_policy:hanmoto` in the `hanmoto` En tenant, with the operator as its responsible person.
+
+[The deployed runner](../../tests/acceptance/deployed.py) ran from a workstation with only that bearer token, at 18:19 UTC, against publication `pub_01m8chbk5re64sv1gd8c6wz1p5`.
+
+- The CLI published a two-file directory and then a second revision. Each publish staged new bytes, and the API verified them before making the revision visible. The recorded author is `agent:user_01m8ccxpd5es3be8bavgv4ckbx` with its session.
+- The API offered a V4 signed PUT URL on `storage.googleapis.com` for the staged object, signed as its own keyless account. The CLI's upload through it succeeded. A PUT with one extra byte, a PUT of the same signature to a `blobs/` path and a PUT without the signature each answered 403.
+- A view grant for each revision redirected with 303 and the entry answered 200 from `pub-01m8chbk5re64sv1gd8c6wz1p5.hanmoto-content.topagentnetwork.net`, with a sandboxing content security policy naming the two shell origins and `max-age=29`.
+- Publishing identical content appended nothing. History listed two revisions. An anonymous read answered 401.
+- The agent's request to move current answered 403. An agent publishes as an editor and moving current needs manage authority.
+- After the publishes the bucket held objects under `blobs/` and `manifests/` and none under `staging/`.
+
+A one-off Pod ran as `nagare-wl-hanmoto-gateway` with the gateway's identity mounts, exchanged its token the way the gateway does, and called the storage API: read 200, list 200, write 403, delete 403. The Pod was deleted. Hanmoto's operator account cannot impersonate either workload account.
+
+For the rotation, a reviewed policy change set the key set to a 10 minute period and 5 minute overlap (`tx-858c88f3e79c43c138f461804223349b3f497da43f645e012ca07673095e78ee`). A loop issued a view grant and loaded the entry every ten seconds for 18 minutes. The rotator activated `k2` at 18:25:01. Grants carried `k1` until then and `k2` from 18:25:27, with no restart of either workload. All 104 requests succeeded, and a grant signed with `k1` still verified after the switch. The 24 hour policy was restored (`tx-9b95cf4286a6b3281b106eae8cad2a68c7fe58ec313e95c6cd6521501c5f4ea8`).
+
 ## Open
 
-The platform Shomei predates session-kind introspection (mori://shinzui/shomei/okf/improvement-requests/concepts/IR-1, released in v0.4.0.0). No caller can authenticate until the intranet runs it, so these have not been observed:
+These need the owner's interactive session, which needs a passkey sign-in:
 
-- a publish, a signed PUT from an unprivileged client, and reading the staged bytes back through Unkai;
-- a refused write with the gateway's identity;
-- a viewer load and a guest redemption through the gateway route;
-- a key rotation under traffic;
-- an interactive person session, which also needs a passkey sign-in.
+- an interactive person publish and view, and a delegated session;
+- a rollback, a guest link, its redemption and its revocation through the share host;
+- withdrawal and the cache bound on the live gateway.
 
-The acceptance agent's service account holds `token-exchange:subject` for the delegated-session check. Remove that account after acceptance.
+Not exercised: a workload restart during a rotation, and a browser load in the viewer shell.
+
+The acceptance agent's service account holds `token-exchange:subject` for the delegated-session check. Remove that account after acceptance. Six test publications titled "Deployment acceptance" remain.
