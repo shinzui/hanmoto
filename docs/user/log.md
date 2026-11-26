@@ -1,6 +1,9 @@
 # Bundle Update Log
 
 ## 2026-11-26
+
+* **Documentation**: Record the labs intranet deployment in the Nagare runbook.
+
 * **Documentation**: Add the Nagare deployment runbook and note platform buckets and key sets in the standalone runbook.
 
 ## 2026-11-25

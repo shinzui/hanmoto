@@ -2,6 +2,9 @@
 
 ## 2026-11-26
 
+* **Addition**: FRIC-13 records detour interface friction with mori://shinzui/nagare/okf/user-documentation/concepts/DOC-48: An application's service cannot bind an app database
+
+
 * **Update**: FRIC-10 resolved: IR-55 completed, so the render blocker is gone.
 
 * **Addition**: FRIC-12 records detour interface friction with mori://shinzui/unkai: Unkai cannot read a workload identity federation credential

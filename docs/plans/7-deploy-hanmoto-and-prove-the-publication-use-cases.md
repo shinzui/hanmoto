@@ -43,7 +43,7 @@ Operators can deploy Hanmoto with private GCS storage, isolated content origins 
 
 ## Progress
 
-- [ ] M1. Typed resources and separate workload identities pass render, preflight and disposable deployment checks. The packaged API selects filesystem or keyless GCS signing through Settei. The API and gateway export deployment contracts and validate proposed settings locally. On 2026-11-26 the declarations in `nagare/` rendered under Nagare 0.29.0 and both executables accepted the rendered settings (`just deployment-render-test`). The image definition evaluates for `x86_64-linux`. The image build, the context reviews and the live signed upload are pending.
+- [ ] M1. Typed resources and separate workload identities pass render, preflight and disposable deployment checks. The packaged API selects filesystem or keyless GCS signing through Settei. The API and gateway export deployment contracts and validate proposed settings locally. On 2026-11-26 the declarations in `nagare/` rendered under Nagare 0.29.0 and both executables accepted the rendered settings (`just deployment-render-test`). The image definition evaluates for `x86_64-linux`. The image built for `x86_64-linux` in a local Apple container under Rosetta. On 2026-11-26 the bucket, key set, app database, image and application reviews were accepted on the labs intranet, migrations ran as the release hook, and the API, the gateway and the wildcard content route are live. See [the deployment evidence](../acceptance/2026-11-26-labs-intranet-deployment.md). The live signed upload, the refused gateway write and the key rotation wait for the platform Shomei upgrade.
 - [ ] M2a. A real person, agent and guest complete the standalone publish, view and share flows with Shomei and En. The real providers, PostgreSQL, packaged binaries and Chromium passed those flows in the disposable filesystem stack. The deployment infrastructure check remains open.
 - [ ] M2b. The Kikan integration completes both portfolio use cases with the specified failure, revocation and isolation evidence.
 
@@ -59,6 +59,12 @@ The key set publishes three keys during a rotation (next, active and previous). 
 
 The guest share shell is served by the API under its own Host. A content route owns every host of its domain, so the share host sits outside the content domain, beside the viewer host.
 
+An application's service cannot bind an app database. Only its pre-deploy hooks can. The API reads the runtime Secret through an external Secret dependency. See [FRIC-13](../friction-log/13-an-application-s-service-cannot-bind-an-app-database.md).
+
+The intranet serves Shomei and En only inside the cluster, so the two provider origins accept cluster service HTTP. The platform Shomei predates session-kind introspection. Its reply carries the expected issuer, audience and scope and no `session_kind`, so the API answers every token with 503 until the intranet runs Shomei v0.4.0.0, which Nagare 0.30.0 will carry.
+
+Nix under Rosetta in an Apple container cannot load its seccomp filter. The image build sets `filter-syscalls = false` and `sandbox = false` inside the container.
+
 The selected runtime generation retains `x86_64-linux` and `aarch64-darwin`. The image output does not evaluate for `aarch64-linux`, so a local Apple container cannot build it natively.
 
 The bucket and key set first used the names `publications` and `view-grants`. A bucket name is shared across a context, and on the throwaway local context `mp39` those names belonged to another application, so the plans were refused. They are now `hanmoto-publications` and `hanmoto-view-grants`. On 2026-11-26 read-only `bucket plan` and `keyset plan` runs against `mp39` with nagarectl 0.29.0 listed only creations. Nothing was applied.
@@ -67,6 +73,7 @@ The bucket and key set first used the names `publications` and `view-grants`. A 
 
 - 2026-11-25. The standalone API selects the real Unkai reader, writer and V4 upload signer when GCS is configured. The gateway consumes the same bucket with the separate read-only adapter. See [the storage ADR](../adr/004-bind-object-operations-to-generations.md).
 - 2026-11-26. Declare one Nagare application with three workloads on one image, read the platform's bucket and key set bindings under their own names, and reread the key set every 30 seconds. Use an app database on a shared server so the release hook holds the migration credential and the API the runtime credential. The worker executable is absent from the declaration until [docs/plans/6-associate-mori-projects-and-deliver-publication-events.md](6-associate-mori-projects-and-deliver-publication-events.md) adds one. See [ADR 008](../adr/008-consume-platform-buckets-and-rotating-key-sets.md).
+- 2026-11-26. Run the live deployment on the labs intranet with the platform's Shomei and an En tenant named `hanmoto`, and serve content from `hanmoto-content.topagentnetwork.net`. That domain is a sibling of the base domain under the same registrable domain. It satisfies Nagare's content domain rule and is weaker than the separate registrable domain the specification asks for. The user chose both on 2026-11-26.
 
 ## Outcomes & Retrospective
 

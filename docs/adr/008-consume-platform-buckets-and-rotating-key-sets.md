@@ -20,7 +20,9 @@ credentials. See [FRIC-12](../friction-log/12-unkai-cannot-read-a-workload-ident
 
 Declare the deployment in `nagare/` as one application with three workloads on
 one image. The API service reads and writes the bucket, signs upload URLs as
-its own account, signs view grants and binds the runtime database user. The
+its own account, signs view grants and reads the runtime database user's URL
+from that user's Secret, because an application's service cannot bind an app
+database. The
 gateway worker reads the bucket, verifies grants, binds no database and
 inherits no application secret. A release-only hook applies migrations with the
 migration user before promotion. The guest share shell stays on the API under

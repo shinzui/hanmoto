@@ -15,7 +15,7 @@ The declarations in [`nagare/`](../../nagare/Config.hs) describe Hanmoto to mori
 
 | Workload | Kind | Bucket | Key set | Database | Application secrets |
 | --- | --- | --- | --- | --- | --- |
-| `hanmoto` | web Service | reads, writes and signs upload URLs | signs | runtime user | inherited |
+| `hanmoto` | web Service | reads, writes and signs upload URLs | signs | runtime user, from its Secret | inherited |
 | `hanmoto-gateway` | Worker with a content route | reads | verifies | none | none |
 | `hanmoto-migrate` | release hook | none | none | migration user | none |
 
@@ -61,8 +61,8 @@ nagarectl app image-plan --archive hanmoto.tar --destination REGISTRY/hanmoto:TA
 Set the two credentials once per context. Each value is read from standard input.
 
 ```bash
-nagarectl secret set hanmoto HANMOTO_SHOMEI_CLIENT_SECRET --config nagare/Config.hs
-nagarectl secret set hanmoto HANMOTO_EN_KEY --config nagare/Config.hs
+nagarectl secret set hanmoto HANMOTO_SHOMEI_CLIENT_SECRET --config nagare/Config.hs --version TOKEN
+nagarectl secret set hanmoto HANMOTO_EN_KEY --config nagare/Config.hs --version TOKEN
 ```
 
 Export the planning settings that [`nagare/Config.hs`](../../nagare/Config.hs) lists in its header, then review and apply the application. The viewer host and the share host are two different hosts outside the content domain.
@@ -72,11 +72,15 @@ export HANMOTO_NAGARE_IMAGE=REGISTRY/hanmoto HANMOTO_NAGARE_TAG=TAG
 export HANMOTO_NAGARE_VIEWER_HOST=hanmoto.example.org HANMOTO_NAGARE_SHARE_HOST=hanmoto-share.example.org
 export HANMOTO_NAGARE_SHOMEI_URL=https://shomei.example.org HANMOTO_NAGARE_EN_URL=https://en.example.org
 nagarectl app deploy --file nagare/Config.hs --tag TAG --image-resource RESOURCE-ID \
-  --hook-affects hanmoto-migrate=APP-DATABASE-RESOURCE-ID --save-plan ./app-review
+  --env-secret-resource standalone:appdb-hanmoto-pg/hanmoto-pg/runtime-credential \
+  --hook-affects hanmoto-migrate=standalone:appdb-hanmoto-pg/hanmoto-pg/database-hanmoto \
+  --save-plan ./app-review
 nagarectl inventory apply ./app-review --yes
 ```
 
-The hook applies migrations before the Service and the Worker are promoted.
+The hook applies migrations before the Service and the Worker are promoted. An application's service cannot bind an app database, so the API reads `DATABASE_URL` from the runtime Secret `hanmoto-pg-runtime`, which the review names as an external dependency.
+
+The image reference is the bare name `hanmoto` on a context with its own registry. When Shomei and En are the platform's own, set their in-cluster service URLs, set `HANMOTO_NAGARE_SHOMEI_ISSUER` to the public issuer, and bind the En tenant key with `nagarectl en-tenant bind hanmoto --app hanmoto --config nagare/Config.hs --read-write-as HANMOTO_EN_KEY --version TOKEN`.
 
 ## What the workloads read
 
@@ -97,4 +101,4 @@ The API sets `HANMOTO_STORAGE_BACKEND=platform` to select the bound bucket. It s
 
 `just deployment-render-test` renders the application without a context and validates both executables against the rendered settings. Set `NAGARECTL` when `nagarectl` is not on `PATH`.
 
-The checks in this runbook's deploy steps have not yet run against a live context. A signed upload from an unprivileged client, a refused gateway write and a key rotation under traffic remain deployment gates. [Deployment plan](../plans/7-deploy-hanmoto-and-prove-the-publication-use-cases.md)
+These steps deployed Hanmoto on the labs intranet on 2026-11-26. See [the deployment evidence](../acceptance/2026-11-26-labs-intranet-deployment.md). A signed upload from an unprivileged client, a refused gateway write and a key rotation under traffic remain deployment gates. [Deployment plan](../plans/7-deploy-hanmoto-and-prove-the-publication-use-cases.md)

@@ -59,9 +59,11 @@ def nagarectl(*arguments):
 
 def literals(workload):
     for entry in workload["env"]:
+        if entry["varName"] == "DATABASE_URL":
+            continue
         if entry["kind"] != "Literal":
             fail(f"{workload['name']} sets {entry['varName']} from {entry['kind']}; only literals are declared")
-    return {entry["varName"]: entry["value"] for entry in workload["env"]}
+    return {entry["varName"]: entry["value"] for entry in workload["env"] if entry["kind"] == "Literal"}
 
 
 def check_config(executable_variable, environment, expect_ok=True):
@@ -88,7 +90,12 @@ def main():
     # The API writes and signs. It is the only workload with the application's secrets.
     assert service["buckets"] == [{"name": "hanmoto-publications"}], service["buckets"]
     assert service["keySets"] == [{"name": "hanmoto-view-grants", "use": "sign"}], service["keySets"]
-    assert service["appDatabases"] == [{"name": "hanmoto-pg"}], service["appDatabases"]
+    # An application's service cannot bind an app database. It reads the runtime
+    # user's URL from that database's runtime Secret and never the migration one.
+    database = [e for e in service["env"] if e["varName"] == "DATABASE_URL"]
+    assert len(database) == 1 and database[0]["kind"] != "Literal", database
+    assert "hanmoto-pg-runtime" in json.dumps(database[0]) and "migration" not in json.dumps(service), database
+    assert service.get("appDatabases", []) == [], service.get("appDatabases")
     assert [d["domain"] for d in service["domains"]] == ["hanmoto.example.org", "hanmoto-share.example.org"]
     assert service["scaleMin"] >= 1 and service["probes"]["readiness"]["path"] == "/health/ready"
     assert service["serviceAccount"] is None, "a cloud bucket workload runs as the platform's account"

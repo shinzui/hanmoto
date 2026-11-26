@@ -61,7 +61,7 @@ import Nagare.Dsl.Task (ConcurrencyPolicy (..), RestartPolicy (..), TaskTrigger 
 import Nagare.Dsl.Task qualified as T
 import Nagare.Dsl.Types
   ( BucketBinding (..),
-    EnvVar (EnvLiteral),
+    EnvVar (EnvLiteral, EnvSecretRef),
     HealthScheme (HTTP),
     HttpCheck (..),
     ManagedEnv (..),
@@ -76,6 +76,7 @@ import Nagare.Dsl.Types
     mkNamespace,
     mkPort,
     mkScale,
+    mkSecretName,
     mkServiceName,
     readinessOnly,
     runtimeScoped,
@@ -135,6 +136,10 @@ applicationConfig settings = do
         ("HANMOTO_SHARE_BASE", shareOrigin),
         ("HANMOTO_CONTENT_DOMAIN", content)
       ]
+  -- An application's service cannot bind an app database, so it reads the
+  -- runtime user's URL from the Secret the app database review created.
+  databaseUrl <- mkEnvName "DATABASE_URL"
+  runtimeCredential <- mkSecretName "hanmoto-pg-runtime"
   domains <- mkDomains [(viewerHost settings, True), (shareHost settings, False)]
   ready <-
     mkHttpCheck
@@ -155,11 +160,10 @@ applicationConfig settings = do
           & #namespace .~ ns
           & #build .~ PrebuiltImage tag
           & #port .~ apiPort
-          & #env .~ apiEnv
+          & #env .~ Map.insert databaseUrl (runtimeScoped (EnvSecretRef runtimeCredential)) apiEnv
           & #domains .~ domains
           & #scale ?~ always
           & #probes ?~ readinessOnly ready
-          & #appDatabases .~ [database]
           & #buckets .~ [publications]
           & #keySets .~ [KeySetBinding viewGrants Sign]
 
