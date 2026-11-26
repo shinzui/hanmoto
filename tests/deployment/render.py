@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Render nagare/Config.hs and check it against the Hanmoto executables.
+
+The check needs no Nagare context. It evaluates the typed Application with
+nagarectl, asserts the trust boundaries between the three workloads, then
+gives each executable the settings the declaration sets plus the variables
+Nagare injects for the bound bucket, key set and database, and asks it to
+validate that configuration.
+
+Environment:
+  NAGARECTL        nagarectl 0.29.0 or later (default: nagarectl on PATH)
+  HANMOTO_SERVER   hanmoto-server executable
+  HANMOTO_GATEWAY  hanmoto-gateway executable
+"""
+
+import json
+import os
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+NAGARECTL = os.environ.get("NAGARECTL", "nagarectl")
+
+PLANNING = {
+    "NAGARE_CONTENT_DOMAINS": "content.example.net",
+    "HANMOTO_NAGARE_IMAGE": "registry.example.org/hanmoto",
+    "HANMOTO_NAGARE_TAG": "v1",
+    "HANMOTO_NAGARE_VIEWER_HOST": "hanmoto.example.org",
+    "HANMOTO_NAGARE_SHARE_HOST": "hanmoto-share.example.org",
+    "HANMOTO_NAGARE_SHOMEI_URL": "https://shomei.example.org",
+    "HANMOTO_NAGARE_EN_URL": "https://en.example.org",
+}
+
+# What a cloud context injects for the bindings. See
+# mori://shinzui/nagare/okf/user-documentation/concepts/DOC-48 (object storage) and
+# mori://shinzui/nagare/okf/user-documentation/concepts/DOC-47 (signing keys).
+BUCKET = {
+    "NAGARE_BUCKET_PUBLICATIONS_BACKEND": "gcs",
+    "NAGARE_BUCKET_PUBLICATIONS_NAME": "project-context-publications",
+    "NAGARE_BUCKET_PUBLICATIONS_ENDPOINT": "https://storage.googleapis.com",
+    "NAGARE_BUCKET_PUBLICATIONS_CREDENTIALS": "/var/run/nagare/identity/credentials.json",
+    "GOOGLE_APPLICATION_CREDENTIALS": "/var/run/nagare/identity/credentials.json",
+}
+KEYSET = {"NAGARE_KEYSET_VIEW_GRANTS_DIR": "/var/run/nagare/keysets/view-grants"}
+
+
+def fail(message):
+    print(f"deployment render: {message}", file=sys.stderr)
+    sys.exit(1)
+
+
+def nagarectl(*arguments):
+    environment = {**os.environ, **PLANNING}
+    result = subprocess.run([NAGARECTL, *arguments], cwd=ROOT, env=environment, capture_output=True, text=True)
+    if result.returncode != 0:
+        fail(f"nagarectl {' '.join(arguments)} exited {result.returncode}\n{result.stderr}")
+    return json.loads(result.stdout)
+
+
+def literals(workload):
+    for entry in workload["env"]:
+        if entry["kind"] != "Literal":
+            fail(f"{workload['name']} sets {entry['varName']} from {entry['kind']}; only literals are declared")
+    return {entry["varName"]: entry["value"] for entry in workload["env"]}
+
+
+def check_config(executable_variable, environment, expect_ok=True):
+    executable = os.environ.get(executable_variable)
+    if not executable:
+        fail(f"set {executable_variable}")
+    result = subprocess.run([executable, "--check-config"], env=environment, capture_output=True, text=True)
+    if (result.returncode == 0) != expect_ok:
+        fail(f"{executable_variable} --check-config exited {result.returncode}\n{result.stdout}{result.stderr}")
+    return result
+
+
+def main():
+    summary = nagarectl("app", "check", "--file", "nagare/Config.hs")
+    expected = {"kind": "application", "name": "hanmoto", "service": True, "workers": 1, "tasks": 1, "databases": 0, "brokers": 0}
+    for key, value in expected.items():
+        if summary.get(key) != value:
+            fail(f"application summary {key} is {summary.get(key)!r}, expected {value!r}")
+
+    rendered = nagarectl("app", "render", "--file", "nagare/Config.hs")
+    application = json.loads(rendered["config"])
+    service, (gateway,), (migrate,) = application["service"], application["workers"], application["tasks"]
+
+    # The API writes and signs. It is the only workload with the application's secrets.
+    assert service["buckets"] == [{"name": "publications"}], service["buckets"]
+    assert service["keySets"] == [{"name": "view-grants", "use": "sign"}], service["keySets"]
+    assert service["appDatabases"] == [{"name": "hanmoto-pg"}], service["appDatabases"]
+    assert [d["domain"] for d in service["domains"]] == ["hanmoto.example.org", "hanmoto-share.example.org"]
+    assert service["scaleMin"] >= 1 and service["probes"]["readiness"]["path"] == "/health/ready"
+    assert service["serviceAccount"] is None, "a cloud bucket workload runs as the platform's account"
+
+    # The gateway reads and verifies. It has no database, no secrets and no private key.
+    assert gateway["command"] == ["hanmoto-gateway"], gateway["command"]
+    assert gateway["buckets"] == [{"name": "publications"}], gateway["buckets"]
+    assert gateway["keySets"] == [{"name": "view-grants", "use": "verify"}], gateway["keySets"]
+    assert gateway["databases"] == [] and gateway.get("appDatabases", []) == []
+    assert gateway["managedEnv"] == "None" and gateway["serviceAccount"] is None
+    assert gateway["http"] == {"content": {"domain": "content.example.net", "fixedHosts": []}, "port": 8081}
+    assert gateway["readiness"] is not None, "a content route needs a readiness probe"
+
+    # Migrations run only at release, with the migration credential and nothing else.
+    assert migrate["trigger"] == "release-only" and migrate["command"] == ["hanmoto-migrate"] and migrate["args"] == ["up"]
+    assert migrate["appDatabases"] == [{"name": "hanmoto-pg"}] and migrate["managedEnv"] == "None"
+    assert migrate["image"] is None and migrate["app"] == "hanmoto"
+
+    # Neither secret is declared: both come from the application's managed secret store.
+    api_settings = literals(service)
+    for secret in ("HANMOTO_SHOMEI_CLIENT_SECRET", "HANMOTO_EN_KEY", "DATABASE_URL"):
+        assert secret not in api_settings, f"{secret} must not be a literal"
+
+    api_environment = {
+        **api_settings,
+        **BUCKET,
+        **KEYSET,
+        "NAGARE_BUCKET_PUBLICATIONS_SERVICE_ACCOUNT": "nagare-wl-hanmoto@project.iam.gserviceaccount.com",
+        "DATABASE_URL": "postgresql://hanmoto_pg_runtime@shared-pg/hanmoto",
+        "HANMOTO_SHOMEI_CLIENT_SECRET": "fixture",
+        "HANMOTO_EN_KEY": "fixture",
+    }
+    check_config("HANMOTO_SERVER", api_environment)
+    # The API refuses to start without the account that signs uploads.
+    unsigned = {k: v for k, v in api_environment.items() if k != "NAGARE_BUCKET_PUBLICATIONS_SERVICE_ACCOUNT"}
+    check_config("HANMOTO_SERVER", unsigned, expect_ok=False)
+    # A local context binds the packaged S3 store, which Hanmoto does not speak.
+    check_config("HANMOTO_SERVER", {**api_environment, "NAGARE_BUCKET_PUBLICATIONS_BACKEND": "s3"}, expect_ok=False)
+
+    gateway_environment = {**literals(gateway), **BUCKET, **KEYSET}
+    check_config("HANMOTO_GATEWAY", gateway_environment)
+    check_config("HANMOTO_GATEWAY", {**gateway_environment, "NAGARE_BUCKET_PUBLICATIONS_BACKEND": "s3"}, expect_ok=False)
+
+    print(f"deployment render: ok (nagare {rendered['nagareVersion']}, config {rendered['configDigest'][:12]})")
+
+
+if __name__ == "__main__":
+    main()

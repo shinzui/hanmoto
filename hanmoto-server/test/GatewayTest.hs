@@ -49,7 +49,7 @@ gatewayChecks = withFixture $ \fixture -> do
   memberShell <- requireJust (shellOrigin "https://ui.app.test")
   verifiers <- requireRight (newVerifiers [verificationKey fixture.active, verificationKey fixture.previous])
   clock <- newIORef instant
-  let settings = GatewaySettings domain verifiers fixture.reader [memberShell] (readIORef clock) 30 10 50_000
+  let settings = GatewaySettings domain (pure verifiers) fixture.reader [memberShell] (readIORef clock) 30 10 50_000
       host = encodeUtf8 (publicationAuthority domain fixture.publication)
       mint signer publication revision lifetime = fst <$> requireRight (mintGrant signer domain instant lifetime publication revision (PrincipalGrant "person"))
   gateway <- mkGateway settings
@@ -97,7 +97,7 @@ gatewayChecks = withFixture $ \fixture -> do
   _ <- check status410 methodGet host (path short "guide/style.css")
 
   latest <- requireRight (newVerifiers [verificationKey fixture.active])
-  updated <- mkGateway settings {verifiers = latest}
+  updated <- mkGateway settings {verifiers = pure latest}
   retired <- call updated methodGet host (path old "guide/style.css")
   retired.simpleStatus @?= status403
   assertHeaders retired
@@ -146,7 +146,7 @@ exerciseBrowser script = withFixture $ \fixture -> do
           domain <- requireJust (contentDomain ("content.test:" <> portText))
           origin <- requireJust (shellOrigin ("https://ui.app.test:" <> portText))
           verifiers <- requireRight (newVerifiers [verificationKey fixture.active])
-          gateway <- mkGateway (GatewaySettings domain verifiers fixture.reader [origin] (readIORef clock) 30 10 50_000)
+          gateway <- mkGateway (GatewaySettings domain (pure verifiers) fixture.reader [origin] (readIORef clock) 30 10 50_000)
           let serve inbound' = case pathInfo inbound' of
                 "~g" : _ -> gateway inbound'
                 _ -> serveViewer domain (memberApi domain) inbound'

@@ -104,7 +104,8 @@ verificationKey (GrantSigner identifier _ public) = (identifier, ByteArray.conve
 
 newVerifiers :: [(Text, ByteString)] -> Either GrantFailure GrantVerifiers
 newVerifiers supplied = do
-  unless (not (null supplied) && length supplied <= 2) (Left InvalidKey)
+  -- A rotating key set publishes its next, active and previous keys.
+  unless (not (null supplied) && length supplied <= 4) (Left InvalidKey)
   pairs <- traverse decode supplied
   let keys = Map.fromList pairs
   unless (length pairs == Map.size keys) (Left InvalidKey)

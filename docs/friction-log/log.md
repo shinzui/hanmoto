@@ -1,5 +1,11 @@
 # Bundle Update Log
 
+## 2026-11-26
+
+* **Update**: FRIC-10 resolved: IR-55 completed, so the render blocker is gone.
+
+* **Addition**: FRIC-12 records detour interface friction with mori://shinzui/unkai: Unkai cannot read a workload identity federation credential
+
 ## 2026-11-25
 
 * **Update**: FRIC-11 accepted: Record the canonical reference for the composed runtime proof.

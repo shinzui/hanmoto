@@ -21,4 +21,5 @@ okf_version: "0.2"
 
 # Runbook
 
+- [Deploy Hanmoto on Nagare](deploy-on-nagare.md) - Provision the bucket, key set and database, publish the image, and deploy the API, content gateway and migration hook on a Nagare cloud context.
 - [Operate standalone Hanmoto](operate-standalone.md) - Configure and verify the standalone API, viewer, and content gateway with Shomei and En.

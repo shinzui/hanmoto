@@ -121,3 +121,13 @@ browser-isolation-test:
     npm install --prefix .dev/hanmoto-browser --no-save --package-lock=false playwright@1.65.1
     .dev/hanmoto-browser/node_modules/.bin/playwright install --only-shell chromium
     HANMOTO_PLAYWRIGHT_MODULE="$PWD/.dev/hanmoto-browser/node_modules/playwright/index.mjs" HANMOTO_BROWSER_ENTRY="$PWD/hanmoto-server/test/browser-isolation.mjs" cabal test hanmoto-server:hanmoto-server-gateway
+
+# Render nagare/Config.hs with nagarectl 0.29.0 or later and validate both executables against it.
+# Needs no Nagare context. Set NAGARECTL when nagarectl is not on PATH.
+deployment-render-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cabal build exe:hanmoto-server exe:hanmoto-gateway
+    export HANMOTO_SERVER="$(cabal list-bin exe:hanmoto-server)"
+    export HANMOTO_GATEWAY="$(cabal list-bin exe:hanmoto-gateway)"
+    python3 tests/deployment/render.py

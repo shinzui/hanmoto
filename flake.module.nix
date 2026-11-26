@@ -1,6 +1,6 @@
-{ ... }:
+{ inputs, ... }:
 {
-  perSystem = { config, lib, pkgs, ... }:
+  perSystem = { config, lib, pkgs, system, ... }:
     let
       executables = package: lib.getBin (pkgs.haskell.lib.enableSeparateBinOutput package);
       unkaiPackage = name: sha256: [{
@@ -23,6 +23,8 @@
               })
               package else package;
       }];
+      # The image runs as an unprivileged user and needs a writable /tmp.
+      imageTmp = pkgs.runCommand "hanmoto-image-tmp" { } "mkdir -p $out/tmp";
     in
     {
       haskellProject = {
@@ -90,6 +92,35 @@
         hanmoto-gateway = executables config.haskellProject.applicationScope.hanmoto-server;
         hanmoto-migrate = executables config.haskellProject.applicationScope.hanmoto-migrations;
         default = config.packages.hanmoto-server;
+      } // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+        # One image for the three workloads in nagare/Config.hs. The API is the
+        # default command. The gateway and the release hook name their executable.
+        # Export an archive for `nagarectl app image-plan` with
+        #   nix run .#dockerImage.copyTo -- docker-archive:hanmoto.tar:hanmoto:TAG
+        dockerImage = inputs.nix2container.packages.${system}.nix2container.buildImage {
+          name = "hanmoto";
+          tag = "latest";
+          copyToRoot = [
+            (pkgs.buildEnv {
+              name = "hanmoto-image-root";
+              paths = [ config.packages.hanmoto-server config.packages.hanmoto-migrate pkgs.cacert ];
+              pathsToLink = [ "/bin" "/etc" ];
+            })
+            imageTmp
+          ];
+          perms = [{ path = imageTmp; regex = "/tmp"; mode = "1777"; }];
+          config = {
+            Cmd = [ "/bin/hanmoto-server" ];
+            ExposedPorts = { "8080/tcp" = { }; "8081/tcp" = { }; };
+            Env = [
+              "PATH=/bin"
+              "SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
+              # Uploads are spooled and the federated Google token is kept here.
+              "TMPDIR=/tmp"
+            ];
+            User = "65532:65532";
+          };
+        };
       };
       apps = {
         hanmoto = { type = "app"; program = "${config.packages.hanmoto}/bin/hanmoto"; };

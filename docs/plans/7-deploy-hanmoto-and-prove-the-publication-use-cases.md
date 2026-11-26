@@ -22,6 +22,11 @@ provenance:
       at: 2026-11-25T15:42:59Z
       mode: "implement"
       note: "Wire GCS signing and export role configuration contracts while recording remaining cloud gates"
+    - model: "claude-fable-5-2"
+      harness: "claude-code"
+      at: 2026-11-26T14:49:48Z
+      mode: "implement"
+      note: "Declare the Nagare deployment, consume platform buckets and key sets, and add the context-free render check"
 ---
 
 # Deploy Hanmoto and prove the publication use cases
@@ -38,21 +43,36 @@ Operators can deploy Hanmoto with private GCS storage, isolated content origins 
 
 ## Progress
 
-- [ ] M1. Typed resources and separate workload identities pass render, preflight and disposable deployment checks. The packaged API selects filesystem or keyless GCS signing through Settei. The API and gateway export deployment contracts and validate proposed settings locally. The Nagare render and live signed upload are pending.
+- [ ] M1. Typed resources and separate workload identities pass render, preflight and disposable deployment checks. The packaged API selects filesystem or keyless GCS signing through Settei. The API and gateway export deployment contracts and validate proposed settings locally. On 2026-11-26 the declarations in `nagare/` rendered under Nagare 0.29.0 and both executables accepted the rendered settings (`just deployment-render-test`). The image definition evaluates for `x86_64-linux`. The image build, the context reviews and the live signed upload are pending.
 - [ ] M2a. A real person, agent and guest complete the standalone publish, view and share flows with Shomei and En. The real providers, PostgreSQL, packaged binaries and Chromium passed those flows in the disposable filesystem stack. The deployment infrastructure check remains open.
 - [ ] M2b. The Kikan integration completes both portfolio use cases with the specified failure, revocation and isolation evidence.
 
 ## Surprises & Discoveries
 
-Nagare's reviewed `Application` currently declares one HTTP service, workers, databases, brokers and tasks. The private bucket, per-workload signing and isolated wildcard content route in mori://shinzui/nagare/okf/improvement-requests/concepts/IR-55 remain proposed. [FRIC-10](../friction-log/10-nagare-application-schemas-lack-the-hanmoto-cloud-resources.md) records the render blocker.
+mori://shinzui/nagare/okf/improvement-requests/concepts/IR-55 completed on 2026-11-26 and Nagare 0.29.0 carries it. [FRIC-10](../friction-log/10-nagare-application-schemas-lack-the-hanmoto-cloud-resources.md) is resolved.
+
+A cloud bucket binding gives the workload a workload identity federation credential configuration, which Unkai 0.1.0.1 cannot read. Hanmoto performs the token exchange and feeds Unkai a token file. See [FRIC-12](../friction-log/12-unkai-cannot-read-a-workload-identity-federation-credential.md).
+
+A local Nagare context binds the bucket to its packaged S3 store. Hanmoto has GCS and filesystem adapters, so the API and gateway refuse that binding at configuration check. The storage path can only be proven on a cloud context.
+
+The key set publishes three keys during a rotation (next, active and previous). The gateway's verifier set was bounded at two and now admits four.
+
+The guest share shell is served by the API under its own Host. A content route owns every host of its domain, so the share host sits outside the content domain, beside the viewer host.
+
+The selected runtime generation retains `x86_64-linux` and `aarch64-darwin`. The image output does not evaluate for `aarch64-linux`, so a local Apple container cannot build it natively.
+
+Read-only `bucket plan` and `keyset plan` against the throwaway local context `mp39` ended with `dangling-reference: dependency producer is absent`. The context was bootstrapped before the final Nagare revision. The cause is open with the Nagare session.
 
 ## Decision Log
 
 - 2026-11-25. The standalone API selects the real Unkai reader, writer and V4 upload signer when GCS is configured. The gateway consumes the same bucket with the separate read-only adapter. See [the storage ADR](../adr/004-bind-object-operations-to-generations.md).
+- 2026-11-26. Declare one Nagare application with three workloads on one image, read the platform's bucket and key set bindings under their own names, and reread the key set every 30 seconds. Use an app database on a shared server so the release hook holds the migration credential and the API the runtime credential. The worker executable is absent from the declaration until [docs/plans/6-associate-mori-projects-and-deliver-publication-events.md](6-associate-mori-projects-and-deliver-publication-events.md) adds one. See [ADR 008](../adr/008-consume-platform-buckets-and-rotating-key-sets.md).
 
 ## Outcomes & Retrospective
 
 The disposable stack ran `just share-test` with real identity and authority services, API and CLI, signed filesystem storage, and Chromium over fixture TLS. The API and gateway validated synthetic deployment settings without reaching providers. Live bucket writes, key rotation and workload rights remain deployment criteria.
+
+The key set reader passed against a document a Nagare rotator published. The credential exchange passed against a fixture for the Security Token Service and IAM Credentials using the configuration shape Nagare writes. Neither has run against Google.
 
 ## Context and Orientation
 
@@ -68,12 +88,11 @@ M2b. For the Kikan deployment, create a repeatable runner and evidence index und
 
 ## Concrete Steps
 
-From the root, implement the named project recipes around the released Nagare tooling and the provisioned test environment. Document required environment keys in the test runner. A missing live dependency must make its acceptance target incomplete.
+From the root, implement the named project recipes around the released Nagare tooling and the provisioned test environment. [Deploy Hanmoto on Nagare](../user/deploy-on-nagare.md) lists the reviews that provision a context. They replace the earlier `deployment-preflight` recipe, because each review needs the operator's context and an explicit apply. Document required environment keys in the test runner. A missing live dependency must make its acceptance target incomplete.
 
 ```bash
 nix flake check
-nix develop -c just deployment-render-test
-nix develop -c just deployment-preflight
+NAGARECTL=/path/to/nagarectl nix develop -c just deployment-render-test
 nix develop -c just acceptance-uc42
 nix develop -c just acceptance-uc43
 ```

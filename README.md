@@ -113,6 +113,9 @@ that has permission to sign blobs as itself. Set `HANMOTO_GATEWAY_BUCKET`
 on the gateway and give that workload read-only storage access. Both binaries
 support `--deployment-contract-json` and `--check-config`.
 
+On a Nagare context, `nagare/` declares the bucket, key set, database and
+application. See [Deploy Hanmoto on Nagare](docs/user/deploy-on-nagare.md).
+
 Set `HANMOTO_SHARE_BASE` to the dedicated guest origin and include it in
 the gateway's allowed shell origins. Share lifetimes default to 7 days
 and have a 90-day maximum. Override them with `HANMOTO_SHARE_DEFAULT_SECONDS`

@@ -128,7 +128,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                       if identifier == publication
                         then Associated reference
                         else AssociationMissing
-              settings = Management authority publisher runStore "https://shell.fixture" Nothing (Just (ViewGrantConfig signer domain 600 getCurrentTime)) Nothing association
+              settings = Management authority publisher runStore "https://shell.fixture" Nothing (Just (ViewGrantConfig (pure signer) domain 600 getCurrentTime)) Nothing association
           testWithApplication (mkAppWithManagement settings (pure Healthy) (pure Healthy)) $ \port -> do
             manager <- newManager defaultManagerSettings
             let environment = mkClientEnv manager (BaseUrl Http "127.0.0.1" port "")

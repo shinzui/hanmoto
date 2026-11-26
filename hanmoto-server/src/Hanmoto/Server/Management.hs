@@ -74,7 +74,8 @@ data Management = Management
 data AssociationLookup = AssociationUnavailable | AssociationMissing | Associated !Text
 
 data ViewGrantConfig = ViewGrantConfig
-  { signer :: !Grant.GrantSigner,
+  { -- Read per grant, so a rotated key set takes effect without a restart.
+    signer :: !(IO Grant.GrantSigner),
     domain :: !Grant.ContentDomain,
     lifetime :: !Int,
     clock :: !(IO UTCTime)
@@ -429,8 +430,9 @@ issueViewGrant environment caller publication revision = do
   _ <- resolveAuthorizedRevision True environment caller publication (Store.ById revision)
   config <- maybe (throwError (DependencyDown "view_signing")) pure environment.viewGrants
   now <- liftIO config.clock
+  signer <- liftIO config.signer
   let subject = Grant.PrincipalGrant (actor caller).principal
-  (token, claims) <- liftEither (const (DependencyDown "view_signing")) (Grant.mintGrant config.signer config.domain now config.lifetime publication revision subject)
+  (token, claims) <- liftEither (const (DependencyDown "view_signing")) (Grant.mintGrant signer config.domain now config.lifetime publication revision subject)
   pure (ViewGrant (Grant.grantUrl token claims) (Grant.grantExpiry claims))
 
 createGuestShare :: Management -> Auth.VerifiedCaller -> PublicationId -> Domain.OperationKey -> ShareDraft -> Operation ShareCreated
@@ -515,9 +517,10 @@ redeemShare environment token = do
       _ -> liftEither providerFailure decision
     let lifetime = min config.lifetime (floor (found.expiresAt `diffUTCTime` now))
     unless (lifetime > 0) (throwError Hidden)
+    signer <- liftIO config.signer
     (signed, claims) <-
       liftEither (const (DependencyDown "view_signing")) $
-        Grant.mintGrant config.signer config.domain now lifetime publication revision.revisionId (Grant.ShareGrant found.identifier)
+        Grant.mintGrant signer config.domain now lifetime publication revision.revisionId (Grant.ShareGrant found.identifier)
     pure (GuestView details.title revision.sequence (Grant.grantUrl signed claims) (Grant.publicationOrigin config.domain publication) config.lifetime)
   pure (either failureResponse Success result)
 

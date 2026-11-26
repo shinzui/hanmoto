@@ -20,7 +20,7 @@ import Servant.Health.Check (newFailureTracker, safeCheck, withProbeTimeout)
 import Settei
 import Settei.Env (EnvName (..), binding, bindings, inputBindings, renderEnvErrorsText)
 import Settei.Optparse
-import Standalone (StandaloneConfig, standaloneBindings, standaloneConfig, validateSharing, withStandalone)
+import Standalone (StandaloneConfig, standaloneBindings, standaloneConfig, validateStandalone, withStandalone)
 import Text.Read (readMaybe)
 
 data ServerConfig = ServerConfig
@@ -60,7 +60,7 @@ main = do
         DiagnosticFailure problems -> rejectConfig problems
         DiagnosticOutput output -> do
           settings <- either (rejectConfig . renderErrorsText) pure resolved.answer
-          _ <- either rejectConfig pure (traverse validateSharing settings.standalone)
+          _ <- either rejectConfig pure (traverse validateStandalone settings.standalone)
           TextIO.putStr output
         DiagnosticContinue settings -> serve settings
 

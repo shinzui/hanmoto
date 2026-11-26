@@ -46,7 +46,8 @@ shellOrigin input = do
 
 data GatewaySettings = GatewaySettings
   { domain :: !ContentDomain,
-    verifiers :: !GrantVerifiers,
+    -- Read per request, so a rotated key set takes effect without a restart.
+    verifiers :: !(IO GrantVerifiers),
     reader :: !ObjectReader,
     shells :: ![ShellOrigin],
     clock :: !(IO UTCTime),
@@ -67,12 +68,13 @@ mkGateway settings = do
   cache <- newMVar Map.empty
   pure $ \request respond -> do
     now <- settings.clock
+    verifiers <- settings.verifiers
     let method = requestMethod request
         reply origin code detail = respond (failure settings origin method code detail)
         checked token = do
           host <- maybe (Left InvalidGrant) Right (requestHeaderHost request)
           name <- either (const (Left InvalidGrant)) Right (decodeUtf8' host)
-          verifyGrant settings.verifiers settings.domain now name token
+          verifyGrant verifiers settings.domain now name token
     if method /= methodGet && method /= methodHead
       then reply Nothing status405 "Use GET or HEAD to read a revision."
       else case pathInfo request of

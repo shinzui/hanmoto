@@ -14,6 +14,7 @@ import Data.Text.Encoding qualified as Encoding
 import Data.Time (UTCTime)
 import Hanmoto.Publication.Manifest (sha256)
 import Hanmoto.Publication.Storage
+import Hanmoto.Publication.Storage.Federation
 import Hanmoto.Publication.Storage.Gcs
 import Hanmoto.Publication.Storage.SignedUpload
 import Network.HTTP.Client qualified as Http
@@ -32,8 +33,56 @@ main =
     testGroup
       "Unkai storage transport"
       [ testCase "conditions creation, media, rewrite, inventory and deletion on the wire" storageTest,
-        testCase "sends the canonical signed PUT payload to IAM Credentials" signingTest
+        testCase "sends the canonical signed PUT payload to IAM Credentials" signingTest,
+        testCase "exchanges a workload identity token for an impersonated access token" federationTest
       ]
+
+-- The credential configuration is the one Nagare writes for a bucket grant.
+federationTest :: IO ()
+federationTest =
+  withSystemTempFile "hanmoto-identity-token" $ \path handle -> do
+    Bytes.hPut handle "workload-identity-jwt\n"
+    hClose handle
+    let account = "nagare-wl-hanmoto@fixture.iam.gserviceaccount.com" :: Text
+        pool = "//iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/pool/providers/cluster" :: Text
+        configuration impersonated =
+          Lazy.toStrict . Json.encode . Json.object $
+            [ "type" .= ("external_account" :: Text),
+              "audience" .= pool,
+              "subject_token_type" .= ("urn:ietf:params:oauth:token-type:jwt" :: Text),
+              "token_url" .= ("https://sts.googleapis.com/v1/token" :: Text),
+              "credential_source" .= Json.object ["file" .= path, "format" .= Json.object ["type" .= ("text" :: Text)]]
+            ]
+              <> ["service_account_impersonation_url" .= ("https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/" <> account <> ":generateAccessToken") | impersonated]
+        exchange request = do
+          requestMethod request @?= methodPost
+          pathInfo request @?= ["v1", "token"]
+          form <- parseQuery . Lazy.toStrict <$> strictRequestBody request
+          lookup "grant_type" form @?= Just (Just "urn:ietf:params:oauth:grant-type:token-exchange")
+          lookup "audience" form @?= Just (Just (Encoding.encodeUtf8 pool))
+          lookup "subject_token" form @?= Just (Just "workload-identity-jwt")
+          lookup "subject_token_type" form @?= Just (Just "urn:ietf:params:oauth:token-type:jwt")
+          lookup "scope" form @?= Just (Just (Encoding.encodeUtf8 cloudPlatformScope))
+          pure (json status200 (Json.object ["access_token" .= ("federated" :: Text), "expires_in" .= (3600 :: Int), "token_type" .= ("Bearer" :: Text)]))
+        impersonate request = do
+          requestMethod request @?= methodPost
+          pathInfo request @?= ["v1", "projects", "-", "serviceAccounts", account <> ":generateAccessToken"]
+          lookup hAuthorization (requestHeaders request) @?= Just "Bearer federated"
+          body <- strictRequestBody request
+          Json.decode body @?= Just (Json.object ["scope" .= [readOnlyStorageScope], "lifetime" .= ("3600s" :: Text)])
+          pure (json status200 (Json.object ["accessToken" .= ("impersonated" :: Text), "expireTime" .= ("2030-01-01T00:00:00Z" :: Text)]))
+        refuse _ = pure (json status403 (Json.object ["error" .= ("denied" :: Text)]))
+    full <- maybe (assertFailure "credential configuration") pure (parseExternalAccount (configuration True))
+    assertBool "a service account key is left to the SDK" $
+      maybe True (const False) (parseExternalAccount (Lazy.toStrict (Json.encode (Json.object ["type" .= ("service_account" :: Text)]))))
+    withRequests [exchange, impersonate] $ \manager -> do
+      (token, expiry) <- exchangeToken manager full [readOnlyStorageScope] >>= requireRight
+      token @?= "impersonated"
+      show (expiry :: UTCTime) @?= "2030-01-01 00:00:00 UTC"
+    withRequests [exchange, refuse] $ \manager ->
+      exchangeToken manager full [readOnlyStorageScope] >>= either (@?= ImpersonationRefused 403) (const (assertFailure "refused impersonation accepted"))
+    withRequests [refuse] $ \manager ->
+      exchangeToken manager full [readOnlyStorageScope] >>= either (@?= TokenExchangeRefused 403) (const (assertFailure "refused exchange accepted"))
 
 storageTest :: IO ()
 storageTest = do
@@ -140,7 +189,16 @@ contains :: ByteString -> Lazy.ByteString -> IO ()
 contains expected = assertBool "request contains uploaded bytes" . Bytes.isInfixOf expected . Lazy.toStrict
 
 withFixture :: [ExpectedRequest] -> (GcsEnvironment -> IO ()) -> IO ()
-withFixture expected action = do
+withFixture expected action =
+  withRequests expected $ \manager ->
+    withSystemTempFile "hanmoto-unkai-fixture-token" $ \path handle -> do
+      Bytes.hPut handle "fixture-token"
+      hClose handle
+      Unkai.newEnvWith (Unkai.FromTokenFile path) (\_ _ -> pure ()) manager >>= action
+
+-- Answer the expected requests in order on a loopback server that stands in for every Google host.
+withRequests :: [ExpectedRequest] -> (Http.Manager -> IO ()) -> IO ()
+withRequests expected action = do
   remaining <- newIORef expected
   let application request respond = do
         next <- atomicModifyIORef' remaining $ \case
@@ -148,19 +206,15 @@ withFixture expected action = do
           (first : rest) -> (rest, Just first)
         response <- maybe (assertFailure "unexpected SDK request") (\check -> check request) next
         respond response
-  testWithApplication (pure application) $ \port ->
-    withSystemTempFile "hanmoto-unkai-fixture-token" $ \path handle -> do
-      Bytes.hPut handle "fixture-token"
-      hClose handle
-      manager <-
-        Http.newManager $
-          Http.defaultManagerSettings
-            { Http.managerModifyRequest = \request ->
-                pure request {Http.host = "127.0.0.1", Http.port = port, Http.secure = False}
-            }
-      environment <- Unkai.newEnvWith (Unkai.FromTokenFile path) (\_ _ -> pure ()) manager
-      action environment
-      readIORef remaining >>= \unchecked -> length unchecked @?= 0
+  testWithApplication (pure application) $ \port -> do
+    manager <-
+      Http.newManager $
+        Http.defaultManagerSettings
+          { Http.managerModifyRequest = \request ->
+              pure request {Http.host = "127.0.0.1", Http.port = port, Http.secure = False}
+          }
+    action manager
+    readIORef remaining >>= \unchecked -> length unchecked @?= 0
 
 bodyReader :: ByteString -> IO BodyReader
 bodyReader bytes = do

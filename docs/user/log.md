@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-11-26
+* **Documentation**: Add the Nagare deployment runbook and note platform buckets and key sets in the standalone runbook.
+
 ## 2026-11-25
 
 * **Documentation**: Add the Hanmoto publishing, guest sharing, standalone operations, and API documentation.

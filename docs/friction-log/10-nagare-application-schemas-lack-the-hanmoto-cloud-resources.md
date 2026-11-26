@@ -6,7 +6,7 @@ generated:
   by: "codex-cli/gpt-6.2-sol"
   at: "2026-11-25T15:40:30Z"
 frictionId: FRIC-10
-status: "promoted"
+status: "resolved"
 impact: blocked
 kind: interface
 origin: "mori://shinzui/hanmoto"
@@ -18,6 +18,10 @@ amended:
   - by: "codex-cli/gpt-6.2-sol"
     at: "2026-11-25T15:42:58Z"
     change: "The existing Nagare resource request tracks the typed render and workload identity gaps."
+  - by: "claude-code/claude-fable-5-2"
+    at: "2026-11-26T14:49:21Z"
+    change: "IR-55 completed, so the render blocker is gone."
+resolution: "Nagare 0.29.0 provides app object buckets, content domains and signing key sets. nagare/ declares all three for Hanmoto and the application renders. The live deployment run is tracked by the plan."
 ---
 # Nagare application schemas lack the Hanmoto cloud resources
 

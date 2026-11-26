@@ -36,6 +36,11 @@ provenance:
       at: 2026-11-25T15:28:52Z
       mode: "implement"
       note: "Record real standalone management acceptance and resume guest sharing"
+    - model: "claude-fable-5-2"
+      harness: "claude-code"
+      at: 2026-11-26T14:49:48Z
+      mode: "implement"
+      note: "Record the Nagare IR-55 delivery and the remaining live deployment gate"
 ---
 
 # Bootstrap the Hanmoto publication service
@@ -93,13 +98,15 @@ Carry durable decisions into docs/adr/ during implementation. EP-2 owns identity
 
 EP-1 through EP-3 are complete. The service boots on migrated PostgreSQL. Publication commands use a replayable stream with version-checked projections and operation receipts. Tests cover local publish recovery and the Unkai object and signing requests. Live dependencies include mori://shinzui/kikan-en/okf/improvement-requests/concepts/IR-6, mori://shinzui/mori/okf/improvement-requests/concepts/IR-74 and mori://shinzui/nagare/okf/improvement-requests/concepts/IR-55. Completion requires the §13 evidence for mori://shinzui/kikan/okf/use-cases/concepts/UC-42 and mori://shinzui/kikan/okf/use-cases/concepts/UC-43.
 
-EP-4 has local HTTP and CLI evidence and a publication schema and adapter verified against a disposable En deployment. The packaged standalone management path passed with real person, machine and delegated credentials against the implemented contract in mori://shinzui/shomei/okf/improvement-requests/concepts/IR-1. EP-5 completed the standalone viewer and guest-link milestone with real providers and Chromium in a disposable stack. The Kikan integration additionally needs the Kikan-En proof contract, the Meibo accountable-owner read in mori://shinzui/meibo/okf/improvement-requests/concepts/IR-3 and the member viewer in mori://shinzui/kikan/okf/improvement-requests/concepts/IR-18. EP-6 waits for the complete management binding, including Kikan. EP-7 has disposable standalone flow evidence and package configuration checks. The live cloud run waits for mori://shinzui/nagare/okf/improvement-requests/concepts/IR-55 and the portfolio run also requires EP-6.
+EP-4 has local HTTP and CLI evidence and a publication schema and adapter verified against a disposable En deployment. The packaged standalone management path passed with real person, machine and delegated credentials against the implemented contract in mori://shinzui/shomei/okf/improvement-requests/concepts/IR-1. EP-5 completed the standalone viewer and guest-link milestone with real providers and Chromium in a disposable stack. The Kikan integration additionally needs the Kikan-En proof contract, the Meibo accountable-owner read in mori://shinzui/meibo/okf/improvement-requests/concepts/IR-3 and the member viewer in mori://shinzui/kikan/okf/improvement-requests/concepts/IR-18. EP-6 waits for the complete management binding, including Kikan. EP-7 has disposable standalone flow evidence and package configuration checks. mori://shinzui/nagare/okf/improvement-requests/concepts/IR-55 completed on 2026-11-26. Hanmoto now declares its Nagare bucket, key set, app database and application, reads the platform's bindings, and passes a context-free render check under Nagare 0.29.0. The live cloud run needs a cloud context with a delegated content domain, Shomei and En, and an `x86_64-linux` image build. The portfolio run also requires EP-6.
 
 ## Surprises & Discoveries
 
 On 2026-11-24, mori://shinzui/unkai published version `0.1.0.1` of its runtime, core and GCS bindings on Hackage. The [storage ExecPlan](../plans/3-publish-verified-revisions-with-local-storage-and-unkai.md) uses that release as the baseline for Cabal and Nix and owns verifying the adapter’s conditional writes and signing integration. EP-7 verifies a live signed upload with the deployed workload identity.
 
 The publication relationship contract and accountable-owner lookup are missing from the current provider interfaces. [FRIC-5](../friction-log/5-kikan-en-has-no-released-hanmoto-publication-authorization-contract.md) and [FRIC-6](../friction-log/6-meibo-principal-reads-omit-the-accountable-agent-owner.md) record the interfaces and evidence.
+
+Nagare's cloud bucket credential is a workload identity federation configuration that Unkai 0.1.0.1 cannot read. Hanmoto carries the token exchange until Unkai does. Nagare's local contexts bind an S3 store that Hanmoto has no adapter for, so storage acceptance is cloud only. [FRIC-12](../friction-log/12-unkai-cannot-read-a-workload-identity-federation-credential.md) and [ADR 008](../adr/008-consume-platform-buckets-and-rotating-key-sets.md) record both.
 
 Shomei now exposes verified session kind at its introspection endpoint. Hanmoto exercised the provider implementation from source because the latest release tag predates the contract. [FRIC-9](../friction-log/9-shomei-access-introspection-omits-session-kind.md) records the resolution.
 

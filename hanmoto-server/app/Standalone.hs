@@ -4,7 +4,7 @@ module Standalone
   ( StandaloneConfig,
     standaloneConfig,
     standaloneBindings,
-    validateSharing,
+    validateStandalone,
     withStandalone,
   )
 where
@@ -19,7 +19,9 @@ import Data.Time (getCurrentTime)
 import Effectful (Eff, runEff)
 import Effectful.Error.Static (runErrorNoCallStack)
 import Hanmoto.Publication.Grant qualified as Grant
+import Hanmoto.Publication.KeySet qualified as KeySet
 import Hanmoto.Publication.Manifest (ManifestFile (..), defaultManifestLimits, sizeBytes)
+import Hanmoto.Publication.Storage.Federation (cloudPlatformScope, newGcsEnvironment)
 import Hanmoto.Publication.Storage.Filesystem (filesystemReader, filesystemWriter)
 import Hanmoto.Publication.Storage.Gcs (GcsEnvironment, gcsReader, gcsWriter)
 import Hanmoto.Publication.Storage.Publish (Publisher (..))
@@ -45,7 +47,6 @@ import Network.URI (URI (..), URIAuth (..), parseURI)
 import Settei
 import Settei.Env (EnvBinding, EnvName (..), binding)
 import Text.Read (readMaybe)
-import Unkai qualified
 
 data StandaloneConfig = StandaloneConfig
   { shomeiUrl :: !Text,
@@ -57,17 +58,21 @@ data StandaloneConfig = StandaloneConfig
     storage :: !(Maybe StorageConfig),
     viewerBase :: !Text,
     contentDomain :: !Grant.ContentDomain,
-    signingKeyId :: !Text,
-    signingKeyFile :: !Text,
+    signingKeyId :: !(Maybe Text),
+    signingKeyFile :: !(Maybe Text),
+    signingKeySet :: !(Maybe Text),
     shareBase :: !(Maybe Text),
     shareDefault :: !Int,
     shareMax :: !Int
   }
 
-data StorageBackend = Local | Cloud
+data StorageBackend = Local | Cloud | Platform
   deriving stock (Eq, Show)
 
-data StorageConfig = Filesystem !Text | Gcs !Text !Text
+-- A platform bucket names its own backend and, on Google Cloud, the account that signs.
+data StorageConfig = Filesystem !Text | Gcs !Text !Text | PlatformBucket !Text !Text !(Maybe Text)
+
+data SigningSource = SeedFile !Text !Text | RotatingKeySet !Text
 
 standaloneConfig :: Config (Maybe StandaloneConfig)
 standaloneConfig =
@@ -86,8 +91,9 @@ standaloneConfig =
       <*> storageConfig
       <*> required (origin "viewer-base" "Standalone viewer origin")
       <*> required (publicSetting (managementKey "content-domain") "Dedicated content DNS suffix" (parsedDecoder "content domain" domain))
-      <*> required (plain "view-signing-key-id" "active view grant key ID")
-      <*> required (plain "view-signing-key-file" "Path to the raw 32-byte Ed25519 signing seed")
+      <*> optional (plain "view-signing-key-id" "active view grant key ID")
+      <*> optional (plain "view-signing-key-file" "Path to the raw 32-byte Ed25519 signing seed")
+      <*> optional (plain "view-key-set-dir" "Directory of a platform-rotated key set holding private.json")
       <*> optional (origin "share-base" "Dedicated guest share origin")
       <*> lifetime "share-default-seconds" "Default share lifetime in seconds" 604_800
       <*> lifetime "share-max-seconds" "Maximum share lifetime in seconds" 7_776_000
@@ -97,7 +103,7 @@ standaloneConfig =
         (publicShowSetting (managementKey "enabled") "Enable standalone management" boolDecoder)
         (constantDefault (RuleName "standalone-management-disabled") "Start with the bootstrap probes by default" False)
     storageConfig =
-      (<|>)
+      (\local cloud platform -> local <|> cloud <|> platform)
         <$> whenEq backend Local (Filesystem <$> required (plain "storage-root" "Filesystem publication storage root"))
         <*> whenEq
           backend
@@ -106,14 +112,23 @@ standaloneConfig =
               <$> required (plain "storage-bucket" "Private GCS bucket")
               <*> required (plain "upload-signer" "Workload service account email for IAM signBlob")
           )
+        <*> whenEq
+          backend
+          Platform
+          ( PlatformBucket
+              <$> required (plain "platform-bucket-backend" "Backend of the bucket the platform bound")
+              <*> required (plain "platform-bucket-name" "Name of the bucket the platform bound")
+              <*> optional (plain "platform-bucket-account" "Google service account the platform bound to this workload")
+          )
     backend =
       withDefault
-        (publicShowSetting (managementKey "storage-backend") "Filesystem or GCS storage" (parsedDecoder "filesystem or gcs" decodeBackend))
+        (publicShowSetting (managementKey "storage-backend") "Filesystem or GCS storage" (parsedDecoder "filesystem, gcs or platform" decodeBackend))
         (constantDefault (RuleName "filesystem-publication-storage") "Default to the filesystem adapter" Local)
     decodeBackend = \case
       "filesystem" -> Right Local
       "gcs" -> Right Cloud
-      _ -> Left "Expected filesystem or gcs"
+      "platform" -> Right Platform
+      _ -> Left "Expected filesystem, gcs or platform"
     lifetime name description fallback =
       withDefault
         (publicShowSetting (managementKey name) description (parsedDecoder "positive seconds" positive))
@@ -134,6 +149,16 @@ standaloneConfig =
 
 standaloneBindings :: [EnvBinding]
 standaloneBindings =
+  -- The platform names these after the bucket and key set declared in nagare/.
+  [ binding (EnvName "NAGARE_BUCKET_PUBLICATIONS_BACKEND") (managementKey "platform-bucket-backend"),
+    binding (EnvName "NAGARE_BUCKET_PUBLICATIONS_NAME") (managementKey "platform-bucket-name"),
+    binding (EnvName "NAGARE_BUCKET_PUBLICATIONS_SERVICE_ACCOUNT") (managementKey "platform-bucket-account"),
+    binding (EnvName "NAGARE_KEYSET_VIEW_GRANTS_DIR") (managementKey "view-key-set-dir")
+  ]
+    <> hanmotoBindings
+
+hanmotoBindings :: [EnvBinding]
+hanmotoBindings =
   map
     (\(name, setting) -> binding (EnvName ("HANMOTO_" <> name)) (managementKey setting))
     [ ("MANAGEMENT_ENABLED", "enabled"),
@@ -176,25 +201,31 @@ originValue value = case parseURI (Text.unpack value) of
 
 withStandalone :: Text -> StandaloneConfig -> (Management -> IO a) -> IO a
 withStandalone connection config action = do
-  shares <- either (fail . Text.unpack) pure (validateSharing config)
+  (shares, storage, signing) <- either (fail . Text.unpack) pure (validateStandalone config)
   manager <- Http.newManager tlsManagerSettings
   shomei <- Http.applyBasicAuth (credential config.clientId) (credential config.clientSecret) <$> Http.parseRequest (Text.unpack config.shomeiUrl)
   rawEn <- Http.parseRequest (Text.unpack config.enUrl)
   let en = rawEn {Http.requestHeaders = [(hAuthorization, "Bearer " <> encodeUtf8 config.enKey)]}
-  seed <- Bytes.readFile (Text.unpack config.signingKeyFile)
-  signer <- either (const (fail "Invalid Ed25519 view signing key")) pure (Grant.newSigner config.signingKeyId seed)
-  (reader, writer, upload) <- case config.storage of
-    Just (Filesystem localRoot) -> do
+  signer <- case signing of
+    SeedFile identifier file -> do
+      seed <- Bytes.readFile (Text.unpack file)
+      either (const (fail "Invalid Ed25519 view signing key")) (pure . pure) (Grant.newSigner identifier seed)
+    -- The platform replaces the file in place and asks readers to look at least once a minute.
+    RotatingKeySet directory ->
+      KeySet.reloading getCurrentTime 30 (KeySet.signerFile (Text.unpack directory))
+        >>= either (\failure -> fail ("Invalid view signing key set: " <> show failure)) pure
+  (reader, writer, upload) <- case storage of
+    Filesystem localRoot -> do
       let root = Text.unpack localRoot
       pure (filesystemReader root, filesystemWriter root, Nothing)
-    Just (Gcs bucket serviceAccount) -> do
-      credentials <- Unkai.newEnv :: IO GcsEnvironment
+    PlatformBucket {} -> fail "Unsupported platform bucket"
+    Gcs bucket serviceAccount -> do
+      credentials <- newGcsEnvironment [cloudPlatformScope] :: IO GcsEnvironment
       let sign = iamSignBlob credentials serviceAccount
           signedUpload identifier file = do
             now <- getCurrentTime
             signStagedPut sign serviceAccount bucket now 600 identifier file.sha256Digest (sizeBytes file.size)
       pure (gcsReader credentials bucket, gcsWriter credentials bucket, Just signedUpload)
-    Nothing -> fail "Missing publication storage configuration"
   Kiroku.withStore (Kiroku.defaultConnectionSettings connection) $ \store -> do
     let publisher = Publisher reader writer (Settings.connectionString connection) defaultManifestLimits 1_000_000
         runDatabase :: Eff DatabaseEffects b -> IO (Either StoreError b)
@@ -205,6 +236,21 @@ withStandalone connection config action = do
     action (Management authority publisher runDatabase config.viewerBase upload (Just grants) shares (const (pure AssociationUnavailable)))
   where
     credential = urlEncode True . encodeUtf8
+
+-- | Check the choices that span several settings before any provider is contacted.
+validateStandalone :: StandaloneConfig -> Either Text (Maybe ShareConfig, StorageConfig, SigningSource)
+validateStandalone config = (,,) <$> validateSharing config <*> storage <*> signing
+  where
+    storage = case config.storage of
+      Just (PlatformBucket "gcs" bucket (Just account)) -> Right (Gcs bucket account)
+      Just (PlatformBucket "gcs" _ Nothing) -> Left "The platform bucket names no Google service account to sign uploads.\n"
+      Just (PlatformBucket backend _ _) -> Left ("The platform bucket backend " <> backend <> " is not supported. Hanmoto stores publications in GCS or on a filesystem.\n")
+      Just chosen -> Right chosen
+      Nothing -> Left "Missing publication storage configuration.\n"
+    signing = case (config.signingKeySet, config.signingKeyId, config.signingKeyFile) of
+      (Just directory, Nothing, Nothing) -> Right (RotatingKeySet directory)
+      (Nothing, Just identifier, Just file) -> Right (SeedFile identifier file)
+      _ -> Left "Set either a view key set directory or a view signing key ID with its seed file.\n"
 
 validateSharing :: StandaloneConfig -> Either Text (Maybe ShareConfig)
 validateSharing config = traverse configureShares config.shareBase

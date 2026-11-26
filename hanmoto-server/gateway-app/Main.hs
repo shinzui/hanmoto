@@ -11,6 +11,8 @@ import Data.Text.IO qualified as TextIO
 import Data.Time (getCurrentTime)
 import Hanmoto.Gateway
 import Hanmoto.Publication.Grant
+import Hanmoto.Publication.KeySet qualified as KeySet
+import Hanmoto.Publication.Storage.Federation (newGcsEnvironment, readOnlyStorageScope)
 import Hanmoto.Publication.Storage.Filesystem (filesystemReader)
 import Hanmoto.Publication.Storage.Gcs (GcsReadEnvironment, gcsReader)
 import Network.Wai.Handler.Warp qualified as Warp
@@ -22,14 +24,16 @@ import System.Environment (getEnvironment)
 import System.Exit (ExitCode (ExitFailure), exitWith)
 import System.IO (stderr)
 import Text.Read (readMaybe)
-import Unkai qualified
 
 data Configuration = Configuration
   { domain :: !ContentDomain,
     origins :: ![ShellOrigin],
-    keyFile :: !Text,
+    keyFile :: !(Maybe Text),
+    keySet :: !(Maybe Text),
     localRoot :: !(Maybe Text),
     bucket :: !(Maybe Text),
+    platformBackend :: !(Maybe Text),
+    platformBucket :: !(Maybe Text),
     port :: !Int,
     cacheSeconds :: !Int
   }
@@ -51,6 +55,7 @@ main = do
         DiagnosticOutput output -> do
           settings <- either (reject . renderErrorsText) pure resolved.answer
           _ <- requiredStorage settings
+          _ <- requiredKeys settings
           TextIO.putStr output
         DiagnosticContinue settings -> serve settings
 
@@ -62,6 +67,10 @@ environmentBindings =
       binding (EnvName "HANMOTO_VIEW_VERIFY_KEYS_FILE") (gatewayKey "verification-keys-file"),
       binding (EnvName "HANMOTO_GATEWAY_FS_ROOT") (gatewayKey "filesystem-root"),
       binding (EnvName "HANMOTO_GATEWAY_BUCKET") (gatewayKey "gcs-bucket"),
+      -- The platform names these after the bucket and key set declared in nagare/.
+      binding (EnvName "NAGARE_KEYSET_VIEW_GRANTS_DIR") (gatewayKey "verification-key-set-dir"),
+      binding (EnvName "NAGARE_BUCKET_PUBLICATIONS_BACKEND") (gatewayKey "platform-bucket-backend"),
+      binding (EnvName "NAGARE_BUCKET_PUBLICATIONS_NAME") (gatewayKey "platform-bucket-name"),
       binding (EnvName "HANMOTO_GATEWAY_PORT") (gatewayKey "port"),
       binding (EnvName "HANMOTO_GATEWAY_CACHE_SECONDS") (gatewayKey "cache-seconds")
     ]
@@ -70,24 +79,39 @@ reject :: Text -> IO a
 reject message = TextIO.hPutStrLn stderr message >> exitWith (ExitFailure 4)
 
 requiredStorage :: Configuration -> IO (Either Text Text)
-requiredStorage settings = case (settings.localRoot, settings.bucket) of
-  (Just root, Nothing) -> pure (Left root)
-  (Nothing, Just bucket) -> pure (Right bucket)
+requiredStorage settings = case (settings.localRoot, settings.bucket, settings.platformBackend, settings.platformBucket) of
+  (Just root, Nothing, _, _) -> pure (Left root)
+  (Nothing, Just bucket, _, _) -> pure (Right bucket)
+  (Nothing, Nothing, Just "gcs", Just bucket) -> pure (Right bucket)
+  (Nothing, Nothing, Just backend, Just _) -> reject ("The platform bucket backend " <> backend <> " is not supported. The gateway reads GCS or a filesystem.")
   _ -> reject "Choose exactly one gateway storage backend"
+
+requiredKeys :: Configuration -> IO (Either Text Text)
+requiredKeys settings = case (settings.keyFile, settings.keySet) of
+  (Just file, Nothing) -> pure (Left file)
+  (Nothing, Just directory) -> pure (Right directory)
+  _ -> reject "Set either a verification keys file or a verification key set directory"
 
 serve :: Configuration -> IO ()
 serve settings = do
   storage <- requiredStorage settings
-  keyDocument <- Bytes.readFile (Text.unpack settings.keyFile)
-  encodings <- either (const (fail "Invalid public verification key document")) pure (eitherDecodeStrict' @[(Text, Text)] keyDocument)
-  keys <-
-    either (const (fail "Invalid public verification key encoding")) pure $
-      traverse (\(identifier, value) -> (identifier,) <$> Base64.decodeUnpadded (encodeUtf8 value)) encodings
-  verifiers <- either (const (fail "Invalid gateway verification keys")) pure (newVerifiers keys)
+  verifiers <-
+    requiredKeys settings >>= \case
+      Left file -> do
+        keyDocument <- Bytes.readFile (Text.unpack file)
+        encodings <- either (const (fail "Invalid public verification key document")) pure (eitherDecodeStrict' @[(Text, Text)] keyDocument)
+        keys <-
+          either (const (fail "Invalid public verification key encoding")) pure $
+            traverse (\(identifier, value) -> (identifier,) <$> Base64.decodeUnpadded (encodeUtf8 value)) encodings
+        either (const (fail "Invalid gateway verification keys")) (pure . pure) (newVerifiers keys)
+      -- The platform replaces the file in place and asks readers to look at least once a minute.
+      Right directory ->
+        KeySet.reloading getCurrentTime 30 (KeySet.verifiersFile (Text.unpack directory))
+          >>= either (\failure -> fail ("Invalid verification key set: " <> show failure)) pure
   reader <- case storage of
     Left root -> pure (filesystemReader (Text.unpack root))
     Right bucket -> do
-      credentials <- Unkai.newEnv :: IO GcsReadEnvironment
+      credentials <- newGcsEnvironment [readOnlyStorageScope] :: IO GcsReadEnvironment
       pure (gcsReader credentials bucket)
   application <- mkGateway (GatewaySettings settings.domain verifiers reader settings.origins getCurrentTime settings.cacheSeconds 512 1_000_000)
   Warp.run settings.port application
@@ -99,9 +123,12 @@ configuration =
       (publicSetting (gatewayKey "content-domain") "Dedicated content domain" (parsedDecoder "content DNS suffix" decodeDomain))
     <*> required
       (publicSetting (gatewayKey "shell-origins") "Comma-separated HTTPS shell origins" (parsedDecoder "HTTPS shell origins" decodeOrigins))
-    <*> required (plain "verification-keys-file" "JSON array of key identifiers and base64url public keys")
+    <*> optional (plain "verification-keys-file" "JSON array of key identifiers and base64url public keys")
+    <*> optional (plain "verification-key-set-dir" "Directory of a platform-rotated key set holding public.json")
     <*> optional (plain "filesystem-root" "Local publication storage root")
     <*> optional (plain "gcs-bucket" "Private GCS bucket")
+    <*> optional (plain "platform-bucket-backend" "Backend of the bucket the platform bound")
+    <*> optional (plain "platform-bucket-name" "Name of the bucket the platform bound")
     <*> integer "port" "Listen port" 1 65_535 8081
     <*> integer "cache-seconds" "Manifest freshness in seconds" 0 30 30
   where

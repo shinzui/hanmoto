@@ -1,0 +1,100 @@
+---
+type: Runbook
+title: "Deploy Hanmoto on Nagare"
+description: "Provision the bucket, key set and database, publish the image, and deploy the API, content gateway and migration hook on a Nagare cloud context."
+docId: DOC-6
+tags: ["operations", "deployment", "nagare"]
+generated:
+  by: claude-code/claude-fable-5-2
+  at: "2026-11-26T14:50:00Z"
+---
+
+# Deploy Hanmoto on Nagare
+
+The declarations in [`nagare/`](../../nagare/Config.hs) describe Hanmoto to mori://shinzui/nagare. They need Nagare 0.29.0 or later and a direct cloud context. Hanmoto stores publications in GCS, and a local Nagare context binds an S3 store, which the API and the gateway refuse at startup.
+
+| Workload | Kind | Bucket | Key set | Database | Application secrets |
+| --- | --- | --- | --- | --- | --- |
+| `hanmoto` | web Service | reads, writes and signs upload URLs | signs | runtime user | inherited |
+| `hanmoto-gateway` | Worker with a content route | reads | verifies | none | none |
+| `hanmoto-migrate` | release hook | none | none | migration user | none |
+
+## Prepare the context
+
+The context lists a content domain in `NAGARE_CONTENT_DOMAINS` and sets `NAGARE_PROJECT_NUMBER`. The content domain is a registrable domain separate from the base domain. Delegate it and wait until `nagarectl domains check` reports `delegation: matches`. See mori://shinzui/nagare/okf/user-documentation/concepts/DOC-46.
+
+Deploy Shomei and a private En instance first, as [Operate standalone Hanmoto](operate-standalone.md) describes. Create or choose an accepted PostgreSQL server for app databases.
+
+## Provision the resources
+
+Set `HANMOTO_NAGARE_NAMESPACE` when the namespace is not `personal`, and `HANMOTO_NAGARE_DB_SERVER` when the server is not `shared-pg`. Review and apply each document.
+
+```bash
+nagarectl bucket plan --file nagare/Buckets.hs --save-plan ./bucket-review
+nagarectl inventory apply ./bucket-review --yes
+nagarectl keyset plan --file nagare/KeySets.hs --save-plan ./keyset-review
+nagarectl inventory apply ./keyset-review --yes
+nagarectl db app-database plan --config nagare/AppDatabases.hs --save-plan ./database-review
+nagarectl inventory apply ./database-review --yes
+```
+
+Run the cloud review after the bucket review. It creates the Google bucket and one keyless Google service account per grant. The application review is refused with `bucket-cloud-identity-missing` until it has run.
+
+```bash
+nagarectl platform bootstrap plan
+```
+
+## Publish the image
+
+The flake builds one image for the three workloads on `x86_64-linux`. The API is its default command.
+
+```bash
+nix build .#packages.x86_64-linux.dockerImage
+nix run .#packages.x86_64-linux.dockerImage.copyTo -- docker-archive:hanmoto.tar:hanmoto:TAG
+nagarectl app image-plan --archive hanmoto.tar --destination REGISTRY/hanmoto:TAG --key hanmoto
+```
+
+`image-plan` prints the image resource ID that the application review names.
+
+## Deploy the application
+
+Set the two credentials once per context. Each value is read from standard input.
+
+```bash
+nagarectl secret set hanmoto HANMOTO_SHOMEI_CLIENT_SECRET --config nagare/Config.hs
+nagarectl secret set hanmoto HANMOTO_EN_KEY --config nagare/Config.hs
+```
+
+Export the planning settings that [`nagare/Config.hs`](../../nagare/Config.hs) lists in its header, then review and apply the application. The viewer host and the share host are two different hosts outside the content domain.
+
+```bash
+export HANMOTO_NAGARE_IMAGE=REGISTRY/hanmoto HANMOTO_NAGARE_TAG=TAG
+export HANMOTO_NAGARE_VIEWER_HOST=hanmoto.example.org HANMOTO_NAGARE_SHARE_HOST=hanmoto-share.example.org
+export HANMOTO_NAGARE_SHOMEI_URL=https://shomei.example.org HANMOTO_NAGARE_EN_URL=https://en.example.org
+nagarectl app deploy --file nagare/Config.hs --tag TAG --image-resource RESOURCE-ID \
+  --hook-affects hanmoto-migrate=APP-DATABASE-RESOURCE-ID --save-plan ./app-review
+nagarectl inventory apply ./app-review --yes
+```
+
+The hook applies migrations before the Service and the Worker are promoted.
+
+## What the workloads read
+
+Nagare injects the bindings. Hanmoto reads them under the names Nagare gives them.
+
+| Variable | Read by | Meaning |
+| --- | --- | --- |
+| `NAGARE_BUCKET_PUBLICATIONS_BACKEND` | API, gateway | Must be `gcs`. |
+| `NAGARE_BUCKET_PUBLICATIONS_NAME` | API, gateway | The Google bucket. |
+| `NAGARE_BUCKET_PUBLICATIONS_SERVICE_ACCOUNT` | API | The account that signs upload URLs. |
+| `GOOGLE_APPLICATION_CREDENTIALS` | API, gateway | The keyless credential configuration. |
+| `NAGARE_KEYSET_VIEW_GRANTS_DIR` | API, gateway | The key set directory. |
+| `DATABASE_URL` | API, hook | The runtime or migration connection. |
+
+The API sets `HANMOTO_STORAGE_BACKEND=platform` to select the bound bucket. It signs each view grant with the key whose status is `active`. The gateway accepts every published key. Both reread the key set every 30 seconds, so a rotation needs no restart. The API obtains its Google access token by exchanging the workload's identity token and holds no key.
+
+## Verify
+
+`just deployment-render-test` renders the application without a context and validates both executables against the rendered settings. Set `NAGARECTL` when `nagarectl` is not on `PATH`.
+
+The checks in this runbook's deploy steps have not yet run against a live context. A signed upload from an unprivileged client, a refused gateway write and a key rotation under traffic remain deployment gates. [Deployment plan](../plans/7-deploy-hanmoto-and-prove-the-publication-use-cases.md)

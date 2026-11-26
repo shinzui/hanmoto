@@ -1,0 +1,256 @@
+{-# LANGUAGE ImportQualifiedPost #-}
+{-# LANGUAGE OverloadedLabels #-}
+{-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE TupleSections #-}
+
+-- | The Hanmoto application: one image, three workloads.
+--
+--   * the web Service @hanmoto@ runs the management API, the viewer shell and
+--     the guest share shell. It reads and writes the bucket, signs view
+--     grants and binds the runtime database user.
+--   * the Worker @hanmoto-gateway@ serves authored HTML on every host of the
+--     content domain. It only reads the bucket and only verifies grants. It
+--     binds no database and inherits none of the application's secrets.
+--   * the release hook @hanmoto-migrate@ applies migrations as the migration
+--     user before the Service and the Worker are promoted.
+--
+-- The bucket, key set and app database are declared in @Buckets.hs@,
+-- @KeySets.hs@ and @AppDatabases.hs@ beside this file and must be accepted
+-- first. The content domain is the first one the context lists in
+-- @NAGARE_CONTENT_DOMAINS@.
+--
+-- Settings read from the environment of the planning shell:
+--
+--   HANMOTO_NAGARE_IMAGE         image repository, without a tag (required)
+--   HANMOTO_NAGARE_TAG           image tag (required)
+--   HANMOTO_NAGARE_VIEWER_HOST   host of the API and viewer (required)
+--   HANMOTO_NAGARE_SHARE_HOST    host of the guest share shell (required)
+--   HANMOTO_NAGARE_SHOMEI_URL    Shomei origin (required)
+--   HANMOTO_NAGARE_EN_URL        private En origin (required)
+--   HANMOTO_NAGARE_SHOMEI_ISSUER     expected token issuer (default: the Shomei origin)
+--   HANMOTO_NAGARE_SHOMEI_AUDIENCE   expected token audience (default: hanmoto)
+--   HANMOTO_NAGARE_SHOMEI_CLIENT_ID  introspection client (default: hanmoto)
+--   HANMOTO_NAGARE_AGENT_SCOPE       machine and delegation scope (default: hanmoto:publish)
+--   HANMOTO_NAGARE_NAMESPACE     namespace (default: personal)
+--
+-- The two credentials are application secrets, set once per context:
+--
+--   nagarectl secret set hanmoto HANMOTO_SHOMEI_CLIENT_SECRET
+--   nagarectl secret set hanmoto HANMOTO_EN_KEY
+--
+-- Review it with:
+--   nagarectl app deploy --file nagare/Config.hs --tag TAG --image-resource RESOURCE \
+--     --hook-affects hanmoto-migrate=RESOURCE-OF-hanmoto-pg --save-plan DIR
+module Main (main) where
+
+import Control.Lens ((&), (.~), (?~))
+import Data.Bifunctor (first)
+import Data.Generics.Labels ()
+import Data.Map qualified as Map
+import Data.Maybe (fromMaybe)
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Nagare.Dsl.Application (Application (..), mkApplication)
+import Nagare.Dsl.Build (BuildSpec (PrebuiltImage), mkTag)
+import Nagare.Dsl.Command (mkCommand)
+import Nagare.Dsl.Config (emitApplication)
+import Nagare.Dsl.ContentDomain (WorkerHttp (..), contentDomainText, mkContentDomain, mkContentRoute)
+import Nagare.Dsl.KeySet (KeySetBinding (..), KeySetUse (..), mkKeySetName)
+import Nagare.Dsl.Presets (webService)
+import Nagare.Dsl.Task (ConcurrencyPolicy (..), RestartPolicy (..), TaskTrigger (..), mkTask)
+import Nagare.Dsl.Task qualified as T
+import Nagare.Dsl.Types
+  ( BucketBinding (..),
+    EnvVar (EnvLiteral),
+    HealthScheme (HTTP),
+    HttpCheck (..),
+    ManagedEnv (..),
+    ScopedEnvVar,
+    appDatabaseBinding,
+    mkAppDatabaseName,
+    mkBucketName,
+    mkDomains,
+    mkEnvName,
+    mkHttpCheck,
+    mkImageRef,
+    mkNamespace,
+    mkPort,
+    mkScale,
+    mkServiceName,
+    readinessOnly,
+    runtimeScoped,
+  )
+import Nagare.Dsl.Types qualified as Types
+import Nagare.Dsl.Worker (defaultProbeTiming, mkTcpProbe, webWorker)
+import System.Environment (lookupEnv)
+
+data Settings = Settings
+  { imageName :: Text,
+    imageTag :: Text,
+    namespaceName :: Text,
+    viewerHost :: Text,
+    shareHost :: Text,
+    contentDomainName :: Text,
+    shomeiUrl :: Text,
+    shomeiIssuer :: Text,
+    shomeiAudience :: Text,
+    shomeiClientId :: Text,
+    agentScope :: Text,
+    enUrl :: Text
+  }
+
+literals :: [(Text, Text)] -> Either Text (Map.Map Types.EnvName ScopedEnvVar)
+literals pairs =
+  Map.fromList <$> traverse (\(name, value) -> (,runtimeScoped (EnvLiteral value)) <$> mkEnvName name) pairs
+
+applicationConfig :: Settings -> Either Text Application
+applicationConfig settings = do
+  appName <- mkServiceName "hanmoto"
+  ns <- mkNamespace (namespaceName settings)
+  img <- mkImageRef (imageName settings)
+  tag <- mkTag (imageTag settings)
+  publications <- BucketBinding <$> mkBucketName "publications"
+  viewGrants <- mkKeySetName "view-grants"
+  database <- appDatabaseBinding <$> mkAppDatabaseName "hanmoto-pg"
+  domain <- mkContentDomain (contentDomainName settings)
+  route <- mkContentRoute domain []
+  let viewerOrigin = "https://" <> viewerHost settings
+      shareOrigin = "https://" <> shareHost settings
+      content = contentDomainText domain
+
+  -- The management API, the viewer shell and the guest share shell.
+  apiPort <- mkPort 8080
+  apiEnv <-
+    literals
+      [ ("HTTP_PORT", "8080"),
+        ("HANMOTO_MANAGEMENT_ENABLED", "true"),
+        ("HANMOTO_SHOMEI_URL", shomeiUrl settings),
+        ("HANMOTO_SHOMEI_CLIENT_ID", shomeiClientId settings),
+        ("HANMOTO_SHOMEI_ISSUER", shomeiIssuer settings),
+        ("HANMOTO_SHOMEI_AUDIENCE", shomeiAudience settings),
+        ("HANMOTO_SHOMEI_AGENT_SCOPE", agentScope settings),
+        ("HANMOTO_EN_URL", enUrl settings),
+        ("HANMOTO_STORAGE_BACKEND", "platform"),
+        ("HANMOTO_VIEWER_BASE", viewerOrigin),
+        ("HANMOTO_SHARE_BASE", shareOrigin),
+        ("HANMOTO_CONTENT_DOMAIN", content)
+      ]
+  domains <- mkDomains [(viewerHost settings, True), (shareHost settings, False)]
+  ready <-
+    mkHttpCheck
+      HttpCheck
+        { path = "/health/ready",
+          checkPort = Nothing,
+          scheme = HTTP,
+          initialDelay = 0,
+          period = 10,
+          timeout = 2,
+          failureThreshold = 3
+        }
+  -- Keep one instance: a publish spans several requests against one upload session.
+  always <- mkScale 1 3
+  api <- webService "hanmoto" (imageName settings)
+  let service =
+        api
+          & #namespace .~ ns
+          & #build .~ PrebuiltImage tag
+          & #port .~ apiPort
+          & #env .~ apiEnv
+          & #domains .~ domains
+          & #scale ?~ always
+          & #probes ?~ readinessOnly ready
+          & #appDatabases .~ [database]
+          & #buckets .~ [publications]
+          & #keySets .~ [KeySetBinding viewGrants Sign]
+
+  -- The content gateway. It names its own executable and reads no application secret.
+  gatewayPort <- mkPort 8081
+  gatewayCommand <- mkCommand ["hanmoto-gateway"]
+  gatewayEnv <-
+    literals
+      [ ("HANMOTO_GATEWAY_PORT", "8081"),
+        ("HANMOTO_CONTENT_DOMAIN", content),
+        ("HANMOTO_SHELL_ORIGINS", viewerOrigin <> "," <> shareOrigin)
+      ]
+  worker <- first Text.pack (webWorker "hanmoto-gateway" (imageName settings))
+  let gateway =
+        worker
+          & #namespace .~ ns
+          & #build .~ PrebuiltImage tag
+          & #command ?~ gatewayCommand
+          & #env .~ gatewayEnv
+          & #managedEnv .~ NoManagedEnv
+          & #buckets .~ [publications]
+          & #keySets .~ [KeySetBinding viewGrants Verify]
+          & #http ?~ WorkerHttp {port = gatewayPort, content = Just route}
+          & #readiness ?~ mkTcpProbe gatewayPort defaultProbeTiming
+
+  -- Migrations run to completion before the Service and the Worker are promoted.
+  migrateName <- mkServiceName "hanmoto-migrate"
+  migrate <-
+    mkTask
+      T.Task
+        { T.name = migrateName,
+          T.logicalKey = Nothing,
+          T.namespace = ns,
+          T.trigger = ReleaseOnly,
+          T.image = Nothing,
+          T.app = Just appName,
+          T.command = ["hanmoto-migrate"],
+          T.args = ["up"],
+          T.env = Map.empty,
+          T.resources = Nothing,
+          T.timeoutSeconds = Just 600,
+          T.concurrencyPolicy = Forbid,
+          T.restartPolicy = Never,
+          T.backoffLimit = 0,
+          T.successfulJobsHistoryLimit = 3,
+          T.failedJobsHistoryLimit = 1,
+          T.startingDeadlineSeconds = Nothing,
+          T.serviceAccount = Nothing,
+          T.managedEnv = NoManagedEnv,
+          T.appDatabases = [database],
+          T.buckets = [],
+          T.keySets = []
+        }
+
+  mkApplication
+    Application
+      { name = appName,
+        logicalKey = Nothing,
+        namespace = ns,
+        image = img,
+        env = Map.empty,
+        databases = [],
+        brokers = [],
+        access = Nothing,
+        service = Just service,
+        workers = [gateway],
+        tasks = [migrate]
+      }
+
+main :: IO ()
+main = do
+  let required name = lookupEnv name >>= maybe (ioError (userError ("Set " <> name))) (pure . Text.pack)
+      optional name fallback = maybe fallback Text.pack <$> lookupEnv name
+  listed <- maybe [] (Text.splitOn "," . Text.pack) <$> lookupEnv "NAGARE_CONTENT_DOMAINS"
+  domain <- case filter (not . Text.null) (map Text.strip listed) of
+    listedFirst : _ -> pure listedFirst
+    [] -> ioError (userError "The context lists no content domain in NAGARE_CONTENT_DOMAINS")
+  shomei <- required "HANMOTO_NAGARE_SHOMEI_URL"
+  issuer <- lookupEnv "HANMOTO_NAGARE_SHOMEI_ISSUER"
+  settings <-
+    Settings
+      <$> required "HANMOTO_NAGARE_IMAGE"
+      <*> required "HANMOTO_NAGARE_TAG"
+      <*> optional "HANMOTO_NAGARE_NAMESPACE" "personal"
+      <*> required "HANMOTO_NAGARE_VIEWER_HOST"
+      <*> required "HANMOTO_NAGARE_SHARE_HOST"
+      <*> pure domain
+      <*> pure shomei
+      <*> pure (fromMaybe shomei (Text.pack <$> issuer))
+      <*> optional "HANMOTO_NAGARE_SHOMEI_AUDIENCE" "hanmoto"
+      <*> optional "HANMOTO_NAGARE_SHOMEI_CLIENT_ID" "hanmoto"
+      <*> optional "HANMOTO_NAGARE_AGENT_SCOPE" "hanmoto:publish"
+      <*> required "HANMOTO_NAGARE_EN_URL"
+  either (ioError . userError . Text.unpack) emitApplication (applicationConfig settings)
