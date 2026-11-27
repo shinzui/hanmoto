@@ -61,7 +61,7 @@ Relevant local ADRs: [ADR 001](../adr/001-compose-one-postgresql-migration-plan.
 |---|-------|------|-----------|-----------|--------|
 | 9 | Conform the management API to the fleet HTTP standards | [docs/plans/9-conform-the-management-api-to-the-fleet-http-standards.md](../plans/9-conform-the-management-api-to-the-fleet-http-standards.md) | None | None | Complete |
 | 10 | Catalog publications with Relay pagination and caller capabilities | [docs/plans/10-catalog-publications-with-relay-pagination-and-caller-capabilities.md](../plans/10-catalog-publications-with-relay-pagination-and-caller-capabilities.md) | EP-9 M1, EP-13 M1 | EP-9 | Complete |
-| 11 | List collaborators, share links and labels | [docs/plans/11-list-collaborators-share-links-and-labels.md](../plans/11-list-collaborators-share-links-and-labels.md) | EP-10 M1 | EP-10 | Not Started |
+| 11 | List collaborators, share links and labels | [docs/plans/11-list-collaborators-share-links-and-labels.md](../plans/11-list-collaborators-share-links-and-labels.md) | EP-10 M1 | EP-10 | Complete |
 | 12 | Record and serve publication activity | [docs/plans/12-record-and-serve-publication-activity.md](../plans/12-record-and-serve-publication-activity.md) | EP-10 M1 | EP-11 | Not Started |
 | 13 | Administer every publication through an inherited En policy | [docs/plans/13-administer-every-publication-through-an-inherited-en-policy.md](../plans/13-administer-every-publication-through-an-inherited-en-policy.md) | M1: none. M2: EP-10. M3: EP-12 | EP-11 | In Progress |
 | 14 | Publish the interface developer guide and prove user and administrator workflows | [docs/plans/14-publish-the-interface-developer-guide-and-prove-user-and-administrator-workflows.md](../plans/14-publish-the-interface-developer-guide-and-prove-user-and-administrator-workflows.md) | EP-9, EP-10, EP-11, EP-12, EP-13 | None | Not Started |
@@ -118,7 +118,7 @@ These cross-plan decisions should become ADRs. EP-9 owns "Speak one problem dial
 
 ## Progress
 
-EP-9 is complete. The shared problem contract, generated OpenAPI, and standalone CORS perimeter passed acceptance. EP-13 M1 passed against En commit `001c2014baaaae172cb1dac7cad842aa8c23307f`, including startup repair in the disposable stack. EP-10 is complete. The catalog upgrade, Relay walks, 105-revision CLI output and real-provider capability checks passed. The owned filter uses En’s direct ownership permission after EP-13 M1. EP-13 remains in progress for the administrator reads and audit.
+EP-9 is complete. The shared problem contract, generated OpenAPI, and standalone CORS perimeter passed acceptance. EP-13 M1 passed against En commit `001c2014baaaae172cb1dac7cad842aa8c23307f`, including startup repair in the disposable stack. EP-10 is complete. The catalog upgrade, Relay walks, 105-revision CLI output and real-provider capability checks passed. The owned filter uses En’s direct ownership permission after EP-13 M1. EP-13 remains in progress for the administrator reads and audit. EP-11 is complete. The collaborator, share and label pages passed their conformance and live recipe checks. EP-12 is next.
 
 
 ## Surprises & Discoveries

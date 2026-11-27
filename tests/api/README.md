@@ -20,3 +20,8 @@ hurl-workbench --workspace hurl-workbench.dhall test recipe publications \
   --allow-mutating --variable base_url=http://127.0.0.1:8080 \
   --variable publication_id=<fresh-publication-id>
 ```
+
+The read-only `collaborators`, `shares` and `labels` recipes take an active
+publication ID as `publication` and a management bearer token through
+`HANMOTO_TEST_MANAGER_TOKEN`. To run them locally, pass the standalone server
+origin as `base_url`.

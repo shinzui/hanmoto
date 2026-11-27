@@ -11,6 +11,12 @@ provenance:
     model: "claude-opus-5-5"
     harness: "claude-code"
     at: 2026-11-27T08:34:08Z
+  revisions:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-27T14:33:43Z
+      mode: "implement"
+      note: "Implement and validate collaborator, share-link and label pages"
 ---
 
 # List collaborators, share links and labels
@@ -34,9 +40,9 @@ All three are Relay connections: a JSON object with `edges` (each holding a `nod
 
 ## Progress
 
-- [ ] M1. A manager can page through the holders of each role on a publication with `GET /v1/publications/{publication}/roles/{role}`, read from En. The in-process management test passes, the real-En acceptance walk proves completeness forward and backward, and guest and policy tuples never appear.
-- [ ] M2. A manager can page through a publication's share links, newest first, with an optional status filter, through `GET /v1/publications/{publication}/shares`. The migration that adds creation and revocation times is applied, and the Relay conformance test passes over PostgreSQL rows with duplicate creation times.
-- [ ] M3. A viewer can page through a publication's labels in name order with `GET /v1/publications/{publication}/labels`, and the Relay conformance test passes. The OpenAPI artifact, Hurl fragments and ADR for this plan are committed.
+- [x] 2026-11-27, M1. The management fixture walked 25 viewers plus a team in both directions and exercised denial and revocation. Real En passed conformance at page sizes 1, 7 and 20 with 45 viewers, a team and separate guest relationships.
+- [x] 2026-11-27, M2. PostgreSQL pagination crossed tied share activation times, filtered active, expired and revoked rows, and excluded pending rows. The live share Hurl recipe checked the Relay error and public response shape.
+- [x] 2026-11-27, M3. PostgreSQL label paging passed in name order with withdrawn revisions excluded. OpenAPI conformance and regeneration checks passed. The collaborator, share and label Hurl recipes passed against real Shomei and En.
 
 
 ## Surprises & Discoveries
@@ -45,6 +51,8 @@ On 2026-11-27, plan research found that En's `POST /v1/relationships/query` filt
 
 The same research found that `hanmoto.share_links` (created by `hanmoto-migrations/migrations/application/0006-guest-shares.sql`) has no creation or revocation timestamp. Both are recorded only in `hanmoto.share_facts.recorded_at`, so this plan adds the columns.
 
+
+An erased publication can contain a revoked share reservation that never activated. The migration preserves its missing creation time and the listing requires an activation time. For previously activated links erased without a revocation fact, the migration uses the publication’s erasure timestamp when available and otherwise uses the retained expiry.
 
 ## Decision Log
 
@@ -67,7 +75,7 @@ The same research found that `hanmoto.share_links` (created by `hanmoto-migratio
 
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+Management clients can load the three related resource panels through Relay pages. Role listing delegates cursors to En, share listing excludes link credentials, and labels point only to available revisions. [ADR 012](../adr/012-list-role-holders-from-en-with-delegated-pagination.md) records these decisions.
 
 
 ## Context and Orientation

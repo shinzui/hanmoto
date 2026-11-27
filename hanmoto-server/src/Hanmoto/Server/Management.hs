@@ -186,6 +186,27 @@ publicationServer settings raw =
           publication <- parsePublication raw
           original <- liftEither (const malformedSelector) body
           resolveDiscussionPassage environment caller publication reference original,
+      listRoles = \role bearer proof page ->
+        pageRead Auth.Manage bearer proof $ \environment publication -> do
+          requested <- either (const (throwError Hidden)) pure role
+          let relation = case requested of
+                OwnerRole -> Auth.Owner
+                ManagerRole -> Auth.Manager
+                EditorRole -> Auth.Editor
+                CommenterRole -> Auth.Commenter
+                ViewerRole -> Auth.Viewer
+          fmap (fmap (fmap (roleAssignment requested))) $
+            provider (environment.authority.readRoles publication relation page),
+      listShares = \bearer proof page status ->
+        pageRead Auth.ShareInternal bearer proof $ \environment publication ->
+          case parseFilter "status" status of
+            Left rejected -> pure (Left rejected)
+            Right parsed -> do
+              now <- liftIO getCurrentTime
+              readPage environment page id (Shares.listShares (KindID.toText publication) now (fromMaybe AnyShareStatus parsed) page),
+      listLabels = \bearer proof page ->
+        pageRead Auth.View bearer proof $ \environment publication ->
+          readPage environment page (\row -> LabelView row.label row.revision row.sequence) (Catalog.readLabelPage publication page),
       createShare = \bearer proof rawKey request ->
         route settings bearer proof $ \environment caller -> do
           publication <- parsePublication raw
@@ -241,6 +262,15 @@ publicationServer settings raw =
         publication <- parsePublication raw
         authorize environment False caller permission (Auth.ExistingPublication publication)
         query environment caller publication
+
+    pageRead :: Auth.Permission -> Maybe Text -> Maybe Text -> (Management -> PublicationId -> Operation (Either RelayPageError (Connection a))) -> Handler (PageOutcome a)
+    pageRead permission bearer proof query =
+      routePage settings bearer proof $ \environment caller -> do
+        publication <- parsePublication raw
+        authorize environment False caller permission (Auth.ExistingPublication publication)
+        (state, _) <- publicationState environment publication
+        unless (state.status == Domain.Active) (throwError Hidden)
+        query environment publication
 
     revisionRoute selector bearer proof =
       route settings bearer proof $ \environment caller -> do
@@ -666,6 +696,14 @@ withRoleFence environment publication operation = ExceptT $ do
 digestIntent :: (ToJSON a) => PublicationId -> Domain.CommandActor -> Domain.OperationKey -> a -> Text
 digestIntent publication author key request =
   Manifest.digestText (Manifest.hashBytes (encode (KindID.toText publication, author, Domain.operationKeyText key, request)))
+
+roleAssignment :: RoleName -> Auth.Subject -> RoleAssignment
+roleAssignment role subject = RoleAssignment (subjectText subject) kind role
+  where
+    kind = case subject of
+      Auth.PersonSubject _ -> PersonKind
+      Auth.AgentSubject _ -> AgentKind
+      Auth.TeamMembers _ -> TeamKind
 
 listPublications ::
   Management ->

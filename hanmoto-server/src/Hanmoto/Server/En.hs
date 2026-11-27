@@ -2,18 +2,23 @@ module Hanmoto.Server.En (bindEn, bindStandaloneEn) where
 
 import Control.Monad (forM_, unless)
 import Control.Monad.Except (ExceptT (..), catchError, runExceptT, throwError)
-import Data.Aeson (Value, encode, object, withObject, (.:), (.=))
+import Data.Aeson (FromJSON (..), Value, encode, object, withObject, (.:), (.=))
 import Data.Aeson.Types (Pair, Parser, parseEither)
 import Data.ByteString (ByteString)
+import Data.ByteString.Char8 qualified as Bytes
 import Data.KindID qualified as KindID
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding (encodeUtf8)
 import Hanmoto.Publication.Identity (PublicationId)
 import Hanmoto.Server.Authority
-import Hanmoto.Server.ProviderHttp (postProvider)
+import Hanmoto.Server.ProviderHttp (postProvider, queryProvider)
 import Hanmoto.Server.Shomei (Session (..))
 import Network.HTTP.Client qualified as Http
+import Network.HTTP.Types (renderQuery)
+import Relay.Pagination (Connection, Direction (..), PageRequest (..), cursorToText)
+import Relay.Pagination.Servant (RelayPageError)
 
 -- The configured request targets a private En v1 endpoint. A caller's
 -- Shomei credential never travels to En. Identity and subject resolution
@@ -33,6 +38,8 @@ bindEn manager endpoint authority =
           writeTuples
             ([tuple publication subject relation | PutRelation subject relation <- changes] <> [policyTuple publication | LinkPolicy <- changes])
             [tuple publication subject relation | RemoveRelation subject relation <- changes],
+      readRoles = \publication relation ->
+        relationshipPage manager endpoint "publication" (KindID.toText publication) (relationName relation) (readSubject "member"),
       linkPolicies = \publications ->
         runExceptT (mapM_ (\batch -> writeTuples (map policyTuple batch) []) (policyBatches publications)),
       checkShare = \publication share -> runExceptT $ do
@@ -189,6 +196,52 @@ enPost :: Http.Manager -> Http.Request -> ByteString -> [Pair] -> (Value -> Pars
 enPost manager endpoint route fields decode = ExceptT $ do
   result <- postProvider manager endpoint route "application/json" (Http.RequestBodyLBS (encode (object fields)))
   pure (result >>= either (const (Left AuthorityUnavailable)) Right . parseEither decode)
+
+relationshipPage ::
+  Http.Manager ->
+  Http.Request ->
+  Text ->
+  Text ->
+  Text ->
+  (Value -> Parser Subject) ->
+  PageRequest ->
+  IO (Either AuthorityFailure (Either RelayPageError (Connection Subject)))
+relationshipPage manager endpoint objectType objectId relation decodeSubject page = runExceptT $ do
+  reply <- ExceptT (queryProvider manager endpoint "/v1/relationships/query" query (Http.RequestBodyLBS (encode payload)))
+  either (pure . Left) (fmap Right . either (const (throwError AuthorityUnavailable)) pure . parseEither parsePage) reply
+  where
+    (sizeName, cursorName) = case page.direction of
+      Forward -> ("first", "after")
+      Backward -> ("last", "before")
+    query =
+      renderQuery True $
+        (sizeName, Just (Bytes.pack (show page.pageSize)))
+          : [(cursorName, Just (encodeUtf8 (cursorToText value))) | Just value <- [page.cursor]]
+    payload =
+      object
+        [ "consistency" .= object ["mode" .= ("fullyConsistent" :: Text)],
+          "filter" .= object ["objectType" .= objectType, "objectId" .= objectId, "relation" .= relation]
+        ]
+    parsePage value = parseJSON @(Connection Value) value >>= traverse (withObject "En relationship" parseTuple)
+    parseTuple tupleValue = do
+      storedRelation <- tupleValue .: "relation"
+      storedObject <- tupleValue .: "object"
+      unless (storedRelation == relation && storedObject == objectRef objectType objectId) (fail "Unexpected En relationship scope")
+      tupleValue .: "subject" >>= decodeSubject
+
+readSubject :: Text -> Value -> Parser Subject
+readSubject teamRelation = withObject "En relationship subject" $ \subject -> do
+  kind <- subject .: "kind"
+  objectType <- subject .: "objectType"
+  identifier <- subject .: "objectId"
+  case (kind :: Text, objectType :: Text) of
+    ("id", "person") -> pure (PersonSubject identifier)
+    ("id", "agent") -> pure (AgentSubject identifier)
+    ("set", "team") -> do
+      relation <- subject .: "relation"
+      unless (relation == teamRelation) (fail "Unexpected team subject relation")
+      pure (TeamMembers identifier)
+    _ -> fail "Unexpected En relationship subject"
 
 resourceRef :: Resource -> Value
 resourceRef = \case

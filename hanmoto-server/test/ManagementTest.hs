@@ -1,10 +1,13 @@
 module Main (main) where
 
 import CliAcceptance (exerciseCli)
+import Control.Monad (forM_)
 import Data.ByteString qualified as Bytes
 import Data.ByteString.Lazy qualified as Lazy
 import Data.IORef (atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.KindID qualified as KindID
+import Data.List (sort, sortOn)
+import Data.List.NonEmpty (NonEmpty (..))
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -25,14 +28,16 @@ import Hanmoto.Publication.Storage.Publish (Publisher (..))
 import Hanmoto.Publication.Store (rebuildPublicationProjection)
 import Hanmoto.Server.App (mkAppWithManagement)
 import Hanmoto.Server.Authority qualified as Auth
-import Hanmoto.Server.Management (AssociationLookup (..), Management (..), ViewGrantConfig (..))
+import Hanmoto.Server.Management (AssociationLookup (..), Management (..), ViewGrantConfig (..), subjectText)
 import Hanmoto.Session.Api qualified as Session
 import Hasql.Connection.Settings qualified as Settings
 import Keiro.Test.Postgres (StoreRunner (..), withFreshResourceStoresSameDatabaseWithConnection)
 import Network.HTTP.Client (defaultManagerSettings, newManager)
 import Network.Wai.Handler.Warp (testWithApplication)
-import Relay.Pagination (Connection (..), Edge (..), PageInfo (..))
-import Relay.Pagination.Servant (forwardPage, noPageArgs)
+import Relay.Pagination (Connection (..), Direction (..), Edge (..), PageInfo (..), PageRequest (..))
+import Relay.Pagination.Conformance (checkConformance, conformancePassed, defaultConformanceConfig, renderConformanceReport)
+import Relay.Pagination.Hasql (KeyColumn (..), SortDirection (..), SortSpec (..), mintCursor, mkConnection, textKey)
+import Relay.Pagination.Servant (backwardPage, forwardPage, noPageArgs)
 import Servant.Client (BaseUrl (..), ClientM, Scheme (..), mkClientEnv, runClientM)
 import Servant.Health (ProbeVerdict (..))
 import Servant.Types.SourceT (source)
@@ -129,11 +134,15 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                       "operator" -> Right (Auth.AgentSubject identifier)
                       "owner" -> Right (Auth.PersonSubject identifier)
                       "member" -> Right (Auth.PersonSubject identifier)
+                      value | "viewer-fixture-" `Text.isPrefixOf` value -> Right (Auth.PersonSubject value)
                       _ -> Left Auth.Denied,
                     changeRelations = \publication _ changes -> do
                       atomicModifyIORef' roles (\current -> (Map.alter (Just . applyChanges changes . maybe [] id) publication current, ()))
                       interrupted <- readIORef failProvision
                       pure (if interrupted then Left Auth.AuthorityUnavailable else Right ()),
+                    readRoles = \target relation page -> do
+                      available <- Map.findWithDefault [] target <$> readIORef roles
+                      pure (Right (Right (rolePage page [subject | (subject, role) <- available, role == relation]))),
                     linkPolicies = Auth.unavailableAuthority.linkPolicies,
                     checkShare = Auth.unavailableAuthority.checkShare,
                     changeShare = Auth.unavailableAuthority.changeShare
@@ -209,6 +218,32 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
             invisible.edges @?= []
             call (api.detail member Nothing) >>= assertProblem "permission_denied"
             _ <- call (api.restore owner Nothing (Just "test-restore")) >>= success
+
+            let viewers = ["viewer-fixture-" <> Text.pack (show index) | index <- [1 :: Int .. 25]]
+                viewerList who page = call (api.listRoles ViewerRole who Nothing page)
+            forM_ viewers $ \viewer ->
+              call (api.setRole owner Nothing (Just ("grant:" <> viewer)) (RoleRequest viewer Viewer True)) >>= success
+            let fetch request =
+                  let page = case request.direction of
+                        Forward -> forwardPage request.pageSize request.cursor
+                        Backward -> backwardPage request.pageSize request.cursor
+                   in fmap (.subject) <$> (viewerList owner page >>= pageSuccess)
+            report <- checkConformance (defaultConformanceConfig 10) id fetch (sort ("team" : viewers))
+            assertBool (Text.unpack (renderConformanceReport report)) (conformancePassed report)
+            ownerPage <- call (api.listRoles OwnerRole owner Nothing noPageArgs) >>= pageSuccess
+            map (.node) ownerPage.edges @?= [RoleAssignment "owner" PersonKind OwnerRole]
+            viewerList member noPageArgs >>= \case
+              PageForbidden problem -> problem.code @?= "permission_denied"
+              _ -> assertFailure "Expected role listing denial"
+            viewerList Nothing noPageArgs >>= \case
+              PageUnauthenticated problem -> problem.code @?= "invalid_credentials"
+              _ -> assertFailure "Expected bearer challenge on role listing"
+            case viewers of
+              viewer : _ -> do
+                _ <- call (api.setRole owner Nothing (Just "remove-viewer") (RoleRequest viewer Viewer False)) >>= success
+                remaining <- viewerList owner (forwardPage 100 Nothing) >>= pageSuccess
+                assertBool "listed subject can be revoked" (viewer `notElem` map (\edge -> edge.node.subject) remaining.edges)
+              [] -> assertFailure "Missing viewer fixture"
 
             first <- publishPage (Just "first") (encodeUtf8 "<p>🧭 <span hidden>secret</span>Serving   HTML tail</p>") (Just (CurrentPrecondition Nothing))
             second <- publishPage (Just "second") "<p>Two Serving HTML end</p>" (Just (CurrentPrecondition (Just first.revision)))
@@ -349,6 +384,14 @@ assertProblem expected = \case
   LimitExceeded problem -> problem.code @?= expected
   InternalFault problem -> problem.code @?= expected
   Unavailable problem -> problem.code @?= expected
+
+rolePage :: PageRequest -> [Auth.Subject] -> Connection Auth.Subject
+rolePage request subjects = mkConnection roleSort request (take (request.pageSize + 1) remaining)
+  where
+    roleSort = SortSpec (KeyColumn "subject" Asc subjectText textKey :| [])
+    canonical = sortOn subjectText subjects
+    ordered = case request.direction of Forward -> canonical; Backward -> reverse canonical
+    remaining = maybe ordered (\cursor -> drop 1 (dropWhile ((/= cursor) . mintCursor roleSort) ordered)) request.cursor
 
 pageSuccess :: PageOutcome a -> IO (Connection a)
 pageSuccess (PageOk value) = pure value

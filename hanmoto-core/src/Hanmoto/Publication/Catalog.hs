@@ -4,16 +4,17 @@ module Hanmoto.Publication.Catalog
   ( CatalogRow (..),
     CatalogFilter (..),
     RevisionRow (..),
+    LabelRow (..),
     listCatalog,
     readCatalogRow,
     listRevisions,
+    readLabelPage,
     writeCatalog,
     writeRevision,
     removeRevisions,
   )
 where
 
-import Data.Foldable (foldl')
 import Data.Int (Int64)
 import Data.KindID qualified as KindID
 import Data.List.NonEmpty (NonEmpty (..))
@@ -63,6 +64,30 @@ data RevisionRow = RevisionRow
     withdrawnAt :: !(Maybe UTCTime),
     message :: !(Maybe Text)
   }
+
+data LabelRow = LabelRow
+  { label :: !Text,
+    revision :: !Text,
+    sequence :: !Int64
+  }
+
+readLabelPage :: (Store :> es) => PublicationId -> PageRequest -> Either CursorError (Eff es (Connection LabelRow))
+readLabelPage publication page =
+  runTransaction . Tx.statement () <$> paginate sortSpec page base decoder
+  where
+    sortSpec = SortSpec (KeyColumn "label_name" Asc (.label) textKey :| [])
+    base =
+      """
+      SELECT l.label_name, r.revision_id, r.sequence
+      FROM hanmoto.label_names l
+      JOIN hanmoto.publication_state p USING (publication_id)
+      JOIN hanmoto.publication_revisions r
+        ON r.publication_id = p.publication_id AND r.revision_id = p.state->'labels'->>l.label_id
+      WHERE r.withdrawn_at IS NULL AND l.publication_id =
+      """
+        <> " "
+        <> Snippet.param (KindID.toText publication)
+    decoder = LabelRow <$> column Dec.text <*> column Dec.text <*> column Dec.int8
 
 listCatalog :: (Store :> es) => CatalogFilter -> PageRequest -> Either CursorError (Eff es (Connection CatalogRow))
 listCatalog filters page =

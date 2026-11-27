@@ -5,13 +5,17 @@ import Data.Aeson (Value, eitherDecode, encode, object, withObject, (.:), (.=))
 import Data.Aeson.Types (parseEither)
 import Data.ByteString.Char8 qualified as Bytes
 import Data.KindID qualified as KindID
+import Data.List (sort)
 import Data.Set qualified as Set
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Hanmoto.Server.Authority qualified as Auth
 import Hanmoto.Server.En (bindEn)
 import Network.HTTP.Client qualified as Http
 import Network.HTTP.Types (status200)
-import Test.Tasty.HUnit ((@?=))
+import Relay.Pagination (Connection (..), Direction (..), Edge (..), PageRequest (..))
+import Relay.Pagination.Conformance (checkConformance, conformancePassed, defaultConformanceConfig, renderConformanceReport)
+import Test.Tasty.HUnit (assertBool, assertFailure, (@?=))
 
 -- Run only against a dedicated En deployment with the Hanmoto schema loaded.
 exerciseEn :: String -> String -> IO ()
@@ -40,6 +44,7 @@ exerciseEn url key = do
       tuple :: Value -> Text -> Value -> Value
       tuple target relation principal = object ["object" .= target, "relation" .= relation, "subject" .= principal]
       adminTeam = object ["kind" .= ("set" :: Text), "objectType" .= ("team" :: Text), "objectId" .= ("readers" :: Text), "relation" .= ("administrator_member" :: Text)]
+      viewers = ["viewer-" <> Text.pack (show index) | index <- [1 :: Int .. 45]]
       seed =
         [ tuple (ref "publication_policy" "hanmoto") "creator" (subject "agent" "operator"),
           tuple (ref "publication_policy" "hanmoto") "administrator" (subject "person" "administrator"),
@@ -49,6 +54,8 @@ exerciseEn url key = do
           tuple (ref "team" "readers") "member" (subject "agent" "operator")
         ]
           <> [tuple (ref "publication" (KindID.toText pub)) "viewer" (subject "person" "reader") | pub <- otherPublications]
+          <> [tuple (ref "publication" (KindID.toText publication)) "viewer" (subject "person" viewer) | viewer <- viewers]
+          <> [tuple (ref "publication" (KindID.toText publication)) "guest" (subject "share_link" guest) | guest <- ["guest-1", "guest-2"]]
       post path body =
         endpoint
           { Http.method = "POST",
@@ -98,6 +105,16 @@ exerciseEn url key = do
   authority.check (user reader) Auth.View resource >>= (@?= Right ())
   authority.check (user reader) Auth.ViewHistory resource >>= (@?= Left Auth.Denied)
   authority.lookup (user reader) Auth.View >>= (@?= Right (Set.fromList (publication : otherPublications)))
+  let fetch page =
+        authority.readRoles publication Auth.Viewer page >>= \case
+          Right (Right connection) -> pure connection
+          failure -> assertFailure (show failure)
+      request = PageRequest {direction = Forward, pageSize = 100, cursor = Nothing}
+  canonical <- map (.node) . (.edges) <$> fetch request
+  sort canonical @?= sort (Auth.TeamMembers "readers" : map Auth.PersonSubject viewers)
+  forM_ [1, 7, 20] $ \size -> do
+    report <- checkConformance (defaultConformanceConfig size) id fetch canonical
+    assertBool (Text.unpack (renderConformanceReport report)) (conformancePassed report)
   authority.changeRelations publication "transfer" transfer >>= (@?= Right ())
   authority.changeRelations publication "transfer" transfer >>= (@?= Right ())
   authority.check (user owner) Auth.Erase resource >>= (@?= Left Auth.Denied)

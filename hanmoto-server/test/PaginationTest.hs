@@ -7,12 +7,12 @@ import Data.Aeson (Value, eitherDecode, object, toJSON, (.=))
 import Data.ByteString.Lazy.Char8 qualified as Lazy
 import Data.Int (Int64)
 import Data.KindID qualified as KindID
-import Data.List (sort)
+import Data.List (sort, sortOn)
 import Data.Ord (Down (..))
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Time (UTCTime, addUTCTime)
+import Data.Time (UTCTime, addUTCTime, getCurrentTime)
 import Hanmoto.Api (ServiceApi (..))
 import Hanmoto.Api.Page (PageOutcome (..))
 import Hanmoto.Api.Publication
@@ -88,6 +88,34 @@ main =
               | (sequenceNumber, revision) <- zip ([1 ..] :: [Int64]) revisions
               ]
         must (runStore (runTransaction (Tx.statement (toJSON historyRows) seedRevisions)))
+        now <- getCurrentTime
+        let shareRows =
+              [ (index, "share-" <> Text.pack (show index), stamp index, shareStatus index)
+              | index <- [1 :: Int .. 36]
+              ]
+            shareStatus index = case index `mod` 3 of
+              0 -> ShareLinkActive
+              1 -> ShareLinkExpired
+              _ -> ShareLinkRevoked
+            shareValues =
+              [ object
+                  [ "id" .= identifier,
+                    "publication" .= KindID.toText history,
+                    "created" .= Just created,
+                    "expires" .= addUTCTime (if status == ShareLinkExpired then -60 else 3600) now,
+                    "status" .= (if status == ShareLinkRevoked then "revoked" else "active" :: Text)
+                  ]
+              | (_, identifier, created, status) <- shareRows
+              ]
+                <> [object ["id" .= ("pending" :: Text), "publication" .= KindID.toText history, "expires" .= now, "status" .= ("pending" :: Text)]]
+            labels =
+              [ (index, "label-" <> Text.pack (show index), KindID.toText revision)
+              | (index, revision) <- zip ([1 .. 36] :: [Int]) revisions
+              ]
+            labelValues =
+              [object ["name" .= name, "revision" .= revision] | (_, name, revision) <- labels]
+        must (runStore (runTransaction (Tx.statement (toJSON shareValues) seedShares)))
+        must (runStore (runTransaction (Tx.statement (object ["publication" .= KindID.toText history, "labels" .= labelValues]) seedLabels)))
         testWithApplication (mkAppWithManagement settings (pure Healthy) (pure Healthy)) $ \port -> do
           manager <- newManager defaultManagerSettings
           let client = mkClientEnv manager (BaseUrl Http "127.0.0.1" port "")
@@ -98,6 +126,11 @@ main =
                   >>= pageSuccess
               order (identifier, updated, _) = (Down updated, KindID.toText identifier)
               actual row = (Down row.updatedAt, row.publication)
+              api = publicationClient (KindID.toText history)
+              shares page status = must (runClientM (api.listShares token Nothing page status) client) >>= pageSuccess
+              labelPage page = must (runClientM (api.listLabels token Nothing page) client) >>= pageSuccess
+              shareOrder (_, identifier, created, _) = (Down created, identifier)
+              shareKey row = (Down row.createdAt, row.share)
               allSequences = [105, 104 .. 1]
           defaultMain $
             testGroup
@@ -130,6 +163,27 @@ main =
                   Down
                   (\request -> fmap (.sequence) <$> historyClient (Just False) request)
                   (pure (filter ((/= 0) . (`mod` 4)) allSequences)),
+                testConformance
+                  "share links walk tied activation times"
+                  (defaultConformanceConfig 7)
+                  id
+                  (\request -> fmap shareKey <$> shares (clientPage request) Nothing)
+                  (pure (sort (map shareOrder shareRows))),
+                testCase "share lifecycle filters exclude pending links" $
+                  mapM_
+                    ( \status -> do
+                        response <- shares (forwardPage 100 Nothing) (Just (FilterShareStatus status))
+                        let expected = sortOn shareOrder [row | row@(_, _, _, value) <- shareRows, value == status]
+                        map (\edge -> (edge.node.share, edge.node.status)) response.edges
+                          @?= [(identifier, status) | (_, identifier, _, _) <- expected]
+                    )
+                    [ShareLinkActive, ShareLinkExpired, ShareLinkRevoked],
+                testConformance
+                  "labels page in name order and hide withdrawn revisions"
+                  (defaultConformanceConfig 7)
+                  id
+                  (\request -> fmap (.label) <$> labelPage (clientPage request))
+                  (pure (sort [name | (index, name, _) <- labels, index `mod` 4 /= 0])),
                 testCase "CLI writes all revision pages as one array" $
                   assertCliHistory port history allSequences
               ]
@@ -166,6 +220,37 @@ seedRevisions =
        (publication_id, sequence, revision_id, digest, author, published_at, withdrawn_at)
     SELECT publication, sequence, id, 'digest', 'fixture', published, withdrawn
     FROM jsonb_to_recordset($1) AS sample(publication text, sequence bigint, id text, published timestamptz, withdrawn timestamptz)
+    """
+    (Enc.param (Enc.nonNullable Enc.jsonb))
+    Dec.noResult
+
+seedShares :: Statement Value ()
+seedShares =
+  preparable
+    """
+    INSERT INTO hanmoto.share_links
+       (share_id, publication_id, creator, operation_key, request_digest, audience,
+        expires_at, status, created_at)
+    SELECT id, publication, 'fixture', id, 'request', 'Internal', expires, status, created
+    FROM jsonb_to_recordset($1) AS sample(id text, publication text, expires timestamptz, status text, created timestamptz)
+    """
+    (Enc.param (Enc.nonNullable Enc.jsonb))
+    Dec.noResult
+
+seedLabels :: Statement Value ()
+seedLabels =
+  preparable
+    """
+    WITH labels AS (
+      SELECT name, revision FROM jsonb_to_recordset($1->'labels') AS input(name text, revision text)
+    ), inserted AS (
+      INSERT INTO hanmoto.label_names (publication_id, label_name, label_id)
+      SELECT $1->>'publication', name, name FROM labels
+    )
+    UPDATE hanmoto.publication_state SET state = jsonb_set(state, '{labels}', (
+      SELECT jsonb_object_agg(name, revision) FROM labels
+    ))
+    WHERE publication_id = $1->>'publication'
     """
     (Enc.param (Enc.nonNullable Enc.jsonb))
     Dec.noResult

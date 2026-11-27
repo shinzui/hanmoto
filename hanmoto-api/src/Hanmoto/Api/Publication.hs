@@ -40,10 +40,10 @@ module Hanmoto.Api.Publication
     PassageResolution (..),
     PassageState (..),
     PassageVia (..),
-    ShareAudience (..),
     ShareDraft (..),
     ShareCreated (..),
     ShareRevoked (..),
+    module Hanmoto.Api.Publication.Access,
   )
 where
 
@@ -58,9 +58,10 @@ import Data.Time (UTCTime)
 import Data.Word (Word64)
 import GHC.Generics (Generic)
 import Hanmoto.Api.Page (Paged)
+import Hanmoto.Api.Publication.Access
 import Hanmoto.Api.Result (Outcome, ProblemJson, Responses)
 import Relay.Pagination.Servant (RelayPage)
-import Servant.API (Capture, Header, JSON, Lenient, MimeRender (..), MimeUnrender (..), NamedRoutes, NoFraming, OctetStream, Optional, QueryParam, QueryParam', ReqBody, ReqBody', Required, SourceIO, StdMethod (..), StreamBody, Strict, (:-), (:>))
+import Servant.API (Capture, Capture', Header, JSON, Lenient, MimeRender (..), MimeUnrender (..), NamedRoutes, NoFraming, OctetStream, Optional, QueryParam, QueryParam', ReqBody, ReqBody', Required, SourceIO, StdMethod (..), StreamBody, Strict, (:-), (:>))
 import Servant.API.MultiVerb (MultiVerb)
 import Web.HttpApiData (FromHttpApiData (..), ToHttpApiData (..))
 
@@ -101,6 +102,9 @@ data PublicationRoutes mode = PublicationRoutes
     discussionSource :: mode :- "discussion-source" :> Credentials (DiscussionRef :> QueryParam "revisionNumber" Int64 :> QueryParam "manifestDigest" Text :> Reply 'GET "Authorized discussion source" DiscussionSource),
     validatePassage :: mode :- "discussion-source" :> "validate-passage" :> Credentials (DiscussionRef :> ReqBody' '[Required, Lenient] '[JSON] PassageCapture :> Reply 'POST "Passage verified on the captured revision" ValidatedPassage),
     resolvePassage :: mode :- "discussion-source" :> "resolve-passage" :> Credentials (DiscussionRef :> ReqBody' '[Required, Lenient] '[JSON] ValidatedPassage :> Reply 'POST "Saved passage located on the current revision" PassageResolution),
+    listRoles :: mode :- "roles" :> Capture' '[Lenient] "role" RoleName :> Credentials (RelayPage 20 100 :> Paged 'GET "Holders of a role" RoleAssignment),
+    listShares :: mode :- "shares" :> Credentials (RelayPage 20 100 :> QueryParam' '[Optional, Lenient] "status" ShareStatusFilter :> Paged 'GET "Share links" ShareView),
+    listLabels :: mode :- "labels" :> Credentials (RelayPage 20 100 :> Paged 'GET "Revision labels" LabelView),
     createShare :: mode :- "shares" :> Retriable (ReqBody '[JSON] ShareDraft :> Reply 'POST "Share created" ShareCreated),
     revokeShare :: mode :- "shares" :> Capture "share" Text :> Credentials (Reply 'DELETE "Share revoked" ShareRevoked),
     labelled :: mode :- "labels" :> Capture "label" Text :> Credentials (Reply 'GET "Labelled revision" RevisionView),
@@ -458,10 +462,6 @@ data ViewGrant = ViewGrant
     expiresAt :: !UTCTime
   }
   deriving stock (Eq, Generic)
-  deriving anyclass (FromJSON, ToJSON, ToSchema)
-
-data ShareAudience = Internal | External
-  deriving stock (Eq, Show, Generic)
   deriving anyclass (FromJSON, ToJSON, ToSchema)
 
 data ShareDraft = ShareDraft

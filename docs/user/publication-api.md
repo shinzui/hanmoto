@@ -17,6 +17,11 @@ The management API accepts a Shomei access token in the Authorization bearer hea
 
 A publication ID identifies the collection of revisions. A revision ID and its sequence identify a single immutable revision. The manifest digest identifies the authored entry and assets. The viewer link for a revision points to the viewer shell, which requests a short-lived grant for the isolated content origin.
 
+On an active publication, managers can page role holders at `/roles/{role}`
+and share links at `/shares`. The share listing includes lifecycle status and
+never repeats the guest URL. Viewers can page labels at `/labels` in name order.
+These three paths are relative to `/v1/publications/{publication}`.
+
 ## Discussion sources
 
 The discussion-source routes are relative to `/v1/publications/{publication}`. Each requires an authorized reader and a `canonicalRef` query parameter that matches the trusted publication association.

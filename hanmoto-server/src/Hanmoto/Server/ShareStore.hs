@@ -8,20 +8,26 @@ module Hanmoto.Server.ShareStore
     revokeShare,
     lookupShare,
     activeFollowCount,
+    listShares,
   )
 where
 
 import Data.Aeson (Value, object, (.=))
 import Data.Int (Int64)
+import Data.List.NonEmpty (NonEmpty (..))
 import Data.Text (Text)
 import Data.Time (UTCTime)
 import Effectful (Eff, (:>))
+import Hanmoto.Api.Publication.Access qualified as Api
 import Hasql.Decoders qualified as Dec
+import Hasql.DynamicStatements.Snippet qualified as Snippet
 import Hasql.Encoders qualified as Enc
 import Hasql.Statement (Statement, preparable)
 import Hasql.Transaction qualified as Tx
 import Kiroku.Store.Effect (Store)
 import Kiroku.Store.Transaction (runTransaction)
+import Relay.Pagination (Connection, CursorError, PageRequest)
+import Relay.Pagination.Hasql (KeyColumn (..), SortDirection (..), SortSpec (..), paginate, textKey, timestamptzKey)
 
 data ShareStatus = Pending | Active | Revoked
   deriving stock (Eq)
@@ -70,7 +76,7 @@ activateShare identifier instant =
     (object ["share" .= identifier, "now" .= instant])
     """
     WITH activated AS (
-      UPDATE hanmoto.share_links SET status = 'active'
+      UPDATE hanmoto.share_links SET status = 'active', created_at = ($1->>'now')::timestamptz
       WHERE share_id = ($1->>'share') AND status = 'pending'
       RETURNING *
     )
@@ -86,7 +92,7 @@ revokeShare publication identifier actor instant =
     (object ["pub" .= publication, "share" .= identifier, "actor" .= actor, "now" .= instant])
     """
     WITH revoked AS (
-      UPDATE hanmoto.share_links SET status = 'revoked', token_digest = NULL, note = NULL
+      UPDATE hanmoto.share_links SET status = 'revoked', token_digest = NULL, note = NULL, revoked_at = ($1->>'now')::timestamptz
       WHERE share_id = ($1->>'share') AND publication_id = ($1->>'pub') AND status <> 'revoked'
       RETURNING *
     ), fact AS (
@@ -119,6 +125,54 @@ activeFollowCount publication instant =
       AND revision_id IS NULL AND expires_at > ($1->>'now')::timestamptz
     """
     (Dec.singleRow (column Dec.int8))
+
+listShares :: (Store :> es) => Text -> UTCTime -> Api.ShareStatusFilter -> PageRequest -> Either CursorError (Eff es (Connection Api.ShareView))
+listShares publication instant status page =
+  runTransaction . Tx.statement () <$> paginate sortSpec page base shareViewDecoder
+  where
+    sortSpec = SortSpec (KeyColumn "created_at" Desc (.createdAt) timestamptzKey :| [KeyColumn "share_id" Asc (.share) textKey])
+    base =
+      """
+      SELECT share_id, audience, revision_id, revision_id IS NULL, note, creator,
+             created_at, expires_at, state.effective_status, revoked_at
+      FROM hanmoto.share_links
+      CROSS JOIN LATERAL (
+        SELECT CASE WHEN status = 'revoked' THEN 'revoked' WHEN expires_at >
+      """
+        <> " "
+        <> Snippet.param instant
+        <> " THEN 'active' ELSE 'expired' END AS effective_status) state"
+        <> " WHERE publication_id = "
+        <> Snippet.param publication
+        <> " AND created_at IS NOT NULL AND status <> 'pending'"
+        <> case status of
+          Api.AnyShareStatus -> mempty
+          Api.FilterShareStatus selected -> " AND state.effective_status = " <> Snippet.param (statusName selected)
+    statusName = \case
+      Api.ShareLinkActive -> "active" :: Text
+      Api.ShareLinkExpired -> "expired"
+      Api.ShareLinkRevoked -> "revoked"
+    shareViewDecoder =
+      Api.ShareView
+        <$> column Dec.text
+        <*> column (Dec.refine audienceName Dec.text)
+        <*> Dec.column (Dec.nullable Dec.text)
+        <*> column Dec.bool
+        <*> Dec.column (Dec.nullable Dec.text)
+        <*> column Dec.text
+        <*> column Dec.timestamptz
+        <*> column Dec.timestamptz
+        <*> column (Dec.refine statusValue Dec.text)
+        <*> Dec.column (Dec.nullable Dec.timestamptz)
+    audienceName = \case
+      "Internal" -> Right Api.Internal
+      "External" -> Right Api.External
+      _ -> Left "Unknown share audience"
+    statusValue = \case
+      "active" -> Right Api.ShareLinkActive
+      "expired" -> Right Api.ShareLinkExpired
+      "revoked" -> Right Api.ShareLinkRevoked
+      _ -> Left "Unknown share status"
 
 shareRow :: Dec.Row Share
 shareRow =

@@ -7,6 +7,12 @@ in Schema.Workspace::{
       [ Schema.Parameter::{ name = "base_url", defaultValue = Some "http://127.0.0.1:8080" }
       , Schema.Parameter::{ name = "ui_origin", defaultValue = Some "https://ui.hanmoto.test" }
       , Schema.Parameter::{ name = "publication_id" }
+      , Schema.Parameter::{ name = "publication" }
+      , Schema.Parameter::{
+        , name = "manager_token"
+        , kind = Schema.ParameterKind.Secret
+        , environment = Some "HANMOTO_TEST_MANAGER_TOKEN"
+        }
       , Schema.Parameter::{
         , name = "person_token"
         , kind = Schema.ParameterKind.Secret
@@ -16,16 +22,25 @@ in Schema.Workspace::{
   , fragments =
       [ Schema.Fragment::{ name = "health", path = "tests/api/health.hurl" }
       , Schema.Fragment::{ name = "perimeter", path = "tests/api/perimeter.hurl" }
+      , Schema.Fragment::{ name = "collaborators", path = "tests/api/collaborators.hurl" }
+      , Schema.Fragment::{ name = "shares", path = "tests/api/shares.hurl" }
+      , Schema.Fragment::{ name = "labels", path = "tests/api/labels.hurl" }
       , Schema.Fragment::{ name = "publications", path = "tests/api/publications.hurl" }
       ]
   , workflows =
       [ Schema.Workflow::{ name = "health", fragments = [ "health" ], parameters = [ "base_url" ] }
       , Schema.Workflow::{ name = "perimeter", fragments = [ "perimeter" ], parameters = [ "base_url", "ui_origin" ] }
+      , Schema.Workflow::{ name = "collaborators", fragments = [ "collaborators" ], parameters = [ "base_url", "manager_token", "publication" ] }
+      , Schema.Workflow::{ name = "shares", fragments = [ "shares" ], parameters = [ "base_url", "manager_token", "publication" ] }
+      , Schema.Workflow::{ name = "labels", fragments = [ "labels" ], parameters = [ "base_url", "manager_token", "publication" ] }
       , Schema.Workflow::{ name = "publications", fragments = [ "publications" ], parameters = [ "base_url", "person_token", "publication_id" ] }
       ]
   , recipes =
       [ Schema.Recipe::{ name = "health", workflow = "health", safety = Schema.Safety.ReadOnly }
       , Schema.Recipe::{ name = "perimeter", workflow = "perimeter", safety = Schema.Safety.ReadOnly }
+      , Schema.Recipe::{ name = "collaborators", workflow = "collaborators", safety = Schema.Safety.ReadOnly }
+      , Schema.Recipe::{ name = "shares", workflow = "shares", safety = Schema.Safety.ReadOnly }
+      , Schema.Recipe::{ name = "labels", workflow = "labels", safety = Schema.Safety.ReadOnly }
       , Schema.Recipe::{ name = "publications", workflow = "publications", safety = Schema.Safety.Mutating }
       ]
   , suites =

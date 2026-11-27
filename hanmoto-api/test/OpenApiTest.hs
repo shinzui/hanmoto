@@ -56,6 +56,9 @@ main =
           validate "Problem" (Problems.problem Problems.badRequest "Example")
           validate "PublicationSummary" view
           validate "PublicationDetail" (Publication.PublicationDetail view ["view"])
+          validate "RoleAssignment" (Publication.RoleAssignment "person" Publication.PersonKind Publication.OwnerRole)
+          validate "ShareView" (Publication.ShareView "share_test" Publication.Internal Nothing True Nothing "owner" time time Publication.ShareLinkExpired Nothing)
+          validate "LabelView" (Publication.LabelView "latest" "rev_test" 1)
           validate "SessionView" (SessionView "person" "person" Nothing ["create_publication"])
           validate "MutationResult" (Publication.MutationResult "pub_test" Nothing Nothing True False)
           validate "PublishResult" (Publication.PublishResult "pub_test" "rev_test" 1 "digest" "https://view.test" Nothing True Nothing 0)
@@ -120,7 +123,7 @@ nonProblemErrorOperations :: [Value]
 nonProblemErrorOperations = ["getLiveness", "getReadiness"]
 
 pageOperations :: [Value]
-pageOperations = ["listPublications", "listRevisions"]
+pageOperations = ["listPublications", "listRevisions", "listPublicationRoles", "listPublicationShares", "listPublicationLabels"]
 
 checkErrorMedia :: (Key, Value) -> IO ()
 checkErrorMedia (path, operation) = do
@@ -203,6 +206,7 @@ servedPaths =
     "/v1/publications/{publication}/discussion-source",
     "/v1/publications/{publication}/discussion-source/resolve-passage",
     "/v1/publications/{publication}/discussion-source/validate-passage",
+    "/v1/publications/{publication}/labels",
     "/v1/publications/{publication}/labels/{label}",
     "/v1/publications/{publication}/owner",
     "/v1/publications/{publication}/publish",
@@ -212,6 +216,7 @@ servedPaths =
     "/v1/publications/{publication}/revisions/{revision}/view-grant",
     "/v1/publications/{publication}/revisions/{revision}/withdraw",
     "/v1/publications/{publication}/roles",
+    "/v1/publications/{publication}/roles/{role}",
     "/v1/publications/{publication}/shares",
     "/v1/publications/{publication}/shares/{share}",
     "/v1/publications/{publication}/uploads",
