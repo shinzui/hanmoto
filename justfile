@@ -131,3 +131,13 @@ deployment-render-test:
     export HANMOTO_SERVER="$(cabal list-bin exe:hanmoto-server)"
     export HANMOTO_GATEWAY="$(cabal list-bin exe:hanmoto-gateway)"
     python3 tests/deployment/render.py
+
+boundary-test:
+    cabal test hanmoto-server:hanmoto-server-boundary
+
+api-perimeter-server $port="8080":
+    cabal build exe:hanmoto-server exe:hanmoto-migrate
+    bash tests/api/perimeter-server.sh "$(cabal list-bin exe:hanmoto-server)" "$(cabal list-bin exe:hanmoto-migrate)" "$port"
+
+api-perimeter $port="8080":
+    hurl-workbench --workspace hurl-workbench.dhall test suite perimeter --variables-file tests/api/vars.env --variable base_url="http://127.0.0.1:$port"

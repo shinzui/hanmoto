@@ -1,13 +1,19 @@
 module Main (main) where
 
-import Data.Aeson (Value (..), eitherDecode, encode, toJSON)
+import Control.Lens (ix, (^.), (^?))
+import Data.Aeson (ToJSON, Value (..), eitherDecode, encode, toJSON)
 import Data.Aeson.Key (Key)
+import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KM
-import Data.List (sort)
-import Data.OpenApi (OpenApi)
+import Data.List (nub, sort)
+import Data.OpenApi (OpenApi, components, schemas, validateJSON)
+import Data.Text qualified as Text
+import Data.Time (UTCTime)
 import Hanmoto.Api.OpenApi (openApi)
+import Hanmoto.Api.Publication qualified as Publication
+import Hanmoto.Api.Result qualified as Problems
 import Test.Tasty (defaultMain, testGroup)
-import Test.Tasty.HUnit (assertBool, testCase, (@?=))
+import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
 at :: Key -> Value -> Value
 at key (Object fields) = maybe Null id (KM.lookup key fields)
@@ -21,6 +27,38 @@ main =
       [ testCase "OpenAPI 3.1 roundtrip" $ do
           at "openapi" doc @?= String "3.1.0"
           assertBool "schema decodes as OpenApi" (case eitherDecode @OpenApi (encode openApi) of Right _ -> True; Left _ -> False),
+        testCase "all served paths are tracked" $
+          sort (map fst (entries (at "paths" doc))) @?= servedPaths,
+        testCase "each operation has a stable unique identifier" $ do
+          let ids = map (at "operationId" . snd) operations
+          assertBool "all operation identifiers are present" (all validOperationId ids)
+          length (nub ids) @?= length ids,
+        testCase "each operation declares errors and their media types" $
+          mapM_ checkErrorMedia operations,
+        testCase "management operations require a documented Shomei bearer token" $ do
+          let scheme = at "shomeiBearer" (at "securitySchemes" (at "components" doc))
+          at "type" scheme @?= "http"
+          at "scheme" scheme @?= "bearer"
+          mapM_ checkSecurity operations,
+        testCase "problem codec uses the public field names" $
+          sort (map fst (entries (toJSON (Problems.problem Problems.badRequest "Example"))))
+            @?= ["actualCurrent", "code", "detail", "retryable", "status", "title", "type"],
+        testCase "problem catalog has unique codes and only retries dependency failures" $ do
+          let codes = map (.code) Problems.problemCatalog
+          length (nub codes) @?= length codes
+          mapM_ checkProblemSpec Problems.problemCatalog,
+        testCase "encoded DTOs validate against the published schemas" $ do
+          let time = read "2026-11-27 12:00:00 UTC" :: UTCTime
+              view = Publication.PublicationView "pub_test" "Example" Nothing "active" Nothing
+          validate "Problem" (Problems.problem Problems.badRequest "Example")
+          validate "PublicationView" view
+          validate "PublicationPage" (Publication.PublicationPage [view] Nothing)
+          validate "MutationResult" (Publication.MutationResult "pub_test" Nothing Nothing True False)
+          validate "PublishResult" (Publication.PublishResult "pub_test" "rev_test" 1 "digest" "https://view.test" Nothing True Nothing 0)
+          validate "RevisionView" (Publication.RevisionView "rev_test" 1 "digest" "person:test" Nothing time Nothing Nothing "https://view.test")
+          validate "ShareCreated" (Publication.ShareCreated "share_test" Nothing time)
+          validate "ViewGrant" (Publication.ViewGrant "https://view.test" time)
+          validate "PrepareResult" (Publication.PrepareResult "upload_test" "rev_test" ["digest"] []),
         testCase "live and ready both describe 200 and 503" $
           mapM_
             ( \path -> do
@@ -56,6 +94,105 @@ main =
       ]
   where
     doc = toJSON openApi
+    operations =
+      [ (path, operation)
+      | (path, item) <- entries (at "paths" doc),
+        (method, operation) <- entries item,
+        method `elem` ["get", "head", "post", "put", "patch", "delete", "options", "trace"]
+      ]
+
+entries :: Value -> [(Key, Value)]
+entries (Object fields) = KM.toList fields
+entries _ = []
+
+validOperationId :: Value -> Bool
+validOperationId (String identifier) = not (Text.null identifier)
+validOperationId _ = False
+
+cannotFailOperations :: [Value]
+cannotFailOperations = []
+
+nonProblemErrorOperations :: [Value]
+nonProblemErrorOperations = ["getLiveness", "getReadiness"]
+
+checkErrorMedia :: (Key, Value) -> IO ()
+checkErrorMedia (path, operation) = do
+  let identifier = at "operationId" operation
+      errors = filter ((>= "400") . fst) (entries (at "responses" operation))
+  assertBool (show identifier <> " declares error responses") (not (null errors) || identifier `elem` cannotFailOperations)
+  if "/v1/" `Text.isPrefixOf` Key.toText path && identifier `notElem` nonProblemErrorOperations
+    then sort (map fst errors) @?= ["400", "401", "403", "404", "409", "413", "500", "503"]
+    else pure ()
+  if identifier `elem` nonProblemErrorOperations
+    then pure ()
+    else mapM_ (checkResponse identifier) errors
+  where
+    checkResponse identifier (status, response) =
+      assertBool (show identifier <> " declares problem JSON for " <> show status) $
+        at "application/problem+json" (at "content" response) /= Null
+
+checkSecurity :: (Key, Value) -> IO ()
+checkSecurity (path, operation) = do
+  case at "parameters" operation of
+    Array params -> assertBool "Authorization is described by the security scheme" (not (any isAuthorization params))
+    _ -> pure ()
+  if "/v1/" `Text.isPrefixOf` Key.toText path
+    then case at "security" operation of
+      Array security -> assertBool "Shomei authorization is required" (any ((/= Null) . at "shomeiBearer") security)
+      _ -> assertFailure "Missing management security requirement"
+    else pure ()
+  where
+    isAuthorization value = case at "name" value of
+      String name -> Text.toCaseFold name == "authorization" && at "in" value == "header"
+      _ -> False
+
+checkProblemSpec :: Problems.ProblemSpec -> IO ()
+checkProblemSpec spec = do
+  spec.retryable @?= (spec.status == 503)
+  if spec `elem` Problems.middlewareOnly
+    then pure ()
+    else case Problems.problemOutcome spec "Example" :: Problems.Outcome () of
+      Problems.BadRequest value -> value.status @?= 400
+      Problems.Unauthenticated value -> value.status @?= 401
+      Problems.Forbidden value -> value.status @?= 403
+      Problems.NotFound value -> value.status @?= 404
+      Problems.Conflict value -> value.status @?= 409
+      Problems.LimitExceeded value -> value.status @?= 413
+      Problems.InternalFault value -> value.status @?= 500
+      Problems.Unavailable value -> value.status @?= 503
+      Problems.Success () -> assertFailure "Problem returned as a success"
+
+validate :: (ToJSON a) => Text.Text -> a -> IO ()
+validate name value =
+  case openApi ^? components . schemas . ix name of
+    Nothing -> assertFailure ("Missing schema " <> Text.unpack name)
+    Just schema -> validateJSON (openApi ^. components . schemas) schema (toJSON value) @?= []
+
+servedPaths :: [Key]
+servedPaths =
+  [ "/health/live",
+    "/health/ready",
+    "/v1/publications",
+    "/v1/publications/{publication}",
+    "/v1/publications/{publication}/archive",
+    "/v1/publications/{publication}/current",
+    "/v1/publications/{publication}/discussion-source",
+    "/v1/publications/{publication}/discussion-source/resolve-passage",
+    "/v1/publications/{publication}/discussion-source/validate-passage",
+    "/v1/publications/{publication}/labels/{label}",
+    "/v1/publications/{publication}/owner",
+    "/v1/publications/{publication}/publish",
+    "/v1/publications/{publication}/restore",
+    "/v1/publications/{publication}/revisions",
+    "/v1/publications/{publication}/revisions/{revision}",
+    "/v1/publications/{publication}/revisions/{revision}/view-grant",
+    "/v1/publications/{publication}/revisions/{revision}/withdraw",
+    "/v1/publications/{publication}/roles",
+    "/v1/publications/{publication}/shares",
+    "/v1/publications/{publication}/shares/{share}",
+    "/v1/publications/{publication}/uploads",
+    "/v1/publications/{publication}/uploads/{upload}/{digest}"
+  ]
 
 containsNull :: Value -> Bool
 containsNull (String "null") = True

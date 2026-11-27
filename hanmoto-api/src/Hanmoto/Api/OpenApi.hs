@@ -1,21 +1,124 @@
-module Hanmoto.Api.OpenApi (openApi) where
+{-# LANGUAGE RankNTypes #-}
 
-import Control.Lens (ix, (%~), (&), (.~), (?~))
-import Data.OpenApi (OpenApi, OpenApiType (..), OpenApiTypeValue (..), Referenced (..), anyOf, components, info, properties, required, schemas, title, type_, version)
+module Hanmoto.Api.OpenApi (openApi, allowedMethods) where
+
+import Control.Lens (Lens', itoListOf, itraversed, ix, traversed, (%@~), (%~), (&), (.~), (?~), (^?))
+import Control.Lens qualified as Lens
+import Data.List (nub)
+import Data.Maybe (isJust)
+import Data.OpenApi qualified as Api
 import Data.Proxy (Proxy (..))
+import Data.Text (Text)
+import Data.Text qualified as Text
 import Hanmoto.Api (ServiceApi)
 import Servant.API (NamedRoutes)
 import Servant.OpenApi (toOpenApi)
 
-openApi :: OpenApi
+openApi :: Api.OpenApi
 openApi =
   toOpenApi (Proxy @(NamedRoutes ServiceApi))
-    & info . title .~ "hanmoto"
-    & info . version .~ "0.1.0.0"
-    -- openapi-hs 5.0 generic Maybe record fields omit nullability. Correct the
-    -- derived property without copying the library contract or its schema.
-    -- mori://shinzui/openapi-hs/packages/openapi-hs
-    & components . schemas . ix "ProbeStatus" . properties . ix "failingSince"
-      %~ (\timestamp -> Inline (mempty & anyOf ?~ [timestamp, Inline (mempty & type_ ?~ OpenApiTypeSingle OpenApiNull)]))
-    & components . schemas . ix "ProbeStatus" . required
-      %~ (\keys -> if "failingSince" `elem` keys then keys else keys ++ ["failingSince"])
+    & Api.info . Api.title .~ "hanmoto"
+    & Api.info . Api.version .~ "0.1.0.0"
+    & Api.info . Api.description ?~ "Manage versioned HTML publications, revisions, and sharing."
+    & Api.components . Api.securitySchemes
+      .~ Api.SecurityDefinitions
+        (mempty & Lens.at "shomeiBearer" ?~ Api.SecurityScheme (Api.SecuritySchemeHttp (Api.HttpSchemeBearer Nothing)) (Just "A Shomei access token."))
+    & Api.paths . itraversed %@~ decoratePath
+    & Api.components . Api.schemas . traverse %~ nullableProperties
+    & Api.components . Api.schemas . ix "ProbeStatus" . Api.required %~ (<> ["failingSince"])
+
+-- openapi-hs 5.0 marks generic Maybe fields optional but omits their null type.
+-- The management codecs encode Nothing as null. Preserve the derived schema
+-- for the non-null branch, including references and format constraints.
+-- mori://shinzui/openapi-hs/packages/openapi-hs
+nullableProperties :: Api.Schema -> Api.Schema
+nullableProperties schema =
+  schema & Api.properties . itraversed %@~ allowNull
+  where
+    allowNull key property
+      | key `elem` (schema Lens.^. Api.required) = property
+      | otherwise = Api.Inline (mempty & Api.anyOf ?~ [property, nullSchema])
+    nullSchema = Api.Inline (mempty & Api.type_ ?~ Api.OpenApiTypeSingle Api.OpenApiNull)
+
+decoratePath :: FilePath -> Api.PathItem -> Api.PathItem
+decoratePath path item = foldr decorate item [minBound .. maxBound]
+  where
+    decorate method = methodOperation method . traversed %~ applyMetadata method
+    applyMetadata method operation =
+      operation
+        & Api.operationId .~ lookup (method, path) operationIds
+        & if "/v1/" `Text.isPrefixOf` Text.pack path
+          then
+            (Api.security .~ [Api.SecurityRequirement (mempty & Lens.at "shomeiBearer" ?~ [])])
+              . (Api.parameters %~ filter keepParameter)
+          else id
+    keepParameter (Api.Inline parameter) =
+      parameter Lens.^. Api.in_ /= Api.ParamHeader || Text.toCaseFold (parameter Lens.^. Api.name) /= "authorization"
+    keepParameter (Api.Ref _) = True
+
+data Method = Get | Head | Post | Put | Patch | Delete | Options | Trace
+  deriving stock (Bounded, Enum, Eq, Show)
+
+methodOperation :: Method -> Lens' Api.PathItem (Maybe Api.Operation)
+methodOperation = \case
+  Get -> Api.get
+  Head -> Api.head_
+  Post -> Api.post
+  Put -> Api.put
+  Patch -> Api.patch
+  Delete -> Api.delete
+  Options -> Api.options
+  Trace -> Api.trace
+
+-- Servant's default 405 leaves Allow empty. Use the methods of the matching
+-- derived path to construct the header without maintaining a second route tree.
+allowedMethods :: [Text] -> [Text]
+allowedMethods segments =
+  nub
+    [ methodName
+    | (path, item) <- routePaths,
+      matches (Text.splitOn "/" (Text.drop 1 (Text.pack path))) segments,
+      method <- [minBound .. maxBound],
+      isJust (item ^? methodOperation method . traversed),
+      methodName <- names method
+    ]
+  where
+    names Get = ["GET", "HEAD"]
+    names method = [Text.toUpper (Text.pack (show method))]
+    matches template actual =
+      length template == length actual && and (zipWith matchSegment template actual)
+    matchSegment template actual = "{" `Text.isPrefixOf` template || template == actual
+
+routePaths :: [(FilePath, Api.PathItem)]
+routePaths = itoListOf (Api.paths . itraversed) openApi
+
+operationIds :: [((Method, FilePath), Text)]
+operationIds =
+  [ ((Get, "/health/live"), "getLiveness"),
+    ((Get, "/health/ready"), "getReadiness"),
+    ((Get, "/v1/publications"), "listPublications"),
+    ((Delete, "/v1/publications/{publication}"), "erasePublication"),
+    ((Get, "/v1/publications/{publication}"), "getPublication"),
+    ((Patch, "/v1/publications/{publication}"), "retitlePublication"),
+    ((Put, "/v1/publications/{publication}"), "createPublication"),
+    ((Post, "/v1/publications/{publication}/uploads"), "prepareUpload"),
+    ((Put, "/v1/publications/{publication}/uploads/{upload}/{digest}"), "uploadFile"),
+    ((Post, "/v1/publications/{publication}/publish"), "publishRevision"),
+    ((Get, "/v1/publications/{publication}/current"), "getCurrentRevision"),
+    ((Put, "/v1/publications/{publication}/current"), "setCurrentRevision"),
+    ((Get, "/v1/publications/{publication}/revisions"), "listRevisions"),
+    ((Get, "/v1/publications/{publication}/revisions/{revision}"), "getRevision"),
+    ((Post, "/v1/publications/{publication}/revisions/{revision}/view-grant"), "issueViewGrant"),
+    ((Get, "/v1/publications/{publication}/discussion-source"), "getDiscussionSource"),
+    ((Post, "/v1/publications/{publication}/discussion-source/validate-passage"), "validateDiscussionPassage"),
+    ((Post, "/v1/publications/{publication}/discussion-source/resolve-passage"), "resolveDiscussionPassage"),
+    ((Post, "/v1/publications/{publication}/shares"), "createShare"),
+    ((Delete, "/v1/publications/{publication}/shares/{share}"), "revokeShare"),
+    ((Get, "/v1/publications/{publication}/labels/{label}"), "getLabelledRevision"),
+    ((Put, "/v1/publications/{publication}/labels/{label}"), "setRevisionLabel"),
+    ((Post, "/v1/publications/{publication}/revisions/{revision}/withdraw"), "withdrawRevision"),
+    ((Put, "/v1/publications/{publication}/roles"), "setPublicationRole"),
+    ((Put, "/v1/publications/{publication}/owner"), "transferPublicationOwner"),
+    ((Post, "/v1/publications/{publication}/archive"), "archivePublication"),
+    ((Post, "/v1/publications/{publication}/restore"), "restorePublication")
+  ]

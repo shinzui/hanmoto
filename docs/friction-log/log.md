@@ -1,5 +1,11 @@
 # Bundle Update Log
 
+## 2026-11-27
+
+* **Update**: FRIC-14 resolved: Resolve the port collision with a documented port argument.
+
+* **Addition**: FRIC-14 records detour environment friction with mori://shinzui/hanmoto: The default perimeter port was already occupied
+
 ## 2026-11-26
 
 * **Update**: FRIC-9 resolved: Status set to resolved.

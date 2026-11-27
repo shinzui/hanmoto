@@ -10,6 +10,12 @@ provenance:
     model: "claude-opus-5-5"
     harness: "claude-code"
     at: 2026-11-27T08:34:02Z
+  revisions:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-27T14:01:53Z
+      mode: "implement"
+      note: "Coordinate implementation and acceptance of the management API"
 ---
 
 # Serve a publication management API for user and administrator interfaces
@@ -53,7 +59,7 @@ Relevant local ADRs: [ADR 001](../adr/001-compose-one-postgresql-migration-plan.
 
 | # | Title | Path | Hard Deps | Soft Deps | Status |
 |---|-------|------|-----------|-----------|--------|
-| 9 | Conform the management API to the fleet HTTP standards | [docs/plans/9-conform-the-management-api-to-the-fleet-http-standards.md](../plans/9-conform-the-management-api-to-the-fleet-http-standards.md) | None | None | Not Started |
+| 9 | Conform the management API to the fleet HTTP standards | [docs/plans/9-conform-the-management-api-to-the-fleet-http-standards.md](../plans/9-conform-the-management-api-to-the-fleet-http-standards.md) | None | None | Complete |
 | 10 | Catalog publications with Relay pagination and caller capabilities | [docs/plans/10-catalog-publications-with-relay-pagination-and-caller-capabilities.md](../plans/10-catalog-publications-with-relay-pagination-and-caller-capabilities.md) | EP-9 M1 | EP-9 | Not Started |
 | 11 | List collaborators, share links and labels | [docs/plans/11-list-collaborators-share-links-and-labels.md](../plans/11-list-collaborators-share-links-and-labels.md) | EP-10 M1 | EP-10 | Not Started |
 | 12 | Record and serve publication activity | [docs/plans/12-record-and-serve-publication-activity.md](../plans/12-record-and-serve-publication-activity.md) | EP-10 M1 | EP-11 | Not Started |
@@ -112,7 +118,7 @@ These cross-plan decisions should become ADRs. EP-9 owns "Speak one problem dial
 
 ## Progress
 
-No child plans have started. The first ready work is EP-9 M1 and EP-13 M1, which can proceed in parallel. MasterPlan 1 EP-4 is still In Progress on the same route tree. Rebase on its latest work before EP-9 M1 changes `Result.hs`.
+EP-9 is complete. The shared problem contract, generated OpenAPI, and standalone CORS perimeter passed acceptance. EP-13 M1 is the next integration check before the catalog and subsequent read APIs.
 
 
 ## Surprises & Discoveries

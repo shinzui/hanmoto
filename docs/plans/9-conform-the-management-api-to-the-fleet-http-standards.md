@@ -11,6 +11,12 @@ provenance:
     model: "claude-opus-5-5"
     harness: "claude-code"
     at: 2026-11-27T08:34:08Z
+  revisions:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-27T14:08:54Z
+      mode: "implement"
+      note: "Implement and verify the shared management HTTP contract"
 ---
 
 # Conform the management API to the fleet HTTP standards
@@ -34,14 +40,18 @@ This plan is EP-9 of [MasterPlan 2](../masterplans/2-serve-a-publication-managem
 
 ## Progress
 
-- [ ] M1 Error contract. Every management response with status 400 or above, including servant rejections, 405s, 401s and uncaught exceptions, is an `application/problem+json` document rendered from one problem catalog. `Outcome` has a 500 arm, and no `detail` contains Haskell `show` output. Accepted when `cabal test hanmoto-api:hanmoto-api-openapi hanmoto-server:hanmoto-server-boundary` and `just management-test` pass.
-- [ ] M2 OpenAPI conformance. `docs/openapi.json` declares a bearer security scheme, has stable unique `operationId`s, is sorted and indented with a trailing newline, and is pinned by path-set, error-declaration, problem-media, security and schema-validation tests. Accepted when `cabal test hanmoto-api:hanmoto-api-openapi` and `just openapi-check` pass.
-- [ ] M3 Browser boundary and Hurl. CORS is answered for configured origins only, and the Hurl perimeter suite and the opt-in authenticated publications fragment are registered in `hurl-workbench.dhall`. Accepted when `just api-perimeter` passes against a locally started server and `just api-validate` passes.
+- [x] 2026-11-27, M1. The shared error catalog, typed 500 arm, safe error details and HTTP formatters passed the OpenAPI, boundary and management suites.
+- [x] 2026-11-27, M2. The OpenAPI suite passed 12 checks. Removing the publication-list operation ID made it fail, and restoring the mapping passed. `just openapi-check` passed against the regenerated artifact.
+- [x] 2026-11-27, M3. The live Hurl perimeter suite passed seven requests on port 18080. The same standalone server with an empty allowlist returned 405 for preflight. `just api-validate` and `just test` passed.
 
 
 ## Surprises & Discoveries
 
-(None yet.)
+Servant's 405, 406 and 415 bypass its error formatters. The management middleware renders all three from the catalog and derives `Allow` from the same route types as OpenAPI.
+
+OpenAPI's generic schemas accepted omitted optional properties but rejected explicit nulls from existing management codecs. The generator preserves each derived property schema and adds the OpenAPI 3.1 null branch. DTO conformance validates encoded samples against the actual published schemas.
+
+An existing container owned port 8080. Both fixture recipes now take a shared port argument. See [FRIC-14](../friction-log/14-the-default-perimeter-port-was-already-occupied.md).
 
 
 ## Decision Log
@@ -65,7 +75,7 @@ This plan is EP-9 of [MasterPlan 2](../masterplans/2-serve-a-publication-managem
 
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+The management boundary now serves catalog-backed problems, including a typed 500, and supports opt-in browser origins. The generated contract names all 27 operations and validates their response media and bearer security. [ADR 009](../adr/009-speak-one-problem-dialect-and-opt-in-cors-at-the-management-boundary.md) records the boundary decisions. FRIC-14 was resolved by adding a port override to both fixture recipes.
 
 
 ## Context and Orientation

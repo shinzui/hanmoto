@@ -18,7 +18,7 @@ import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
 import Data.Text.IO qualified as TextIO
 import Hanmoto.Api.Publication
-import Hanmoto.Api.Result
+import Hanmoto.Api.Result (Outcome (..), Problem (..))
 import Hanmoto.Client (publicationClient)
 import Hanmoto.Publication.Identity (parseRevisionId)
 import Hanmoto.Publication.Manifest qualified as Manifest
@@ -167,6 +167,7 @@ call (Connection _ environment _) request = attempt (2 :: Int)
       NotFound problem -> Remote problem
       Conflict problem -> Remote problem
       LimitExceeded problem -> Remote problem
+      InternalFault problem -> Remote problem
       Unavailable problem -> Remote problem
       Success _ -> Local "Unexpected response"
 

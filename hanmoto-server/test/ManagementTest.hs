@@ -14,7 +14,7 @@ import Data.Time (getCurrentTime)
 import EnAcceptance (exerciseEn)
 import Hanmoto.Api (ServiceApi (..))
 import Hanmoto.Api.Publication
-import Hanmoto.Api.Result
+import Hanmoto.Api.Result (Outcome (..), Problem (..))
 import Hanmoto.Client (publicationClient, serviceClient)
 import Hanmoto.Migrations.TestSupport (withHanmotoSuite)
 import Hanmoto.Publication.Grant qualified as Grant
@@ -128,7 +128,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                       if identifier == publication
                         then Associated reference
                         else AssociationMissing
-              settings = Management authority publisher runStore "https://shell.fixture" Nothing (Just (ViewGrantConfig (pure signer) domain 600 getCurrentTime)) Nothing association
+              settings = Management authority publisher runStore "https://shell.fixture" Nothing (Just (ViewGrantConfig (pure signer) domain 600 getCurrentTime)) Nothing association []
           testWithApplication (mkAppWithManagement settings (pure Healthy) (pure Healthy)) $ \port -> do
             manager <- newManager defaultManagerSettings
             let environment = mkClientEnv manager (BaseUrl Http "127.0.0.1" port "")
@@ -309,6 +309,7 @@ assertProblem expected = \case
   NotFound problem -> problem.code @?= expected
   Conflict problem -> problem.code @?= expected
   LimitExceeded problem -> problem.code @?= expected
+  InternalFault problem -> problem.code @?= expected
   Unavailable problem -> problem.code @?= expected
 
 success :: Outcome a -> IO a

@@ -1,0 +1,22 @@
+# Management API checks
+
+Run `just api-perimeter-server` from the development shell. It starts a
+standalone server on `http://127.0.0.1:8080` with a disposable PostgreSQL
+database and the browser origin `https://ui.hanmoto.test`. Run
+`just api-perimeter` from another terminal. Stop the server with Ctrl-C or
+send SIGTERM to the Hanmoto PID recorded in the printed scratch directory.
+The perimeter suite requires no credentials. If port 8080 is in use, pass an
+available port to both recipes, for example `just api-perimeter-server 18080`
+and `just api-perimeter 18080`.
+
+The `publications` recipe creates, retitles and erases a publication. Point it
+at a disposable standalone stack with real Shomei and En. Supply a Shomei
+person token whose subject holds the `creator` relation on
+`publication_policy:hanmoto`. Export it as `HANMOTO_TEST_PERSON_TOKEN` and pass
+a fresh `pub_` TypeID as `publication_id` on every run.
+
+```bash
+hurl-workbench --workspace hurl-workbench.dhall test recipe publications \
+  --allow-mutating --variable base_url=http://127.0.0.1:8080 \
+  --variable publication_id=<fresh-publication-id>
+```

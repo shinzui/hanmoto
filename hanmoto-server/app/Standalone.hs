@@ -63,7 +63,8 @@ data StandaloneConfig = StandaloneConfig
     signingKeySet :: !(Maybe Text),
     shareBase :: !(Maybe Text),
     shareDefault :: !Int,
-    shareMax :: !Int
+    shareMax :: !Int,
+    allowedOrigins :: ![Text]
   }
 
 data StorageBackend = Local | Cloud | Platform
@@ -97,11 +98,17 @@ standaloneConfig =
       <*> optional (origin "share-base" "Dedicated guest share origin")
       <*> lifetime "share-default-seconds" "Default share lifetime in seconds" 604_800
       <*> lifetime "share-max-seconds" "Maximum share lifetime in seconds" 7_776_000
+      <*> withDefault
+        (publicShowSetting (managementKey "allowed-origins") "Comma-separated browser origins" (parsedDecoder "HTTP origins" decodeOrigins))
+        (constantDefault (RuleName "management-cors-disabled") "Disable management CORS by default" [])
   where
     enabled =
       withDefault
         (publicShowSetting (managementKey "enabled") "Enable standalone management" boolDecoder)
         (constantDefault (RuleName "standalone-management-disabled") "Start with the bootstrap probes by default" False)
+    decodeOrigins input
+      | Text.null (Text.strip input) = Right []
+      | otherwise = traverse (originValue False . Text.strip) (Text.splitOn "," input)
     storageConfig =
       (\local cloud platform -> local <|> cloud <|> platform)
         <$> whenEq backend Local (Filesystem <$> required (plain "storage-root" "Filesystem publication storage root"))
@@ -164,6 +171,7 @@ hanmotoBindings =
   map
     (\(name, setting) -> binding (EnvName ("HANMOTO_" <> name)) (managementKey setting))
     [ ("MANAGEMENT_ENABLED", "enabled"),
+      ("MANAGEMENT_ALLOWED_ORIGINS", "allowed-origins"),
       ("SHOMEI_URL", "shomei-url"),
       ("SHOMEI_CLIENT_ID", "shomei-client-id"),
       ("SHOMEI_CLIENT_SECRET", "shomei-client-secret"),
@@ -237,7 +245,7 @@ withStandalone connection config action = do
         authority = bindStandaloneEn manager en (authenticateShomei manager shomei config.shomeiPolicy) (persistDelegation runDatabase config.shomeiPolicy.issuer)
         grants = ViewGrantConfig signer config.contentDomain 600 getCurrentTime
     -- The project association projection will supply this lookup.
-    action (Management authority publisher runDatabase config.viewerBase upload (Just grants) shares (const (pure AssociationUnavailable)))
+    action (Management authority publisher runDatabase config.viewerBase upload (Just grants) shares (const (pure AssociationUnavailable)) config.allowedOrigins)
   where
     credential = urlEncode True . encodeUtf8
 
