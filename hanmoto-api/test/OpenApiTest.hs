@@ -123,7 +123,7 @@ nonProblemErrorOperations :: [Value]
 nonProblemErrorOperations = ["getLiveness", "getReadiness"]
 
 pageOperations :: [Value]
-pageOperations = ["listPublications", "listRevisions", "listPublicationRoles", "listPublicationShares", "listPublicationLabels"]
+pageOperations = ["listPublications", "listRevisions", "listPublicationRoles", "listPublicationShares", "listPublicationLabels", "listPublicationActivity"]
 
 checkErrorMedia :: (Key, Value) -> IO ()
 checkErrorMedia (path, operation) = do
@@ -201,6 +201,7 @@ servedPaths =
     "/health/ready",
     "/v1/publications",
     "/v1/publications/{publication}",
+    "/v1/publications/{publication}/activity",
     "/v1/publications/{publication}/archive",
     "/v1/publications/{publication}/current",
     "/v1/publications/{publication}/discussion-source",

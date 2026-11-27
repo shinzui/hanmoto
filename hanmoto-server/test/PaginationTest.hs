@@ -116,6 +116,8 @@ main =
               [object ["name" .= name, "revision" .= revision] | (_, name, revision) <- labels]
         must (runStore (runTransaction (Tx.statement (toJSON shareValues) seedShares)))
         must (runStore (runTransaction (Tx.statement (object ["publication" .= KindID.toText history, "labels" .= labelValues]) seedLabels)))
+        must (runStore (runTransaction (Tx.statement (KindID.toText history) seedActivity)))
+        activityOrder <- must (runStore (runTransaction (Tx.statement (KindID.toText history) readActivityOrder)))
         testWithApplication (mkAppWithManagement settings (pure Healthy) (pure Healthy)) $ \port -> do
           manager <- newManager defaultManagerSettings
           let client = mkClientEnv manager (BaseUrl Http "127.0.0.1" port "")
@@ -129,6 +131,7 @@ main =
               api = publicationClient (KindID.toText history)
               shares page status = must (runClientM (api.listShares token Nothing page status) client) >>= pageSuccess
               labelPage page = must (runClientM (api.listLabels token Nothing page) client) >>= pageSuccess
+              activities page = must (runClientM (api.activity token Nothing page []) client) >>= pageSuccess
               shareOrder (_, identifier, created, _) = (Down created, identifier)
               shareKey row = (Down row.createdAt, row.share)
               allSequences = [105, 104 .. 1]
@@ -184,6 +187,12 @@ main =
                   id
                   (\request -> fmap (.label) <$> labelPage (clientPage request))
                   (pure (sort [name | (index, name, _) <- labels, index `mod` 4 /= 0])),
+                testConformance
+                  "activity walks tied timestamps with stable cursors"
+                  (defaultConformanceConfig 2)
+                  id
+                  (\request -> fmap (.activity) <$> activities (clientPage request))
+                  (pure activityOrder),
                 testCase "CLI writes all revision pages as one array" $
                   assertCliHistory port history allSequences
               ]
@@ -254,6 +263,27 @@ seedLabels =
     """
     (Enc.param (Enc.nonNullable Enc.jsonb))
     Dec.noResult
+
+seedActivity :: Statement Text ()
+seedActivity =
+  preparable
+    """
+    INSERT INTO hanmoto.publication_activity (publication_id, source_key, kind, actor, recorded_at)
+    SELECT $1, 'test:' || item, 'retitled', 'fixture', '2026-11-27T12:00:00Z'::timestamptz
+    FROM generate_series(1,7) item
+    """
+    (Enc.param (Enc.nonNullable Enc.text))
+    Dec.noResult
+
+readActivityOrder :: Statement Text [Text]
+readActivityOrder =
+  preparable
+    """
+    SELECT activity_id::text FROM hanmoto.publication_activity WHERE publication_id = $1
+    ORDER BY recorded_at DESC, activity_id ASC
+    """
+    (Enc.param (Enc.nonNullable Enc.text))
+    (Dec.rowList (Dec.column (Dec.nonNullable Dec.text)))
 
 assertCliHistory :: Int -> PublicationId -> [Int64] -> IO ()
 assertCliHistory port publication expected = do

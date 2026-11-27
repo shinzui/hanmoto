@@ -21,7 +21,8 @@ import Control.Monad (forM, unless, when)
 import Control.Monad.Except (ExceptT (..), runExceptT, throwError, withExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Crypto.Random (getRandomBytes)
-import Data.Aeson (ToJSON, encode)
+import Data.Aeson (ToJSON, encode, withObject, (.:?))
+import Data.Aeson.Types (parseEither)
 import Data.ByteString qualified as Bytes
 import Data.ByteString.Base64.URL qualified as Base64
 import Data.ByteString.Lazy qualified as Lazy
@@ -30,7 +31,7 @@ import Data.Int (Int64)
 import Data.KindID qualified as KindID
 import Data.List (find)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, isNothing)
+import Data.Maybe (fromMaybe, isNothing, mapMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -42,6 +43,7 @@ import Hanmoto.Api.Page (PageOutcome (..), cursorRejected, fromOutcome, invalidF
 import Hanmoto.Api.Publication
 import Hanmoto.Api.Result (Outcome (..), Problem (actualCurrent), ProblemSpec)
 import Hanmoto.Api.Result qualified as Problems
+import Hanmoto.Publication.Activity qualified as Activity
 import Hanmoto.Publication.Catalog qualified as Catalog
 import Hanmoto.Publication.Grant qualified as Grant
 import Hanmoto.Publication.Identity
@@ -204,6 +206,12 @@ publicationServer settings raw =
             Right parsed -> do
               now <- liftIO getCurrentTime
               readPage environment page id (Shares.listShares (KindID.toText publication) now (fromMaybe AnyShareStatus parsed) page),
+      activity = \bearer proof page kinds ->
+        routePage settings bearer proof $ \environment caller -> do
+          publication <- parsePublication raw
+          authorize environment False caller Auth.Manage (Auth.ExistingPublication publication)
+          _ <- publicationState environment publication
+          listActivity environment publication page kinds,
       listLabels = \bearer proof page ->
         pageRead Auth.View bearer proof $ \environment publication ->
           readPage environment page (\row -> LabelView row.label row.revision row.sequence) (Catalog.readLabelPage publication page),
@@ -670,6 +678,7 @@ applyRole :: Management -> PublicationId -> Roles.RoleIntent -> Operation Mutati
 applyRole environment publication intent = do
   unless (null intent.relations) $
     provider (environment.authority.changeRelations publication intent.fingerprint intent.relations)
+  completedAt <- liftIO getCurrentTime
   case intent.owner of
     Just owner -> do
       let author = Domain.CommandActor intent.actor intent.session
@@ -678,14 +687,14 @@ applyRole environment publication intent = do
         db
           environment
           ( Store.submitPublicationWith publication author key (Domain.TransferPublicationOwner owner) $ \result ->
-              Roles.finishRoleIntent publication intent (resultValue publication False result)
+              Roles.finishRoleIntent publication intent completedAt (resultValue publication False result)
           )
           >>= liftEither domainFailure
       pure (resultValue publication False accepted)
     Nothing -> do
       (state, _) <- publicationState environment publication
       let result = MutationResult (KindID.toText publication) Nothing (revisionIdText <$> state.current) (not (null intent.relations)) False
-      db environment (runTransaction (Roles.finishRoleIntent publication intent result))
+      db environment (runTransaction (Roles.finishRoleIntent publication intent completedAt result))
       pure result
 
 withRoleFence :: Management -> PublicationId -> Operation a -> Operation a
@@ -696,6 +705,53 @@ withRoleFence environment publication operation = ExceptT $ do
 digestIntent :: (ToJSON a) => PublicationId -> Domain.CommandActor -> Domain.OperationKey -> a -> Text
 digestIntent publication author key request =
   Manifest.digestText (Manifest.hashBytes (encode (KindID.toText publication, author, Domain.operationKeyText key, request)))
+
+listActivity :: Management -> PublicationId -> PageRequest -> [ActivityKindParam] -> Operation (Either RelayPageError (Connection ActivityEntry))
+listActivity environment publication page parameters =
+  case traverse parse parameters of
+    Left rejected -> pure (Left rejected)
+    Right kinds -> do
+      rows <- readPage environment page id (Activity.readActivityPage publication kinds page)
+      traverse (traverse (liftEither invalidActivity . activityEntry)) rows
+  where
+    parse (ActivityKindParam name) =
+      maybe (Left (invalidFilter "kind" "Unknown activity kind")) Right (Activity.parseKind name)
+    invalidActivity _ = Failed Problems.internalError "The stored activity entry could not be decoded"
+
+activityEntry :: Activity.ActivityRow -> Either String ActivityEntry
+activityEntry row =
+  parseEither (withObject "Activity details" parse) entry.details
+  where
+    entry = row.entry
+    parse details =
+      ActivityEntry
+        (showText row.activityId)
+        (ActivityKindWire entry.kind)
+        entry.recordedAt
+        entry.actor
+        entry.agentSession
+        entry.revisionId
+        entry.revisionSequence
+        <$> details .:? "title"
+        <*> details .:? "label"
+        <*> details .:? "reason"
+        <*> details .:? "replacement"
+        <*> details .:? "setCurrent"
+        <*> details .:? "owner"
+        <*> details .:? "share"
+        <*> details .:? "audience"
+        <*> details .:? "expiresAt"
+        <*> (fmap (mapMaybe roleChange) <$> details .:? "changes")
+    roleChange = \case
+      Auth.PutRelation subject relation -> Just (RoleChangeView (subjectText subject) (roleText relation) True)
+      Auth.RemoveRelation subject relation -> Just (RoleChangeView (subjectText subject) (roleText relation) False)
+      Auth.LinkPolicy -> Nothing
+    roleText = \case
+      Auth.Owner -> "owner"
+      Auth.Manager -> "manager"
+      Auth.Editor -> "editor"
+      Auth.Commenter -> "commenter"
+      Auth.Viewer -> "viewer"
 
 roleAssignment :: RoleName -> Auth.Subject -> RoleAssignment
 roleAssignment role subject = RoleAssignment (subjectText subject) kind role

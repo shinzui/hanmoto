@@ -11,6 +11,12 @@ provenance:
     model: "claude-opus-5-5"
     harness: "claude-code"
     at: 2026-11-27T08:34:08Z
+  revisions:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-27T14:42:20Z
+      mode: "implement"
+      note: "Implement and validate the transactional activity projection and feed"
 ---
 
 # Record and serve publication activity
@@ -32,13 +38,13 @@ To see it working, start the local stack, publish two revisions, label one, crea
 
 ## Progress
 
-- [ ] M1. Activity is projected with the facts it describes. Commands, share facts and finished role changes insert rows into `hanmoto.publication_activity` in their own transactions, erasure leaves only the erasure row, and `hanmoto-backfill-activity` fills existing publications and is idempotent when run twice. Accepted when the new cases in `cabal test hanmoto-core:hanmoto-core-postgres` and `just management-test` pass.
-- [ ] M2. The activity feed is served. `GET /v1/publications/{publication}/activity` returns a Relay `Connection ActivityEntry` to managers, rejects other callers with problem documents, passes `testConformance` with duplicate timestamps across a page boundary, appears in the regenerated `docs/openapi.json`, and passes `tests/api/activity.hurl`.
+- [x] 2026-11-27, M1. PostgreSQL tests verified event, share and role activity, receipt replay, backfill and erasure. The live backfill executable inserted five recovered entries, returned zero on the next run and kept only erasure activity for the erased publication.
+- [x] 2026-11-27, M2. The typed activity feed passed the management and OpenAPI suites, Relay conformance with duplicate timestamps, and the four-request activity Hurl recipe against the real standalone stack.
 
 
 ## Surprises & Discoveries
 
-(None yet.)
+Cabal reused the original backfill binary after the threaded RTS option changed. A relink and direct RTS check verified the executable before the live run. See [FRIC-16](../friction-log/16-cabal-kept-the-old-backfill-runtime-after-a-linker-flag-change.md).
 
 
 ## Decision Log
@@ -66,7 +72,7 @@ To see it working, start the local stack, publish two revisions, label one, crea
 
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+The feed now combines publication events, share facts and completed role changes. Erasure removes prior activity and leaves an erasure entry. [ADR 013](../adr/013-project-erasable-publication-activity-with-source-facts.md) records the projection and backfill boundaries. FRIC-16 was accepted as an incremental Cabal limitation, with a verified relink as the workaround.
 
 
 ## Context and Orientation

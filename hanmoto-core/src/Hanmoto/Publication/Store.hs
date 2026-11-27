@@ -11,15 +11,19 @@ module Hanmoto.Publication.Store
     resolveRevision,
     RevisionSelector (..),
     rebuildPublicationProjection,
+    backfillPublicationActivity,
+    publicationKeys,
   )
 where
 
-import Control.Monad (forM_, unless)
+import Control.Monad (forM_, join, unless, void, when)
 import Data.Aeson (FromJSON, Value, object, (.=))
 import Data.Aeson qualified as Json
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Foldable (find, toList)
 import Data.Int (Int64)
 import Data.KindID qualified as KindID
+import Data.List (scanl')
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isNothing)
 import Data.Set qualified as Set
@@ -29,6 +33,7 @@ import Data.Time (UTCTime, getCurrentTime)
 import Effectful (Eff, IOE, liftIO, (:>))
 import Effectful.Error.Static (Error)
 import Hanmoto.Generated.Nominals (labelIdText, parseLabelId)
+import Hanmoto.Publication.Activity qualified as Activity
 import Hanmoto.Publication.Catalog qualified as Catalog
 import Hanmoto.Publication.EventFields
 import Hanmoto.Publication.Generated.Codec (publicationCodec)
@@ -160,6 +165,7 @@ submitPublicationWith publication actor key mutation onCommit = do
             Just projection <- projectEvent latest.state event -> do
               writeProjection publicationKey committedVersion projection
               writePrivateData publicationKey mutation event
+              void (Activity.recordActivity (Activity.eventActivity publicationKey committedVersion (Just mutation) projection event))
               Catalog.writeCatalog publicationKey
               updateRevisionCatalog publicationKey event projection
               advanceReferences publicationKey event
@@ -398,6 +404,7 @@ writePrivateData publication mutation event = case mutation of
       """
       (object ["publication" .= publication, "revision" .= revisionIdText revision, "reason" .= reason])
   ErasePublication -> do
+    Activity.eraseActivity publication
     deletePublicationRows publication "DELETE FROM hanmoto.publication_metadata WHERE publication_id = $1"
     deletePublicationRows publication "DELETE FROM hanmoto.revision_metadata WHERE publication_id = $1"
     deletePublicationRows publication "DELETE FROM hanmoto.label_names WHERE publication_id = $1"
@@ -447,25 +454,36 @@ insertReferences publication revision digests =
 -- | Replace the rebuildable projections from one full, locked stream. Private
 -- metadata has its own lifetime and is never reconstructed from historical events.
 rebuildPublicationProjection :: (Store :> es) => PublicationId -> Eff es (Either PublicationFailure PublicationState)
-rebuildPublicationProjection publication = runTransaction $ do
+rebuildPublicationProjection publication =
+  withPublicationReplay publication $ \version state _ -> do
+    writeProjection publicationKey version state
+    Catalog.writeCatalog publicationKey
+    Catalog.removeRevisions publicationKey
+    mapM_ (Catalog.writeRevision publicationKey) state.revisions
+    deletePublicationRows publicationKey "DELETE FROM hanmoto.blob_references WHERE publication_id = $1"
+    forM_ (Map.elems state.revisions) $ \revision ->
+      when (isNothing revision.withdrawnAt) (insertReferences publicationKey revision.revisionId revision.blobs)
+    pure (Right state)
+  where
+    publicationKey = KindID.toText publication
+
+withPublicationReplay ::
+  (Store :> es) =>
+  PublicationId ->
+  (Int64 -> PublicationState -> [Domain.PublicationEvent] -> Tx.Transaction (Either PublicationFailure a)) ->
+  Eff es (Either PublicationFailure a)
+withPublicationReplay publication use = runTransaction $ do
   locked <- lockStreamHistoryForReplayTx stream
   case locked of
     Left _ -> pure (Left PublicationMissing)
     Right info
       | isNothing info.deletedAt && info.truncateBefore <= StreamVersion 1 -> do
-          events <- readHistory (StreamVersion 0) info.version []
-          case events >>= replay info of
+          history <- readHistory (StreamVersion 0) info.version []
+          case history >>= replay info of
             Left problem -> pure (Left problem)
-            Right state -> do
+            Right (state, events) -> do
               let StreamVersion version = info.version
-              writeProjection publicationKey version state
-              Catalog.writeCatalog publicationKey
-              Catalog.removeRevisions publicationKey
-              mapM_ (Catalog.writeRevision publicationKey) state.revisions
-              deletePublicationRows publicationKey "DELETE FROM hanmoto.blob_references WHERE publication_id = $1"
-              forM_ (Map.elems state.revisions) $ \revision ->
-                whenLive revision (insertReferences publicationKey revision.revisionId revision.blobs)
-              pure (Right state)
+              use version state events
     Right _ -> pure (Left PublicationStreamFailure)
   where
     publicationKey = KindID.toText publication
@@ -488,12 +506,53 @@ rebuildPublicationProjection publication = runTransaction $ do
       events <- either (const (Left PublicationStreamFailure)) Right (traverse (decodeRecorded publicationCodec) recorded)
       case Keiki.applyEventsDetailedEither publicationTransducer (Domain.PublicationAbsent, Domain.initialPublicationRegs) events of
         Left _ -> Left PublicationStreamFailure
-        Right _ -> maybe (Left PublicationStreamFailure) Right (foldl' projectEvent Nothing events)
+        Right _ -> maybe (Left PublicationStreamFailure) (\state -> Right (state, events)) (foldl' projectEvent Nothing events)
 
     belongsTo info event =
       event.originalStreamId == info.id && event.originalVersion == event.streamVersion
 
-    whenLive revision insert = if isNothing revision.withdrawnAt then insert else pure ()
+backfillPublicationActivity :: (Store :> es) => PublicationId -> Eff es (Either PublicationFailure Int64)
+backfillPublicationActivity publication =
+  withPublicationReplay publication $ \_ final events ->
+    case traverse sequenceRow (zip3 [1 ..] events (drop 1 (scanl' projectEvent Nothing events))) of
+      Nothing -> pure (Left PublicationStreamFailure)
+      Just rows
+        | final.status == Erased -> do
+            inserted <- traverse insert [row | row@(_, _, Domain.PublicationErased _) <- rows]
+            pure (Right (count inserted))
+        | otherwise -> do
+            inserted <- traverse insert rows
+            related <- Activity.backfillRelatedActivity publicationKey
+            pure (Right (count inserted + related))
+  where
+    publicationKey = KindID.toText publication
+    sequenceRow (version, event, state) = (version,,event) <$> state
+    count = fromIntegral . length . filter id
+    insert (version, state, event) = do
+      let row = Activity.eventActivity publicationKey version Nothing state event
+      details <- case event of
+        Domain.RevisionLabelled fields ->
+          enrich "label" (labelIdText fields.labelId) "SELECT label_name FROM hanmoto.label_names WHERE publication_id = $1->>'publication' AND label_id = $1->>'identifier'" row.details
+        Domain.RevisionWithdrawn fields ->
+          enrich "reason" (revisionIdText fields.revisionId) "SELECT withdrawal_reason FROM hanmoto.revision_metadata WHERE publication_id = $1->>'publication' AND revision_id = $1->>'identifier'" row.details
+        _ -> pure row.details
+      Activity.recordActivity row {Activity.details = details}
+    enrich key identifier sql details = do
+      value <-
+        Tx.statement (object ["publication" .= publicationKey, "identifier" .= identifier]) $
+          jsonStatement sql (Dec.rowMaybe (Dec.column (Dec.nullable Dec.text)))
+      pure $ case (join value, details) of
+        (Just text, Json.Object values) -> Json.Object (KeyMap.insert key (Json.String text) values)
+        _ -> details
+
+publicationKeys :: (Store :> es) => Eff es [Text]
+publicationKeys =
+  runTransaction $
+    Tx.statement () $
+      preparable
+        "SELECT publication_id FROM hanmoto.publication_state ORDER BY publication_id"
+        Enc.noParams
+        (Dec.rowList (Dec.column (Dec.nonNullable Dec.text)))
 
 readPublication :: (Store :> es) => PublicationId -> Eff es (Maybe (PublicationState, Maybe PublicationMetadata))
 readPublication publication =

@@ -38,6 +38,7 @@ library
     Hanmoto.Api.Page
     Hanmoto.Api.Publication
     Hanmoto.Api.Publication.Access
+    Hanmoto.Api.Publication.Activity
     Hanmoto.Api.Result
     Hanmoto.Session.Api
 

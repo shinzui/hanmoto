@@ -198,6 +198,9 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
             details <- call (api.detail member (Just "member-proof")) >>= success
             details.summary.title @?= "Report"
             details.capabilities @?= ["view"]
+            call (api.activity member Nothing noPageArgs []) >>= \case
+              PageForbidden problem -> problem.code @?= "permission_denied"
+              _ -> assertFailure "Expected activity feed denial"
             ownerDetails <- call (api.detail owner Nothing) >>= success
             assertBool "owner can erase" ("erase" `elem` ownerDetails.capabilities)
             session <- call (serviceClient.session.current owner Nothing) >>= success
@@ -230,6 +233,10 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                    in fmap (.subject) <$> (viewerList owner page >>= pageSuccess)
             report <- checkConformance (defaultConformanceConfig 10) id fetch (sort ("team" : viewers))
             assertBool (Text.unpack (renderConformanceReport report)) (conformancePassed report)
+            roleActivity <- call (api.activity owner Nothing (forwardPage 100 Nothing) [ActivityKindParam "role_changed"]) >>= pageSuccess
+            length roleActivity.edges @?= 26
+            assertBool "role changes retain a public role mapping" $
+              any (\edge -> edge.node.roleChanges == Just [RoleChangeView "team" "viewer" True]) roleActivity.edges
             ownerPage <- call (api.listRoles OwnerRole owner Nothing noPageArgs) >>= pageSuccess
             map (.node) ownerPage.edges @?= [RoleAssignment "owner" PersonKind OwnerRole]
             viewerList member noPageArgs >>= \case
@@ -326,6 +333,8 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
             map (\edge -> edge.node.agentSession) revisions.edges @?= replicate 2 (Just "agent-session")
             call (api.erase member (Just "member-proof") (Just "forbidden-erase")) >>= assertProblem "permission_denied"
             _ <- call (api.transfer owner (Just "owner-proof") (Just "transfer") (TransferOwnership "member")) >>= success
+            changedOwner <- call (api.activity member Nothing noPageArgs [ActivityKindParam "owner_transferred"]) >>= pageSuccess
+            map (\edge -> edge.node.owner) changedOwner.edges @?= [Just "member"]
             call (api.erase owner (Just "owner-proof") (Just "old-owner-erase")) >>= assertProblem "permission_denied"
             _ <- call (api.history member (Just "member-proof") noPageArgs Nothing) >>= pageSuccess
             writeIORef outage True

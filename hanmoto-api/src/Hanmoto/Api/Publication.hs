@@ -44,6 +44,7 @@ module Hanmoto.Api.Publication
     ShareCreated (..),
     ShareRevoked (..),
     module Hanmoto.Api.Publication.Access,
+    module Hanmoto.Api.Publication.Activity,
   )
 where
 
@@ -59,9 +60,10 @@ import Data.Word (Word64)
 import GHC.Generics (Generic)
 import Hanmoto.Api.Page (Paged)
 import Hanmoto.Api.Publication.Access
+import Hanmoto.Api.Publication.Activity
 import Hanmoto.Api.Result (Outcome, ProblemJson, Responses)
 import Relay.Pagination.Servant (RelayPage)
-import Servant.API (Capture, Capture', Header, JSON, Lenient, MimeRender (..), MimeUnrender (..), NamedRoutes, NoFraming, OctetStream, Optional, QueryParam, QueryParam', ReqBody, ReqBody', Required, SourceIO, StdMethod (..), StreamBody, Strict, (:-), (:>))
+import Servant.API (Capture, Capture', Header, JSON, Lenient, MimeRender (..), MimeUnrender (..), NamedRoutes, NoFraming, OctetStream, Optional, QueryParam, QueryParam', QueryParams, ReqBody, ReqBody', Required, SourceIO, StdMethod (..), StreamBody, Strict, (:-), (:>))
 import Servant.API.MultiVerb (MultiVerb)
 import Web.HttpApiData (FromHttpApiData (..), ToHttpApiData (..))
 
@@ -104,6 +106,7 @@ data PublicationRoutes mode = PublicationRoutes
     resolvePassage :: mode :- "discussion-source" :> "resolve-passage" :> Credentials (DiscussionRef :> ReqBody' '[Required, Lenient] '[JSON] ValidatedPassage :> Reply 'POST "Saved passage located on the current revision" PassageResolution),
     listRoles :: mode :- "roles" :> Capture' '[Lenient] "role" RoleName :> Credentials (RelayPage 20 100 :> Paged 'GET "Holders of a role" RoleAssignment),
     listShares :: mode :- "shares" :> Credentials (RelayPage 20 100 :> QueryParam' '[Optional, Lenient] "status" ShareStatusFilter :> Paged 'GET "Share links" ShareView),
+    activity :: mode :- "activity" :> Credentials (RelayPage 20 100 :> QueryParams "kind" ActivityKindParam :> Paged 'GET "Publication activity, newest first" ActivityEntry),
     listLabels :: mode :- "labels" :> Credentials (RelayPage 20 100 :> Paged 'GET "Revision labels" LabelView),
     createShare :: mode :- "shares" :> Retriable (ReqBody '[JSON] ShareDraft :> Reply 'POST "Share created" ShareCreated),
     revokeShare :: mode :- "shares" :> Capture "share" Text :> Credentials (Reply 'DELETE "Share revoked" ShareRevoked),

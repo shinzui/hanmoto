@@ -321,3 +321,21 @@ test-suite hanmoto-server-gateway
     wai >=3.2 && <3.3,
     wai-extra >=3.1 && <3.2,
     warp >=3.4 && <3.5,
+
+executable hanmoto-backfill-activity
+  import: warnings, shared
+  hs-source-dirs: backfill-app
+  main-is: Main.hs
+  ghc-options: -threaded
+  build-depends:
+    base >=4.21 && <4.22,
+    effectful ==2.7.1.0,
+    hanmoto-core ==0.1.0.0,
+    hanmoto-migrations ==0.1.0.0,
+    hanmoto-server ==0.1.0.0,
+    hasql >=1.10 && <1.11,
+    kiroku-store ==0.12.0.0,
+    mmzk-typeid ==0.7.1.2,
+    optparse-applicative >=0.19 && <0.20,
+    settei ==0.3.0.0,
+    text >=2.1 && <2.2,

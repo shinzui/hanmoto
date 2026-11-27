@@ -121,6 +121,7 @@ operationIds =
     ((Post, "/v1/publications/{publication}/discussion-source/resolve-passage"), "resolveDiscussionPassage"),
     ((Get, "/v1/publications/{publication}/roles/{role}"), "listPublicationRoles"),
     ((Get, "/v1/publications/{publication}/shares"), "listPublicationShares"),
+    ((Get, "/v1/publications/{publication}/activity"), "listPublicationActivity"),
     ((Get, "/v1/publications/{publication}/labels"), "listPublicationLabels"),
     ((Post, "/v1/publications/{publication}/shares"), "createShare"),
     ((Delete, "/v1/publications/{publication}/shares/{share}"), "revokeShare"),

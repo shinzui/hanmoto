@@ -2,6 +2,12 @@
 
 ## 2026-11-27
 
+* **Update**: FRIC-16 accepted: Retain the verified link workaround for future linker-option changes.
+
+
+* **Addition**: FRIC-16 records detour tooling friction with mori://haskell/cabal/packages/cabal-install: Cabal kept the old backfill runtime after a linker flag change
+
+
 * **Update**: FRIC-15 resolved: Honor the retained Nix cohort and check the shared uncounted contract.
 
 

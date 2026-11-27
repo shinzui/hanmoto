@@ -3,10 +3,11 @@ module Main (main) where
 import Control.Concurrent.Async (concurrently)
 import Control.Monad ((>=>))
 import Data.ByteString.Lazy qualified as Bytes
+import Data.Int (Int64)
 import Data.KindID qualified as KindID
 import Data.Text (Text)
 import Data.Text.Encoding qualified as Text
-import Effectful (Eff, IOE, runEff)
+import Effectful (Eff, IOE, runEff, (:>))
 import Effectful.Error.Static (Error, runErrorNoCallStack)
 import Hanmoto.Migrations.TestSupport (withHanmotoSuite)
 import Hanmoto.Migrations.TestSupport qualified as TestDatabase
@@ -14,6 +15,9 @@ import Hanmoto.Publication.Identity
 import Hanmoto.Publication.Manifest
 import Hanmoto.Publication.Revision
 import Hanmoto.Publication.Store
+import Hasql.Decoders qualified as Dec
+import Hasql.Encoders qualified as Enc
+import Hasql.Statement (preparable)
 import Hasql.Transaction qualified as Tx
 import Keiro.Test.Postgres (StoreRunner (..), withFreshResourceStoresSameDatabase)
 import Kiroku.Store qualified as Kiroku
@@ -25,6 +29,15 @@ import Kiroku.Store.Transaction (runTransaction)
 import Kiroku.Store.Types (StreamInfo (version), StreamName (..))
 import Test.Tasty (defaultMain, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
+
+activityRows :: (Store :> es) => Eff es [(Text, Maybe Int64, Maybe Text)]
+activityRows =
+  runTransaction $
+    Tx.statement () $
+      preparable
+        "SELECT kind, revision_sequence, details->>'title' FROM hanmoto.publication_activity ORDER BY activity_id"
+        Enc.noParams
+        (Dec.rowList ((,,) <$> Dec.column (Dec.nonNullable Dec.text) <*> Dec.column (Dec.nullable Dec.int8) <*> Dec.column (Dec.nullable Dec.text)))
 
 main :: IO ()
 main = withHanmotoSuite $ \fixture ->
@@ -48,6 +61,7 @@ main = withHanmotoSuite $ \fixture ->
                 stream = StreamName ("publication-" <> KindID.toText publication)
 
             _ <- commit "create" (CreatePublication "owner" details)
+            _ <- commit "retitle" (RetitlePublication (PublicationMetadata "Retitled fixture" Nothing))
             firstResult <- commit "first" (PublishRevision first notes (ExpectCurrent Nothing) True)
             firstResult.resultSequence @?= Just 1
             versionBefore <- requireRight =<< write (getStream stream)
@@ -85,6 +99,30 @@ main = withHanmotoSuite $ \fixture ->
             rebuilt <- twice =<< observe (rebuildPublicationProjection publication)
             rebuilt @?= fst live
 
+            let expectedActivity =
+                  [ ("created", Nothing),
+                    ("retitled", Nothing),
+                    ("revision_published", Just 1),
+                    ("revision_published", Just 2),
+                    ("current_moved", Just 1),
+                    ("label_set", Just 1),
+                    ("revision_withdrawn", Just 1),
+                    ("archived", Nothing),
+                    ("restored", Nothing)
+                  ]
+                kinds = map (\(kind, sequenceNumber, _) -> (kind, sequenceNumber))
+            committed <- requireRight =<< observe activityRows
+            kinds committed @?= expectedActivity
+            [title | (kind, _, title) <- committed, kind == "retitled"] @?= [Just "Retitled fixture"]
+            _ <- requireRight =<< write (runTransaction (Tx.sql "DELETE FROM hanmoto.publication_activity"))
+            backfilled <- twice =<< write (backfillPublicationActivity publication)
+            backfilled @?= 9
+            repeated <- twice =<< write (backfillPublicationActivity publication)
+            repeated @?= 0
+            rebuiltRows <- requireRight =<< observe activityRows
+            kinds rebuiltRows @?= expectedActivity
+            [title | (kind, _, title) <- rebuiltRows, kind == "retitled"] @?= [Nothing]
+
             _ <- commit "erase" ErasePublication
             tombstone <- twice =<< observe (rebuildPublicationProjection publication)
             tombstone.status @?= Erased
@@ -95,7 +133,14 @@ main = withHanmotoSuite $ \fixture ->
             final <- observed publication
             final @?= Just (tombstone, Nothing)
             notesAfterErase <- requireRight =<< observe (readRevisionMetadata publication firstId)
-            notesAfterErase @?= Nothing,
+            notesAfterErase @?= Nothing
+            erasedRows <- requireRight =<< observe activityRows
+            erasedRows @?= [("erased", Nothing, Nothing)]
+            _ <- requireRight =<< write (runTransaction (Tx.sql "DELETE FROM hanmoto.publication_activity"))
+            insertedErasure <- twice =<< write (backfillPublicationActivity publication)
+            insertedErasure @?= 1
+            finalRows <- requireRight =<< observe activityRows
+            finalRows @?= erasedRows,
         testCase "a new store can replay a committed receipt after the original pool closes" $
           TestDatabase.withFreshDatabase fixture $ \connection -> do
             publication <- KindID.genKindID @"pub"

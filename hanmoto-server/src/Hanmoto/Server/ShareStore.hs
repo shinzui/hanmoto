@@ -12,13 +12,16 @@ module Hanmoto.Server.ShareStore
   )
 where
 
+import Control.Monad (forM_, void)
 import Data.Aeson (Value, object, (.=))
 import Data.Int (Int64)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Data.Time (UTCTime)
 import Effectful (Eff, (:>))
 import Hanmoto.Api.Publication.Access qualified as Api
+import Hanmoto.Publication.Activity qualified as Activity
 import Hasql.Decoders qualified as Dec
 import Hasql.DynamicStatements.Snippet qualified as Snippet
 import Hasql.Encoders qualified as Enc
@@ -72,37 +75,72 @@ reserveShare publication creator key fingerprint identifier digest revision audi
 
 activateShare :: (Store :> es) => Text -> UTCTime -> Eff es ()
 activateShare identifier instant =
-  query
-    (object ["share" .= identifier, "now" .= instant])
-    """
-    WITH activated AS (
-      UPDATE hanmoto.share_links SET status = 'active', created_at = ($1->>'now')::timestamptz
-      WHERE share_id = ($1->>'share') AND status = 'pending'
-      RETURNING *
-    )
-    INSERT INTO hanmoto.share_facts(share_id, publication_id, kind, actor, recorded_at, revision_id, audience, expires_at)
-    SELECT share_id, publication_id, 'created', creator, ($1->>'now')::timestamptz, revision_id, audience, expires_at
-    FROM activated
-    """
-    Dec.noResult
+  runTransaction $ do
+    fact <-
+      Tx.statement (object ["share" .= identifier, "now" .= instant]) $
+        statement
+          """
+          WITH activated AS (
+            UPDATE hanmoto.share_links SET status = 'active', created_at = ($1->>'now')::timestamptz
+            WHERE share_id = ($1->>'share') AND status = 'pending'
+            RETURNING share_id, publication_id, creator, revision_id, audience, expires_at
+          )
+          INSERT INTO hanmoto.share_facts(share_id, publication_id, kind, actor, recorded_at, revision_id, audience, expires_at)
+          SELECT share_id, publication_id, 'created', creator, ($1->>'now')::timestamptz, revision_id, audience, expires_at
+          FROM activated
+          RETURNING sequence, share_id, publication_id, actor, recorded_at, revision_id, audience, expires_at
+          """
+          (Dec.rowMaybe factRow)
+    forM_ fact (record Activity.ShareCreated)
 
 revokeShare :: (Store :> es) => Text -> Text -> Text -> UTCTime -> Eff es Bool
 revokeShare publication identifier actor instant =
-  query
-    (object ["pub" .= publication, "share" .= identifier, "actor" .= actor, "now" .= instant])
-    """
-    WITH revoked AS (
-      UPDATE hanmoto.share_links SET status = 'revoked', token_digest = NULL, note = NULL, revoked_at = ($1->>'now')::timestamptz
-      WHERE share_id = ($1->>'share') AND publication_id = ($1->>'pub') AND status <> 'revoked'
-      RETURNING *
-    ), fact AS (
-      INSERT INTO hanmoto.share_facts(share_id, publication_id, kind, actor, recorded_at, revision_id, audience, expires_at)
-      SELECT share_id, publication_id, 'revoked', $1->>'actor', ($1->>'now')::timestamptz, revision_id, audience, expires_at
-      FROM revoked
-    )
-    SELECT EXISTS (SELECT 1 FROM hanmoto.share_links WHERE share_id = ($1->>'share') AND publication_id = ($1->>'pub'))
-    """
-    (Dec.singleRow (column Dec.bool))
+  runTransaction $ do
+    fact <-
+      Tx.statement input $
+        statement
+          """
+          WITH revoked AS (
+            UPDATE hanmoto.share_links SET status = 'revoked', token_digest = NULL, note = NULL, revoked_at = ($1->>'now')::timestamptz
+            WHERE share_id = ($1->>'share') AND publication_id = ($1->>'pub') AND status <> 'revoked'
+            RETURNING share_id, publication_id, revision_id, audience, expires_at
+          )
+          INSERT INTO hanmoto.share_facts(share_id, publication_id, kind, actor, recorded_at, revision_id, audience, expires_at)
+          SELECT share_id, publication_id, 'revoked', $1->>'actor', ($1->>'now')::timestamptz, revision_id, audience, expires_at
+          FROM revoked
+          RETURNING sequence, share_id, publication_id, actor, recorded_at, revision_id, audience, expires_at
+          """
+          (Dec.rowMaybe factRow)
+    case fact of
+      Just row -> True <$ record Activity.ShareRevoked row
+      Nothing ->
+        Tx.statement input $
+          statement
+            "SELECT EXISTS (SELECT 1 FROM hanmoto.share_links WHERE share_id = ($1->>'share') AND publication_id = ($1->>'pub'))"
+            (Dec.singleRow (column Dec.bool))
+  where
+    input = object ["pub" .= publication, "share" .= identifier, "actor" .= actor, "now" .= instant]
+
+data ShareFact = ShareFact !Int64 !Text !Text !Text !UTCTime !(Maybe Text) !Text !UTCTime
+
+factRow :: Dec.Row ShareFact
+factRow =
+  ShareFact
+    <$> column Dec.int8
+    <*> column Dec.text
+    <*> column Dec.text
+    <*> column Dec.text
+    <*> column Dec.timestamptz
+    <*> Dec.column (Dec.nullable Dec.text)
+    <*> column Dec.text
+    <*> column Dec.timestamptz
+
+record :: Activity.ActivityKind -> ShareFact -> Tx.Transaction ()
+record kind (ShareFact sequenceNumber share publication actor instant revision audience expiry) =
+  void $
+    Activity.recordActivity $
+      Activity.ActivityRecord publication ("share:" <> Text.pack (show sequenceNumber)) instant kind actor Nothing revision Nothing $
+        object ["share" .= share, "audience" .= audience, "expiresAt" .= expiry]
 
 lookupShare :: (Store :> es) => Text -> UTCTime -> Eff es (Maybe Share)
 lookupShare digest instant =

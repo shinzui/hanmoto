@@ -397,6 +397,11 @@ def exercise_shares(server, gateway, en_port, en_key, connection, reports, sourc
     facts = run(["psql", connection, "-Atc", "SELECT kind, count(*) FROM hanmoto.share_facts GROUP BY kind ORDER BY kind"]).decode().splitlines()
     assert facts == ["created|5", "revoked|2"]
 
+    activity = request(server, "GET", reports[1] + "/activity?first=100", token=owner)
+    entries = [edge["node"] for edge in activity["edges"]]
+    assert sum(entry["kind"] == "share_created" for entry in entries) == 5
+    assert sum(entry["kind"] == "share_revoked" for entry in entries) == 2
+    assert all(key not in entry for entry in entries for key in ("token", "digest", "note"))
     final = create("--external", "--note", "Private note")
     request(server, "DELETE", reports[1], token=owner, headers={"Idempotency-Key": "erase"})
     assert guest(final["url"], 404) == absent
