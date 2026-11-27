@@ -22,11 +22,11 @@ bindEn :: Http.Manager -> Http.Request -> Authority -> Authority
 bindEn manager endpoint authority =
   authority
     { check = \principal permission resource -> runExceptT $ do
-        let (kind, identifier) = case resource of
-              NewPublication _ -> ("publication_policy", "hanmoto")
-              ExistingPublication publication -> ("publication", KindID.toText publication)
-        allowed <- post "/v1/check" (common principal permission <> ["object" .= objectRef kind identifier]) checkResponse
+        allowed <- post "/v1/check" (common principal permission <> ["object" .= resourceRef resource]) checkResponse
         unless allowed (throwError Denied),
+      checkMany = \principal pairs ->
+        runExceptT $
+          post "/v1/batch-check" (fullyConsistent <> ["pairs" .= map (batchPair principal) pairs]) (batchResponse (length pairs)),
       lookup = \principal permission -> runExceptT (pages (common principal permission) Set.empty Set.empty Nothing),
       changeRelations = \publication _ changes ->
         runExceptT $
@@ -190,6 +190,24 @@ enPost manager endpoint route fields decode = ExceptT $ do
   result <- postProvider manager endpoint route "application/json" (Http.RequestBodyLBS (encode (object fields)))
   pure (result >>= either (const (Left AuthorityUnavailable)) Right . parseEither decode)
 
+resourceRef :: Resource -> Value
+resourceRef = \case
+  NewPublication _ -> policyRef
+  ExistingPublication publication -> objectRef "publication" (KindID.toText publication)
+  DeploymentPolicy -> policyRef
+  where
+    policyRef = objectRef "publication_policy" "hanmoto"
+
+batchPair :: Principal -> (Permission, Resource) -> Value
+batchPair principal (permission, resource) =
+  object ["subject" .= subjectWire principal.subject, "permission" .= permissionName permission, "object" .= resourceRef resource]
+
+batchResponse :: Int -> Value -> Parser [Bool]
+batchResponse expected = withObject "En batch check" $ \reply -> do
+  decisions <- reply .: "decisions" >>= traverse readDecision
+  unless (length decisions == expected) (fail "Unexpected En batch decision count")
+  pure decisions
+
 objectRef :: Text -> Text -> Value
 objectRef kind identifier = object ["objectType" .= kind, "objectId" .= identifier]
 
@@ -226,6 +244,7 @@ permissionName = \case
   ViewHistory -> "can_view_history"
   Publish -> "can_publish"
   Manage -> "can_manage"
+  Own -> "direct_erase"
   Erase -> "can_erase"
   ShareInternal -> "can_share_internal"
   ShareExternal -> "can_share_external"

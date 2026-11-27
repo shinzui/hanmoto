@@ -11,6 +11,12 @@ provenance:
     model: "claude-opus-5-5"
     harness: "claude-code"
     at: 2026-11-27T08:34:08Z
+  revisions:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-27T14:20:36Z
+      mode: "implement"
+      note: "Implement the PostgreSQL catalogs, Relay pagination and caller capabilities"
 ---
 
 # Catalog publications with Relay pagination and caller capabilities
@@ -32,15 +38,19 @@ This is a breaking change to the `list`, `history` and `detail` responses. The s
 
 ## Progress
 
-- [ ] M1. The publication catalog and Relay plumbing serve the publication list. `GET /v1/publications` answers a Relay connection of `PublicationSummary` sorted by `(updatedAt DESC, publication ASC)`, with `status`, `relation` and `q` filters. The catalog is backfilled for existing publications. The `testConformance` case passes against a real Warp server and the test PostgreSQL with duplicate `updated_at` values crossing a page boundary.
-- [ ] M2. Revision history is paginated. `GET /v1/publications/{publication}/revisions` answers a Relay connection of `RevisionView` sorted by sequence descending, with an `includeWithdrawn` filter. The revision catalog is backfilled, the conformance case passes, and `hanmoto revisions <publication>` walks every page.
-- [ ] M3. The session and per-publication capabilities are served. `GET /v1/session` answers `SessionView`, and `GET /v1/publications/{publication}` answers `PublicationDetail`, whose `capabilities` come from one En `POST /v1/batch-check` call. The En-backed acceptance case confirms the batch decisions against a live En.
+- [x] 2026-11-27, M1. The live Warp/PostgreSQL suite passed the publication-list conformance walk across tied timestamps, literal wildcard filtering and typed invalid filters. Management tests proved archived visibility. The live perimeter returned the Relay error for an oversized page.
+- [x] 2026-11-27, M2. The revision walk passed with both withdrawal filters. A 105-revision fixture verified that the CLI emits one newest-first array across two requests. A scratch upgrade from the preceding migration plan backfilled an existing publication, its revision and an erased tombstone.
+- [x] 2026-11-27, M3. The management suite verified owner and viewer capabilities. The disposable Shomei/En/PostgreSQL stack verified the person session, and the live En adapter's one batch matched the individual permission checks.
 
 
 ## Surprises & Discoveries
 
 On 2026-11-27, while drafting, Hackage listed `relay-pagination`, `relay-pagination-servant`, `relay-pagination-hasql` and `relay-pagination-conformance` at version `0.2.0.0`, released 2026-11-18 and tagged `v0.2.0.0` upstream (mori://shinzui/relay-pagination). That is newer than the `0.1.1.0` named in the Relay standard (mori://shinzui/haskell-jitsurei/docs/api-relay-pagination). Version 0.2 adds a strict `totalCount :: Maybe Natural` field to `Connection`. The JSON of an uncounted connection is unchanged. Its `relay-pagination-hasql` requires `hasql >=1.10 && <1.11`, and its `relay-pagination-servant` requires `openapi-hs >=5.0 && <5.1`, `servant-openapi-hs >=5.1 && <5.2` and `http-api-data >=0.6 && <0.8`. Hanmoto already resolves those ranges: `hanmoto-api/hanmoto-api.cabal` names the same OpenAPI cohort, and `cabal.project` pins `http-api-data ==0.7`. The plan therefore pins `^>=0.2.0.0`. See the Decision Log.
 
+
+The inherited administrator relation also grants `can_erase`. The owned filter uses En’s `direct_erase` permission from [EP-13 M1](13-administer-every-publication-through-an-inherited-en-policy.md), which is now an explicit prerequisite. This keeps publications owned by other principals out of an administrator’s owned listing.
+
+The retained Nix runtime selects the 0.1.1.2 group and rejects an application overlay that shadows that group. Both released cohorts have the same uncounted JSON and OpenAPI shapes. Cabal can select the planned 0.2 cohort while Nix keeps the retained 0.1.1.2 group. See [FRIC-15](../friction-log/15-the-nix-application-scope-selected-the-older-relay-cohort.md).
 
 ## Decision Log
 
@@ -67,7 +77,7 @@ On 2026-11-27, while drafting, Hackage listed `relay-pagination`, `relay-paginat
 
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+Clients can page their accessible publications and revision history and read session and publication capabilities. [ADR 011](../adr/011-page-listings-over-a-postgresql-catalog-intersected-with-en-lookup.md) records the catalog and authorization boundaries. FRIC-15 was resolved with compatible released dependency ranges and the retained Nix selection.
 
 
 ## Context and Orientation
@@ -193,7 +203,7 @@ Literal routes stay before the `publication` capture in `ManagementRoutes`. Dele
 
 In `hanmoto-server/src/Hanmoto/Server/Authority.hs`, generalize `visiblePublications` to take the permission. Keep the proof verification it does today, and export `visiblePublicationsWith :: Authority -> VerifiedCaller -> Permission -> IO (Either AuthorityFailure (Set PublicationId))`. In `hanmoto-core/src/Hanmoto/Publication/Store.hs`, replace `readVisiblePublications` with `listCatalog`. It takes the allowed IDs, a status, an optional title fragment, a `PageRequest` and the viewer base, and returns `Either CursorError (Eff es (Connection CatalogRow))`, or an equivalent shape that keeps cursor rejection separate from database failure. It uses a `SortSpec` of `KeyColumn "c.updated_at" Desc ... timestamptzKey :| [KeyColumn "c.publication_id" Asc ... textKey]`. Its base `Snippet` is `SELECT c.*, m.details->>'description' FROM hanmoto.publication_catalog c LEFT JOIN hanmoto.publication_metadata m USING (publication_id) WHERE c.publication_id = ANY(<allowed text[] param>) AND c.status = <param>`. When `q` is present, it adds `AND c.title ILIKE '%' || <escaped param> || '%'`. Escape `\`, `%` and `_` in the Haskell value before binding it, and append `ESCAPE '\'`. All values are parameters, and nothing user-supplied enters SQL text. Run the statement through `Tx.statement () statement` inside `runTransaction`.
 
-In `hanmoto-server/src/Hanmoto/Server/Management.hs`, rewrite `listPublications`. A filter that failed to parse becomes `PageInvalid (invalidFilter name message)`. The default status is `active` and the default relation is `any`. Compute the permission set as the relation's permission (`any` is `View`, `owned` is `Erase`, `managed` is `Manage`, `editable` is `Publish`), plus `Manage` when the status is `archived`. Look up each permission with `visiblePublicationsWith` and intersect the sets. A `CursorError` from `paginate` becomes `PageInvalid` through a `cursorRejected` helper like the reference example's, with `code = "invalid_cursor"`. Build each `PublicationSummary` with the existing `viewerUrl`, and set `totalCount = Nothing` on the returned `Connection`.
+In `hanmoto-server/src/Hanmoto/Server/Management.hs`, rewrite `listPublications`. A filter that failed to parse becomes `PageInvalid (invalidFilter name message)`. The default status is `active` and the default relation is `any`. Compute the permission set as the relation's permission (`any` is `View`, `owned` is `Own` mapped to En’s `direct_erase`, `managed` is `Manage`, `editable` is `Publish`), plus `Manage` when the status is `archived`. Look up each permission with `visiblePublicationsWith` and intersect the sets. A `CursorError` from `paginate` becomes `PageInvalid` through a `cursorRejected` helper like the reference example's, with `code = "invalid_cursor"`. Build each `PublicationSummary` with the existing `viewerUrl`, and set `totalCount = Nothing` on the returned `Connection`.
 
 Update `hanmoto-server/test/ManagementTest.hs` near line 174. Call `list` with a `first = 1` page request and the three filters set to `Nothing`, then assert the single edge's node ID and `pageInfo.hasNextPage == False`. Add an archived assertion: after archiving, the default list omits the publication, the owner sees it with `status = archived`, and a member without `Manage` does not.
 
@@ -324,7 +334,7 @@ The migrations are append-only files in the composed migration plan. They create
 
 This plan requires the accepted EP-9 M1 of [docs/plans/9-conform-the-management-api-to-the-fleet-http-standards.md](9-conform-the-management-api-to-the-fleet-http-standards.md): `Outcome` with an `InternalFault` arm and the problem catalog in `hanmoto-api/src/Hanmoto/Api/Result.hs`. New problem codes, if any, are added to that catalog and never built by hand. EP-9's OpenAPI tests and Hurl workspace are soft dependencies.
 
-The new dependencies are `relay-pagination`, `relay-pagination-servant`, `relay-pagination-hasql` and `relay-pagination-conformance`, all `^>=0.2.0.0` (mori://shinzui/relay-pagination), verified as described in Milestone 1.
+The new dependencies are `relay-pagination`, `relay-pagination-servant`, `relay-pagination-hasql` and `relay-pagination-conformance`, all `^>=0.1.1.2 || ^>=0.2.0.0` (mori://shinzui/relay-pagination), verified as described in Milestone 1.
 
 This plan defines the following interfaces, which later plans consume unchanged. `Hanmoto.Api.Page` provides `PageResponses`, `PageOutcome`, `Paged`, `fromOutcome` and `invalidFilter`, used by EP-11, EP-12 and EP-13. The table `hanmoto.publication_catalog`, with the columns and index above, written only by `writeCatalog` in `Hanmoto.Publication.Store`, is read by EP-13 for administrator listings. `Hanmoto.Publication.Store.listCatalog` is likewise reused by EP-13, which passes its own status set. The table `hanmoto.publication_revisions` stores the paged revision history. `Hanmoto.Server.Authority.checkMany` and `visiblePublicationsWith` are new authority functions. `Hanmoto.Session.Api.SessionView`, whose `capabilities` gains `administer` from EP-13, is the session read. `Hanmoto.Api.Publication.PublicationSummary` and `PublicationDetail` are the publication DTOs, and their capability names are fixed by the MasterPlan.
 

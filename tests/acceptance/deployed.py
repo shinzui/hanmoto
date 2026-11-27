@@ -152,7 +152,7 @@ def main():
         evidence["identicalContentAppends"] = identical["changed"]
         assert identical["revision"] == second["revision"] and not identical["changed"], identical
         history = cli("revisions", "--publication", first["publication"])
-        evidence["history"] = len(history["items"] if isinstance(history, dict) else history)
+        evidence["history"] = len(history["edges"] if isinstance(history, dict) else history)
         # Moving current needs manage authority. An agent publishes as an editor,
         # so its rollback is refused and the owner's is accepted.
         status, body, _ = http("PUT", ENDPOINT + route + "/current", token=TOKEN,

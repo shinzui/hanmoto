@@ -8,6 +8,12 @@ module Hanmoto.Server.Management
     DatabaseEffects,
     managementServer,
     authorizedRevision,
+    route,
+    routePage,
+    authorize,
+    provider,
+    db,
+    subjectText,
   )
 where
 
@@ -19,14 +25,12 @@ import Data.Aeson (ToJSON, encode)
 import Data.ByteString qualified as Bytes
 import Data.ByteString.Base64.URL qualified as Base64
 import Data.ByteString.Lazy qualified as Lazy
-import Data.Foldable (toList)
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.Int (Int64)
 import Data.KindID qualified as KindID
-import Data.List (find, sortOn)
+import Data.List (find)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isNothing)
-import Data.Ord (Down (..))
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -34,9 +38,11 @@ import Data.Text.Encoding (decodeUtf8, encodeUtf8)
 import Data.Time (UTCTime, addUTCTime, diffUTCTime, getCurrentTime)
 import Effectful (Eff, IOE)
 import Effectful.Error.Static (Error)
+import Hanmoto.Api.Page (PageOutcome (..), cursorRejected, fromOutcome, invalidFilter)
 import Hanmoto.Api.Publication
 import Hanmoto.Api.Result (Outcome (..), Problem (actualCurrent), ProblemSpec)
 import Hanmoto.Api.Result qualified as Problems
+import Hanmoto.Publication.Catalog qualified as Catalog
 import Hanmoto.Publication.Grant qualified as Grant
 import Hanmoto.Publication.Identity
 import Hanmoto.Publication.Manifest qualified as Manifest
@@ -54,6 +60,8 @@ import Kiroku.Store.Effect (Store)
 import Kiroku.Store.Effect.Resource (KirokuStoreResource)
 import Kiroku.Store.Error (StoreError (..))
 import Kiroku.Store.Transaction (runTransaction)
+import Relay.Pagination (Connection, CursorError, PageRequest)
+import Relay.Pagination.Servant (RelayPageError)
 import Servant.API (SourceIO)
 import Servant.Server (Handler)
 import Servant.Server.Generic (AsServerT)
@@ -112,8 +120,8 @@ type Operation a = ExceptT Failure IO a
 managementServer :: Maybe Management -> ManagementRoutes (AsServerT Handler)
 managementServer settings =
   ManagementRoutes
-    { list = \bearer proof after limit ->
-        route settings bearer proof $ \environment caller -> listPublications environment caller after limit,
+    { list = \bearer proof page status relation query ->
+        routePage settings bearer proof $ \environment caller -> listPublications environment caller page status relation query,
       publication = \publication -> publicationServer settings publication
     }
 
@@ -122,10 +130,7 @@ publicationServer settings raw =
   PublicationRoutes
     { create = write Auth.Create Auth.NewPublication $ \environment caller publication key draft ->
         createPublication environment caller publication key draft,
-      detail = readRoute Auth.View $ \environment _ publication -> do
-        (state, stored) <- publicationState environment publication
-        details <- maybe (throwError Hidden) pure stored
-        pure (publicationView raw state details),
+      detail = readRoute Auth.View publicationDetail,
       retitle = write Auth.Manage Auth.ExistingPublication $ \environment caller publication key draft ->
         mutate environment caller publication key (Domain.RetitlePublication (metadata draft)),
       prepare = write Auth.Publish Auth.ExistingPublication prepare,
@@ -138,9 +143,12 @@ publicationServer settings raw =
         revision <- parseRevision request.revision
         expected <- precondition request.expectedCurrent
         mutate environment caller publication key (Domain.SetCurrentRevision revision expected),
-      history = readRoute Auth.ViewHistory $ \environment _ publication -> do
-        (state, _) <- publicationState environment publication
-        forM (sortOn (Down . (.sequence)) (toList state.revisions)) (revisionView environment publication),
+      history = \bearer proof page includeWithdrawn ->
+        routePage settings bearer proof $ \environment caller -> do
+          publication <- parsePublication raw
+          authorize environment False caller Auth.ViewHistory (Auth.ExistingPublication publication)
+          _ <- publicationState environment publication
+          listRevisions environment publication page includeWithdrawn,
       revision = \identifier bearer proof ->
         route settings bearer proof $ \environment caller -> do
           publication <- parsePublication raw
@@ -255,13 +263,29 @@ route ::
   Maybe Text ->
   (Management -> Auth.VerifiedCaller -> Operation a) ->
   Handler (Outcome a)
-route settings bearer proof operation = liftIO $ do
-  result <- runExceptT $ do
-    let authority = maybe Auth.unavailableAuthority (.authority) settings
-    caller <- provider (Auth.authenticateCaller authority bearer proof)
-    environment <- maybe (throwError (dependencyDown Problems.authorizationUnavailable "authorization")) pure settings
-    operation environment caller
-  pure (either failureResponse Success result)
+route settings bearer proof operation =
+  either failureResponse Success <$> runRoute settings bearer proof operation
+
+routePage ::
+  Maybe Management ->
+  Maybe Text ->
+  Maybe Text ->
+  (Management -> Auth.VerifiedCaller -> Operation (Either RelayPageError (Connection a))) ->
+  Handler (PageOutcome a)
+routePage settings bearer proof operation =
+  either (fromOutcome . failureResponse) (either PageInvalid PageOk) <$> runRoute settings bearer proof operation
+
+runRoute ::
+  Maybe Management ->
+  Maybe Text ->
+  Maybe Text ->
+  (Management -> Auth.VerifiedCaller -> Operation a) ->
+  Handler (Either Failure a)
+runRoute settings bearer proof operation = liftIO $ runExceptT $ do
+  let authority = maybe Auth.unavailableAuthority (.authority) settings
+  caller <- provider (Auth.authenticateCaller authority bearer proof)
+  environment <- maybe (throwError (dependencyDown Problems.authorizationUnavailable "authorization")) pure settings
+  operation environment caller
 
 authorize :: Management -> Bool -> Auth.VerifiedCaller -> Auth.Permission -> Auth.Resource -> Operation ()
 authorize environment fresh caller permission resource =
@@ -643,27 +667,104 @@ digestIntent :: (ToJSON a) => PublicationId -> Domain.CommandActor -> Domain.Ope
 digestIntent publication author key request =
   Manifest.digestText (Manifest.hashBytes (encode (KindID.toText publication, author, Domain.operationKeyText key, request)))
 
-listPublications :: Management -> Auth.VerifiedCaller -> Maybe Text -> Maybe Int -> Operation PublicationPage
-listPublications environment caller rawCursor rawLimit = do
-  let limit = fromMaybe 30 rawLimit
-  when (limit < 1 || limit > 100) (throwError (Failed Problems.pageLimit "The page limit must be between 1 and 100"))
-  after <- traverse parsePublication rawCursor
-  allowed <- provider (Auth.visiblePublications environment.authority caller)
-  rows <- db environment (Store.readVisiblePublications (Set.toList allowed) after (limit + 1))
-  let (page, remaining) = splitAt limit rows
-      cursor = case (remaining, reverse page) of
-        (_ : _, (identifier, _, _) : _) -> Just identifier
-        _ -> Nothing
-  pure (PublicationPage (map (\(identifier, state, details) -> publicationView identifier state details) page) cursor)
-
-publicationView :: Text -> Domain.PublicationState -> Domain.PublicationMetadata -> PublicationView
-publicationView identifier state details =
-  PublicationView identifier details.title details.description status (revisionIdText <$> state.current)
+listPublications ::
+  Management ->
+  Auth.VerifiedCaller ->
+  PageRequest ->
+  Maybe (Either Text PublicationStatusFilter) ->
+  Maybe (Either Text PublicationRelationFilter) ->
+  Maybe (Either Text Text) ->
+  Operation (Either RelayPageError (Connection PublicationSummary))
+listPublications environment caller page rawStatus rawRelation rawQuery =
+  case filters of
+    Left rejected -> pure (Left rejected)
+    Right (status, relation, query) -> do
+      let permission = case relation of
+            AnyRelation -> Auth.View
+            Owned -> Auth.Own
+            Managed -> Auth.Manage
+            Editable -> Auth.Publish
+      allowed <- visible permission
+      identifiers <- case status of
+        StatusActive -> pure allowed
+        StatusArchived | permission == Auth.Manage -> pure allowed
+        StatusArchived -> Set.intersection allowed <$> visible Auth.Manage
+      let statusName = case status of StatusActive -> "active"; StatusArchived -> "archived"
+          selection = Catalog.CatalogFilter (Just (Set.toList identifiers)) (Just statusName) Nothing query
+      readPage environment page (publicationSummary environment) (Catalog.listCatalog selection page)
   where
-    status = case state.status of
-      Domain.Active -> "active"
-      Domain.Archived -> "archived"
-      Domain.Erased -> "erased"
+    filters =
+      (,,)
+        <$> (fromMaybe StatusActive <$> parseFilter "status" rawStatus)
+        <*> (fromMaybe AnyRelation <$> parseFilter "relation" rawRelation)
+        <*> (parseFilter "q" rawQuery >>= traverse validateQuery)
+    validateQuery query
+      | Text.any (== '\NUL') query = Left (invalidFilter "q" "The title query contains a null character")
+      | otherwise = Right query
+    visible permission = provider (Auth.visiblePublicationsWith environment.authority caller permission)
+
+parseFilter :: Text -> Maybe (Either Text a) -> Either RelayPageError (Maybe a)
+parseFilter parameter = traverse (either (Left . invalidFilter parameter) Right)
+
+readPage :: Management -> PageRequest -> (a -> b) -> Either CursorError (Eff DatabaseEffects (Connection a)) -> Operation (Either RelayPageError (Connection b))
+readPage environment page convert = \case
+  Left rejected -> pure (Left (cursorRejected page rejected))
+  Right query -> Right . fmap convert <$> db environment query
+
+publicationSummary :: Management -> Catalog.CatalogRow -> PublicationSummary
+publicationSummary environment row =
+  PublicationSummary
+    { publication = row.publication,
+      title = fromMaybe "" row.title,
+      description = row.description,
+      status = row.status,
+      owner = row.owner,
+      createdAt = row.createdAt,
+      updatedAt = row.updatedAt,
+      current = fmap summary row.current,
+      revisionCount = row.revisionCount
+    }
+  where
+    summary (revision, sequenceNumber) =
+      CurrentRevisionSummary (revisionIdText revision) sequenceNumber (viewerUrlFor environment row.publication revision)
+
+publicationDetail :: Management -> Auth.VerifiedCaller -> PublicationId -> Operation PublicationDetail
+publicationDetail environment caller publication = do
+  row <- db environment (Catalog.readCatalogRow publication) >>= maybe (throwError Hidden) pure
+  when (row.status == "erased") (throwError Hidden)
+  when (row.status == "archived") (authorize environment False caller Auth.Manage target)
+  decisions <- provider (environment.authority.checkMany (Auth.callerPrincipal caller) [(permission, target) | (permission, _) <- capabilities])
+  pure (PublicationDetail (publicationSummary environment row) [name | ((_, name), True) <- zip capabilities decisions])
+  where
+    target = Auth.ExistingPublication publication
+    capabilities =
+      [ (Auth.View, "view"),
+        (Auth.ViewHistory, "view_history"),
+        (Auth.Publish, "publish"),
+        (Auth.Manage, "manage"),
+        (Auth.Erase, "erase"),
+        (Auth.ShareInternal, "share_internal"),
+        (Auth.ShareExternal, "share_external")
+      ]
+
+listRevisions :: Management -> PublicationId -> PageRequest -> Maybe (Either Text Bool) -> Operation (Either RelayPageError (Connection RevisionView))
+listRevisions environment publication page includeWithdrawn =
+  case parseFilter "includeWithdrawn" includeWithdrawn of
+    Left rejected -> pure (Left rejected)
+    Right include -> readPage environment page render (Catalog.listRevisions publication (fromMaybe True include) page)
+  where
+    render row =
+      RevisionView
+        { revision = revisionIdText row.revision,
+          sequence = row.sequence,
+          digest = row.digest,
+          author = row.author,
+          agentSession = row.agentSession,
+          publishedAt = row.publishedAt,
+          withdrawnAt = row.withdrawnAt,
+          message = row.message,
+          viewerUrl = viewerUrl environment publication row.revision
+        }
 
 revisionView :: Management -> PublicationId -> Domain.RevisionRecord -> Operation RevisionView
 revisionView environment publication revision = do
@@ -754,8 +855,11 @@ publish environment caller publication key request = do
       }
 
 viewerUrl :: Management -> PublicationId -> RevisionId -> Text
-viewerUrl environment publication revision =
-  Text.dropWhileEnd (== '/') environment.viewerBase <> "/publications/" <> KindID.toText publication <> "/revisions/" <> revisionIdText revision
+viewerUrl environment publication = viewerUrlFor environment (KindID.toText publication)
+
+viewerUrlFor :: Management -> Text -> RevisionId -> Text
+viewerUrlFor environment publication revision =
+  Text.dropWhileEnd (== '/') environment.viewerBase <> "/publications/" <> publication <> "/revisions/" <> revisionIdText revision
 
 mutate :: Management -> Auth.VerifiedCaller -> PublicationId -> Domain.OperationKey -> Domain.PublicationMutation -> Operation MutationResult
 mutate environment caller publication key mutation = do

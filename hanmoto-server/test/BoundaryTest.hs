@@ -28,7 +28,7 @@ main =
         testCase "malformed request body returns a problem" $
           call id methodPut "/v1/publications/pub_x" jsonRequest "{" >>= expectProblem Problems.bodyParseError,
         testCase "invalid query parameter returns a problem" $
-          call id methodGet "/v1/publications?limit=bad" [] "" >>= expectProblem Problems.badRequest,
+          call id methodGet "/v1/publications/pub_x/discussion-source?canonicalRef=fixture&revisionNumber=bad" [] "" >>= expectProblem Problems.badRequest,
         testCase "wrong method lists supported methods" $ do
           reply <- call id methodPatch publications [] ""
           expectProblem Problems.methodNotAllowed reply

@@ -261,8 +261,13 @@ def exercise(stack, directory, shares):
     else:
         raise AssertionError("Existing publication policy links did not reconcile")
     request(server_port, "GET", reports[0], token=administrator_token)
-    assert len(request(server_port, "GET", "/v1/publications", token=person_token)["items"]) == 3
-    assert len(request(server_port, "GET", "/v1/publications", token=machine)["items"]) == 2
+    person_session = request(server_port, "GET", "/v1/session", token=person_token)
+    assert person_session["kind"] == "person" and person_session["subject"] == person["sub"]
+    assert "create_publication" in person_session["capabilities"]
+    administrator_owned = request(server_port, "GET", "/v1/publications?relation=owned", token=administrator_token)
+    assert administrator_owned["edges"] == []
+    assert len(request(server_port, "GET", "/v1/publications", token=person_token)["edges"]) == 3
+    assert len(request(server_port, "GET", "/v1/publications", token=machine)["edges"]) == 2
     request(server_port, "GET", reports[0], token=machine, expected=403)
     request(server_port, "GET", reports[1], token=wrong_scope, expected=401)
     request(server_port, "GET", reports[1], token=login["token"]["refreshToken"], expected=401)

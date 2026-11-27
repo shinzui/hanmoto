@@ -13,6 +13,7 @@ import Data.Text.Encoding (encodeUtf8)
 import Data.Time (getCurrentTime)
 import EnAcceptance (exerciseEn)
 import Hanmoto.Api (ServiceApi (..))
+import Hanmoto.Api.Page (PageOutcome (..))
 import Hanmoto.Api.Publication
 import Hanmoto.Api.Result (Outcome (..), Problem (..))
 import Hanmoto.Client (publicationClient, serviceClient)
@@ -25,10 +26,13 @@ import Hanmoto.Publication.Store (rebuildPublicationProjection)
 import Hanmoto.Server.App (mkAppWithManagement)
 import Hanmoto.Server.Authority qualified as Auth
 import Hanmoto.Server.Management (AssociationLookup (..), Management (..), ViewGrantConfig (..))
+import Hanmoto.Session.Api qualified as Session
 import Hasql.Connection.Settings qualified as Settings
 import Keiro.Test.Postgres (StoreRunner (..), withFreshResourceStoresSameDatabaseWithConnection)
 import Network.HTTP.Client (defaultManagerSettings, newManager)
 import Network.Wai.Handler.Warp (testWithApplication)
+import Relay.Pagination (Connection (..), Edge (..), PageInfo (..))
+import Relay.Pagination.Servant (forwardPage, noPageArgs)
 import Servant.Client (BaseUrl (..), ClientM, Scheme (..), mkClientEnv, runClientM)
 import Servant.Health (ProbeVerdict (..))
 import Servant.Types.SourceT (source)
@@ -75,6 +79,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                       Auth.View -> [Auth.Owner, Auth.Manager, Auth.Editor, Auth.Commenter, Auth.Viewer]
                       Auth.ViewHistory -> [Auth.Owner, Auth.Manager, Auth.Editor]
                       Auth.Publish -> [Auth.Owner, Auth.Manager, Auth.Editor]
+                      Auth.Own -> [Auth.Owner]
                       Auth.Manage -> [Auth.Owner, Auth.Manager]
                       Auth.Erase -> [Auth.Owner]
                       Auth.ShareInternal -> [Auth.Owner, Auth.Manager]
@@ -98,9 +103,23 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                         then pure (Left Auth.AuthorityUnavailable)
                         else case resource of
                           Auth.NewPublication _ -> pure (Right ())
+                          Auth.DeploymentPolicy -> pure (Right ())
                           Auth.ExistingPublication publication -> do
                             allowed <- hasRole principal permission publication
                             pure (if allowed then Right () else Left Auth.Denied),
+                    checkMany = \principal pairs -> do
+                      down <- readIORef outage
+                      if down
+                        then pure (Left Auth.AuthorityUnavailable)
+                        else
+                          Right
+                            <$> traverse
+                              ( \(p, r) -> case r of
+                                  Auth.NewPublication _ -> pure (p == Auth.Create)
+                                  Auth.DeploymentPolicy -> pure (p == Auth.Create)
+                                  Auth.ExistingPublication target -> hasRole principal p target
+                              )
+                              pairs,
                     lookup = \principal permission -> do
                       publications <- Map.keys <$> readIORef roles
                       allowed <- filterIO (hasRole principal permission) publications
@@ -168,13 +187,28 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
 
             call (api.detail member (Just "forged")) >>= assertProblem "invalid_credentials"
             details <- call (api.detail member (Just "member-proof")) >>= success
-            details.title @?= "Report"
+            details.summary.title @?= "Report"
+            details.capabilities @?= ["view"]
+            ownerDetails <- call (api.detail owner Nothing) >>= success
+            assertBool "owner can erase" ("erase" `elem` ownerDetails.capabilities)
+            session <- call (serviceClient.session.current owner Nothing) >>= success
+            session.capabilities @?= ["create_publication"]
             call (api.detail member Nothing) >>= (@?= Success details)
             call (hiddenApi.detail member Nothing) >>= assertProblem "permission_denied"
             call (hiddenApi.detail member (Just "member-proof")) >>= assertProblem "permission_denied"
-            page <- call (serviceClient.management.list member (Just "member-proof") Nothing (Just 1)) >>= success
-            map (.publication) page.items @?= [KindID.toText publication]
-            page.nextCursor @?= Nothing
+            let list token proof status = call (serviceClient.management.list token proof (forwardPage 1 Nothing) status Nothing Nothing) >>= pageSuccess
+            page <- list member (Just "member-proof") Nothing
+            map (\edge -> edge.node.publication) page.edges @?= [KindID.toText publication]
+            page.pageInfo.hasNextPage @?= False
+            _ <- call (api.archive owner Nothing (Just "test-archive")) >>= success
+            active <- list owner Nothing Nothing
+            assertBool "active listing excludes the archived publication" (KindID.toText publication `notElem` map (\edge -> edge.node.publication) active.edges)
+            archived <- list owner Nothing (Just StatusArchived)
+            map (\edge -> edge.node.publication) archived.edges @?= [KindID.toText publication]
+            invisible <- list member Nothing (Just StatusArchived)
+            invisible.edges @?= []
+            call (api.detail member Nothing) >>= assertProblem "permission_denied"
+            _ <- call (api.restore owner Nothing (Just "test-restore")) >>= success
 
             first <- publishPage (Just "first") (encodeUtf8 "<p>🧭 <span hidden>secret</span>Serving   HTML tail</p>") (Just (CurrentPrecondition Nothing))
             second <- publishPage (Just "second") "<p>Two Serving HTML end</p>" (Just (CurrentPrecondition (Just first.revision)))
@@ -224,7 +258,9 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
             writeIORef associationOutage False
             call (api.revision first.revision member (Just "member-proof")) >>= assertProblem "permission_denied"
             call (api.viewGrant first.revision member (Just "member-proof")) >>= assertProblem "permission_denied"
-            call (api.history member (Just "member-proof")) >>= assertProblem "permission_denied"
+            call (api.history member (Just "member-proof") noPageArgs Nothing) >>= \case
+              PageForbidden problem -> problem.code @?= "permission_denied"
+              _ -> assertFailure "Expected history denial"
             _ <- call (api.setLabel "reviewed" owner (Just "owner-proof") (Just "label") (LabelRevision first.revision)) >>= success
             labelled <- call (api.labelled "reviewed" member (Just "member-proof")) >>= success
             labelled.revision @?= first.revision
@@ -251,16 +287,16 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
             unchanged @?= PassageResolution attachment pinned.revision Unchanged (Just selector.position) Nothing Revision
 
             _ <- runStore (rebuildPublicationProjection publication) >>= requireRight >>= requireRight
-            revisions <- call (api.history author Nothing) >>= success
-            map (.agentSession) revisions @?= replicate 2 (Just "agent-session")
+            revisions <- call (api.history author Nothing noPageArgs Nothing) >>= pageSuccess
+            map (\edge -> edge.node.agentSession) revisions.edges @?= replicate 2 (Just "agent-session")
             call (api.erase member (Just "member-proof") (Just "forbidden-erase")) >>= assertProblem "permission_denied"
             _ <- call (api.transfer owner (Just "owner-proof") (Just "transfer") (TransferOwnership "member")) >>= success
             call (api.erase owner (Just "owner-proof") (Just "old-owner-erase")) >>= assertProblem "permission_denied"
-            _ <- call (api.history member (Just "member-proof")) >>= success
+            _ <- call (api.history member (Just "member-proof") noPageArgs Nothing) >>= pageSuccess
             writeIORef outage True
             call (api.detail author Nothing) >>= assertProblem "authorization_unavailable"
             call (api.detail member Nothing) >>= assertProblem "authorization_unavailable"
-            _ <- call (api.detail member (Just "member-proof")) >>= success
+            call (api.detail member (Just "member-proof")) >>= assertProblem "authorization_unavailable"
             call (api.viewGrant first.revision member (Just "member-proof")) >>= assertProblem "authorization_unavailable"
             writeIORef outage False
             _ <- call (api.withdraw second.revision member Nothing (Just "withdraw-second") (WithdrawRequest "Superseded" Nothing)) >>= success
@@ -313,6 +349,10 @@ assertProblem expected = \case
   LimitExceeded problem -> problem.code @?= expected
   InternalFault problem -> problem.code @?= expected
   Unavailable problem -> problem.code @?= expected
+
+pageSuccess :: PageOutcome a -> IO (Connection a)
+pageSuccess (PageOk value) = pure value
+pageSuccess _ = assertFailure "expected a successful page"
 
 success :: Outcome a -> IO a
 success (Success value) = pure value

@@ -70,6 +70,8 @@ exerciseEn url key = do
   forM_ administratorPermissions $ \permission ->
     authority.check (user administrator) permission resource >>= (@?= Right ())
   authority.check (user administrator) Auth.Publish resource >>= (@?= Left Auth.Denied)
+  authority.checkMany (user administrator) (map (,resource) (administratorPermissions <> [Auth.Publish]))
+    >>= (@?= Right (replicate (length administratorPermissions) True <> [False]))
   authority.check (user teamAdmin) Auth.Manage resource >>= (@?= Right ())
   let checkDirect =
         post "/v1/check" $

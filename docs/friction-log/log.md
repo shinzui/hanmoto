@@ -2,6 +2,12 @@
 
 ## 2026-11-27
 
+* **Update**: FRIC-15 resolved: Honor the retained Nix cohort and check the shared uncounted contract.
+
+
+* **Addition**: FRIC-15 records detour tooling friction with mori://shinzui/hanmoto: The Nix application scope selected the older Relay cohort
+
+
 * **Update**: FRIC-14 resolved: Resolve the port collision with a documented port argument.
 
 * **Addition**: FRIC-14 records detour environment friction with mori://shinzui/hanmoto: The default perimeter port was already occupied

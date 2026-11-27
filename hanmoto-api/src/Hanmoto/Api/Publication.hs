@@ -4,6 +4,7 @@ module Hanmoto.Api.Publication
   ( ManagementRoutes (..),
     PublicationRoutes (..),
     Credentials,
+    Reply,
     PublicationDraft (..),
     ManifestDraft (..),
     ManifestEntry (..),
@@ -21,8 +22,11 @@ module Hanmoto.Api.Publication
     AssignableRole (..),
     TransferOwnership (..),
     MutationResult (..),
-    PublicationView (..),
-    PublicationPage (..),
+    PublicationSummary (..),
+    CurrentRevisionSummary (..),
+    PublicationDetail (..),
+    PublicationStatusFilter (..),
+    PublicationRelationFilter (..),
     RevisionView (..),
     ViewGrant (..),
     DiscussionSource (..),
@@ -53,9 +57,12 @@ import Data.Text (Text)
 import Data.Time (UTCTime)
 import Data.Word (Word64)
 import GHC.Generics (Generic)
+import Hanmoto.Api.Page (Paged)
 import Hanmoto.Api.Result (Outcome, ProblemJson, Responses)
-import Servant.API (Capture, Header, JSON, Lenient, MimeRender (..), MimeUnrender (..), NamedRoutes, NoFraming, OctetStream, QueryParam, QueryParam', ReqBody, ReqBody', Required, SourceIO, StdMethod (..), StreamBody, Strict, (:-), (:>))
+import Relay.Pagination.Servant (RelayPage)
+import Servant.API (Capture, Header, JSON, Lenient, MimeRender (..), MimeUnrender (..), NamedRoutes, NoFraming, OctetStream, Optional, QueryParam, QueryParam', ReqBody, ReqBody', Required, SourceIO, StdMethod (..), StreamBody, Strict, (:-), (:>))
 import Servant.API.MultiVerb (MultiVerb)
+import Web.HttpApiData (FromHttpApiData (..), ToHttpApiData (..))
 
 type Credentials api = Header "Authorization" Text :> Header "X-En-Biscuit" Text :> api
 
@@ -66,21 +73,29 @@ type Reply method description result = MultiVerb method '[JSON, ProblemJson] (Re
 type DiscussionRef = QueryParam' '[Required, Strict] "canonicalRef" Text
 
 data ManagementRoutes mode = ManagementRoutes
-  { list :: mode :- Credentials (QueryParam "after" Text :> QueryParam "limit" Int :> Reply 'GET "Visible publications" PublicationPage),
+  { list ::
+      mode
+        :- Credentials
+             ( RelayPage 20 100
+                 :> QueryParam' '[Optional, Lenient] "status" PublicationStatusFilter
+                 :> QueryParam' '[Optional, Lenient] "relation" PublicationRelationFilter
+                 :> QueryParam' '[Optional, Lenient] "q" Text
+                 :> Paged 'GET "Visible publications" PublicationSummary
+             ),
     publication :: mode :- Capture "publication" Text :> NamedRoutes PublicationRoutes
   }
   deriving stock (Generic)
 
 data PublicationRoutes mode = PublicationRoutes
   { create :: mode :- Retriable (ReqBody '[JSON] PublicationDraft :> Reply 'PUT "Publication created" MutationResult),
-    detail :: mode :- Credentials (Reply 'GET "Publication details" PublicationView),
+    detail :: mode :- Credentials (Reply 'GET "Publication details" PublicationDetail),
     retitle :: mode :- Retriable (ReqBody '[JSON] PublicationDraft :> Reply 'PATCH "Publication retitled" MutationResult),
     prepare :: mode :- "uploads" :> Retriable (ReqBody '[JSON] ManifestDraft :> Reply 'POST "Upload prepared" PrepareResult),
     upload :: mode :- "uploads" :> Capture "upload" Text :> Capture "digest" Text :> Retriable (StreamBody NoFraming OctetStream (SourceIO UploadBytes) :> Reply 'PUT "File staged" UploadResult),
     publish :: mode :- "publish" :> Retriable (ReqBody '[JSON] PublishRequest :> Reply 'POST "Revision published" PublishResult),
     current :: mode :- "current" :> Credentials (Reply 'GET "Current revision" RevisionView),
     setCurrent :: mode :- "current" :> Retriable (ReqBody '[JSON] MoveCurrent :> Reply 'PUT "Current revision set" MutationResult),
-    history :: mode :- "revisions" :> Credentials (Reply 'GET "Revision history" [RevisionView]),
+    history :: mode :- "revisions" :> Credentials (RelayPage 20 100 :> QueryParam' '[Optional, Lenient] "includeWithdrawn" Bool :> Paged 'GET "Revision history" RevisionView),
     revision :: mode :- "revisions" :> Capture "revision" Text :> Credentials (Reply 'GET "Requested revision" RevisionView),
     viewGrant :: mode :- "revisions" :> Capture "revision" Text :> "view-grant" :> Credentials (Reply 'POST "Revision view grant" ViewGrant),
     discussionSource :: mode :- "discussion-source" :> Credentials (DiscussionRef :> QueryParam "revisionNumber" Int64 :> QueryParam "manifestDigest" Text :> Reply 'GET "Authorized discussion source" DiscussionSource),
@@ -364,22 +379,65 @@ data MutationResult = MutationResult
   deriving stock (Eq, Show, Generic)
   deriving anyclass (FromJSON, ToJSON, ToSchema)
 
-data PublicationView = PublicationView
-  { publication :: !Text,
-    title :: !Text,
-    description :: !(Maybe Text),
-    status :: !Text,
-    current :: !(Maybe Text)
+data CurrentRevisionSummary = CurrentRevisionSummary
+  { revision :: !Text,
+    sequence :: !Int64,
+    viewerUrl :: !Text
   }
   deriving stock (Eq, Show, Generic)
   deriving anyclass (FromJSON, ToJSON, ToSchema)
 
-data PublicationPage = PublicationPage
-  { items :: ![PublicationView],
-    nextCursor :: !(Maybe Text)
+data PublicationSummary = PublicationSummary
+  { publication :: !Text,
+    title :: !Text,
+    description :: !(Maybe Text),
+    status :: !Text,
+    owner :: !(Maybe Text),
+    createdAt :: !UTCTime,
+    updatedAt :: !UTCTime,
+    current :: !(Maybe CurrentRevisionSummary),
+    revisionCount :: !Int64
   }
   deriving stock (Eq, Show, Generic)
   deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+data PublicationDetail = PublicationDetail
+  { summary :: !PublicationSummary,
+    -- | Clients ignore capability names they do not recognize.
+    capabilities :: ![Text]
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+data PublicationStatusFilter = StatusActive | StatusArchived
+  deriving stock (Eq, Show, Bounded, Enum)
+
+instance ToHttpApiData PublicationStatusFilter where
+  toUrlPiece StatusActive = "active"
+  toUrlPiece StatusArchived = "archived"
+
+instance FromHttpApiData PublicationStatusFilter where
+  parseUrlPiece "active" = Right StatusActive
+  parseUrlPiece "archived" = Right StatusArchived
+  parseUrlPiece _ = Left "Expected active or archived"
+
+data PublicationRelationFilter = AnyRelation | Owned | Managed | Editable
+  deriving stock (Eq, Show, Bounded, Enum)
+
+instance ToHttpApiData PublicationRelationFilter where
+  toUrlPiece = \case
+    AnyRelation -> "any"
+    Owned -> "owned"
+    Managed -> "managed"
+    Editable -> "editable"
+
+instance FromHttpApiData PublicationRelationFilter where
+  parseUrlPiece = \case
+    "any" -> Right AnyRelation
+    "owned" -> Right Owned
+    "managed" -> Right Managed
+    "editable" -> Right Editable
+    _ -> Left "Expected any, owned, managed or editable"
 
 data RevisionView = RevisionView
   { revision :: !Text,

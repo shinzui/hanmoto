@@ -12,6 +12,7 @@ import Data.Time (UTCTime)
 import Hanmoto.Api.OpenApi (openApi)
 import Hanmoto.Api.Publication qualified as Publication
 import Hanmoto.Api.Result qualified as Problems
+import Hanmoto.Session.Api (SessionView (..))
 import Test.Tasty (defaultMain, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
@@ -35,6 +36,8 @@ main =
           length (nub ids) @?= length ids,
         testCase "each operation declares errors and their media types" $
           mapM_ checkErrorMedia operations,
+        testCase "paginated operations expose Relay arguments and a single 400 body" $
+          mapM_ checkPagination [operation | (_, operation) <- operations, at "operationId" operation `elem` pageOperations],
         testCase "management operations require a documented Shomei bearer token" $ do
           let scheme = at "shomeiBearer" (at "securitySchemes" (at "components" doc))
           at "type" scheme @?= "http"
@@ -49,10 +52,11 @@ main =
           mapM_ checkProblemSpec Problems.problemCatalog,
         testCase "encoded DTOs validate against the published schemas" $ do
           let time = read "2026-11-27 12:00:00 UTC" :: UTCTime
-              view = Publication.PublicationView "pub_test" "Example" Nothing "active" Nothing
+              view = Publication.PublicationSummary "pub_test" "Example" Nothing "active" Nothing time time Nothing 0
           validate "Problem" (Problems.problem Problems.badRequest "Example")
-          validate "PublicationView" view
-          validate "PublicationPage" (Publication.PublicationPage [view] Nothing)
+          validate "PublicationSummary" view
+          validate "PublicationDetail" (Publication.PublicationDetail view ["view"])
+          validate "SessionView" (SessionView "person" "person" Nothing ["create_publication"])
           validate "MutationResult" (Publication.MutationResult "pub_test" Nothing Nothing True False)
           validate "PublishResult" (Publication.PublishResult "pub_test" "rev_test" 1 "digest" "https://view.test" Nothing True Nothing 0)
           validate "RevisionView" (Publication.RevisionView "rev_test" 1 "digest" "person:test" Nothing time Nothing Nothing "https://view.test")
@@ -74,7 +78,7 @@ main =
         testCase "discussion routes declare typed requests and responses" $ do
           let paths = at "paths" doc
               descriptor = at "get" (at "/v1/publications/{publication}/discussion-source" paths)
-              validate = at "post" (at "/v1/publications/{publication}/discussion-source/validate-passage" paths)
+              validatePassage = at "post" (at "/v1/publications/{publication}/discussion-source/validate-passage" paths)
               resolve = at "post" (at "/v1/publications/{publication}/discussion-source/resolve-passage" paths)
               jsonResponse status media operation = at media (at "content" (at status (at "responses" operation)))
           mapM_
@@ -82,8 +86,8 @@ main =
                 assertBool "typed authorized result" (jsonResponse "200" "application/json" operation /= Null)
                 assertBool "typed denial" (jsonResponse "404" "application/problem+json" operation /= Null)
             )
-            [descriptor, validate, resolve]
-          assertBool "typed captured selector" (at "requestBody" validate /= Null)
+            [descriptor, validatePassage, resolve]
+          assertBool "typed captured selector" (at "requestBody" validatePassage /= Null)
           assertBool "typed attachment to resolve" (at "requestBody" resolve /= Null),
         testCase "library probe properties and nullable timestamp" $ do
           let schema = at "ProbeStatus" (at "schemas" (at "components" doc))
@@ -115,21 +119,41 @@ cannotFailOperations = []
 nonProblemErrorOperations :: [Value]
 nonProblemErrorOperations = ["getLiveness", "getReadiness"]
 
+pageOperations :: [Value]
+pageOperations = ["listPublications", "listRevisions"]
+
 checkErrorMedia :: (Key, Value) -> IO ()
 checkErrorMedia (path, operation) = do
   let identifier = at "operationId" operation
       errors = filter ((>= "400") . fst) (entries (at "responses" operation))
   assertBool (show identifier <> " declares error responses") (not (null errors) || identifier `elem` cannotFailOperations)
   if "/v1/" `Text.isPrefixOf` Key.toText path && identifier `notElem` nonProblemErrorOperations
-    then sort (map fst errors) @?= ["400", "401", "403", "404", "409", "413", "500", "503"]
+    then sort (map fst errors) @?= (if identifier `elem` pageOperations then ["400", "401", "403", "404", "500", "503"] else ["400", "401", "403", "404", "409", "413", "500", "503"])
     else pure ()
   if identifier `elem` nonProblemErrorOperations
     then pure ()
     else mapM_ (checkResponse identifier) errors
   where
-    checkResponse identifier (status, response) =
-      assertBool (show identifier <> " declares problem JSON for " <> show status) $
-        at "application/problem+json" (at "content" response) /= Null
+    checkResponse identifier (status, response)
+      | status == "400" && identifier `elem` pageOperations = pure ()
+      | otherwise =
+          assertBool (show identifier <> " declares problem JSON for " <> show status) $
+            at "application/problem+json" (at "content" response) /= Null
+
+checkPagination :: Value -> IO ()
+checkPagination operation = do
+  parameters <- case at "parameters" operation of
+    Array values -> pure (map (at "name") (foldr (:) [] values))
+    _ -> assertFailure "Missing Relay parameters"
+  assertBool "all Relay cursor arguments are declared" (all (`elem` parameters) ["first", "after", "last", "before"])
+  let media = at "content" (at "400" (at "responses" operation))
+  assertBool "Relay uses JSON media" (at "application/json" media /= Null)
+  mapM_
+    ( \(key, entry) -> do
+        assertBool "Relay 400 only offers JSON" (Key.toText key `elem` ["application/json", "application/json;charset=utf-8"])
+        at "$ref" (at "schema" entry) @?= "#/components/schemas/RelayPageError"
+    )
+    (entries media)
 
 checkSecurity :: (Key, Value) -> IO ()
 checkSecurity (path, operation) = do
@@ -191,7 +215,8 @@ servedPaths =
     "/v1/publications/{publication}/shares",
     "/v1/publications/{publication}/shares/{share}",
     "/v1/publications/{publication}/uploads",
-    "/v1/publications/{publication}/uploads/{upload}/{digest}"
+    "/v1/publications/{publication}/uploads/{upload}/{digest}",
+    "/v1/session"
   ]
 
 containsNull :: Value -> Bool

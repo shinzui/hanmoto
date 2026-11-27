@@ -12,11 +12,13 @@ import Data.ByteString.Lazy.Char8 qualified as Lazy
 import Data.KindID qualified as KindID
 import Data.Map.Strict qualified as Map
 import Data.Maybe (catMaybes, fromMaybe)
+import Data.Set qualified as Set
 import Data.String (fromString)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
 import Data.Text.IO qualified as TextIO
+import Hanmoto.Api.Page (PageOutcome (..))
 import Hanmoto.Api.Publication
 import Hanmoto.Api.Result (Outcome (..), Problem (..))
 import Hanmoto.Client (publicationClient)
@@ -27,8 +29,11 @@ import Network.HTTP.Client.TLS (tlsManagerSettings)
 import Network.HTTP.Types.Status (statusCode)
 import Options.Applicative ((<**>))
 import Options.Applicative qualified as Options
+import Relay.Pagination (Connection (edges, pageInfo), Edge (node), PageInfo (endCursor, hasNextPage))
+import Relay.Pagination.Servant (RelayPageError, forwardPage)
 import Servant.Client (ClientEnv, ClientError (..), ClientM, mkClientEnv, parseBaseUrl, runClientM)
 import Servant.Client.Core (InvalidBaseUrlException)
+import Servant.Client.Generic (AsClientT)
 import Settei (Key, ResolveOptions (..), ResolveResult (..), RuleName (..), Source, UnknownKeyPolicy (RejectUnknownKeys), constantDefault, optional, parseKey, parsedDecoder, publicShowSetting, resolve, secretSetting, withDefault)
 import Settei.Env (EnvName (..), binding, bindings, envSnapshot, environmentSource)
 import Settei.Optparse (namedOption)
@@ -55,9 +60,9 @@ data PublishOptions = PublishOptions
 
 data Configuration = Configuration !Text !Text !(Maybe Text)
 
-data Connection = Connection !HTTP.Manager !ClientEnv !(Maybe Text)
+data ClientConnection = ClientConnection !HTTP.Manager !ClientEnv !(Maybe Text)
 
-data Failure = Local !Text | Remote !Problem
+data Failure = Local !Text | Remote !Problem | RemotePageError !RelayPageError
 
 type Run a = ExceptT Failure IO a
 
@@ -74,15 +79,15 @@ main = do
   parsed <- try @InvalidBaseUrlException (parseBaseUrl (Text.unpack endpoint))
   base <- either (const (die (Local "Invalid Hanmoto management endpoint"))) pure parsed
   manager <- HTTP.newManager tlsManagerSettings {HTTP.managerModifyRequest = \request -> pure request {HTTP.redirectCount = 0}}
-  let connection = Connection manager (mkClientEnv manager base) (Just ("Bearer " <> selectedToken))
+  let connection = ClientConnection manager (mkClientEnv manager base) (Just ("Bearer " <> selectedToken))
   result <- try @IOException (runExceptT (execute connection command))
   case result of
     Left _ -> die (Local "Could not read the publication input")
     Right (Left failure) -> die failure
     Right (Right ()) -> pure ()
 
-execute :: Connection -> Command -> Run ()
-execute connection@(Connection _ _ token) = \case
+execute :: ClientConnection -> Command -> Run ()
+execute connection@(ClientConnection _ _ token) = \case
   Publish options -> do
     bundle <- liftIO (readBundle options.path) >>= either (throwError . Local) pure
     expected <- parseExpected options.expected
@@ -114,7 +119,7 @@ execute connection@(Connection _ _ token) = \case
   Revisions publication label -> do
     api <- publicationClient <$> validatePublication publication
     case label of
-      Nothing -> call connection (api.history token Nothing) >>= printJson
+      Nothing -> collectRevisions connection api token >>= printJson
       Just selected -> call connection (api.labelled selected token Nothing) >>= printJson
   SetCurrent publication revision expected -> do
     api <- publicationClient <$> validatePublication publication
@@ -147,32 +152,56 @@ parseExpected = traverse $ \case
   "none" -> pure (CurrentPrecondition Nothing)
   revision -> CurrentPrecondition (Just revision) <$ checkRevision revision
 
-call :: Connection -> ClientM (Outcome a) -> Run a
-call (Connection _ environment _) request = attempt (2 :: Int)
+collectRevisions :: ClientConnection -> PublicationRoutes (AsClientT ClientM) -> Maybe Text -> Run [RevisionView]
+collectRevisions connection api token = walk Set.empty Nothing id
+  where
+    walk seen cursor accumulate = do
+      page <- callWith connection decodePage (api.history token Nothing (forwardPage 100 cursor) Nothing)
+      let append = accumulate . (map (.node) page.edges <>)
+      if page.pageInfo.hasNextPage
+        then case page.pageInfo.endCursor of
+          Just next | Set.notMember next seen -> walk (Set.insert next seen) (Just next) append
+          _ -> throwError (Local "Hanmoto returned an invalid revision continuation")
+        else pure (append [])
+    decodePage = \case
+      PageOk value -> Right value
+      PageInvalid problem -> Left (RemotePageError problem)
+      PageUnauthenticated problem -> Left (Remote problem)
+      PageForbidden problem -> Left (Remote problem)
+      PageNotFound problem -> Left (Remote problem)
+      PageInternal problem -> Left (Remote problem)
+      PageUnavailable problem -> Left (Remote problem)
+
+call :: ClientConnection -> ClientM (Outcome a) -> Run a
+call connection = callWith connection decode
+  where
+    decode = \case
+      Success value -> Right value
+      BadRequest problem -> Left (Remote problem)
+      Unauthenticated problem -> Left (Remote problem)
+      Forbidden problem -> Left (Remote problem)
+      NotFound problem -> Left (Remote problem)
+      Conflict problem -> Left (Remote problem)
+      LimitExceeded problem -> Left (Remote problem)
+      InternalFault problem -> Left (Remote problem)
+      Unavailable problem -> Left (Remote problem)
+
+callWith :: ClientConnection -> (reply -> Either Failure a) -> ClientM reply -> Run a
+callWith (ClientConnection _ environment _) decode request = attempt (2 :: Int)
   where
     attempt remaining = do
       result <- liftIO (runClientM request environment)
-      case result of
-        Right (Success value) -> pure value
-        Right (Unavailable problem) | problem.retryable && remaining > 0 -> retry remaining
-        Right outcome -> throwError (failure outcome)
+      case fmap decode result of
+        Right (Right value) -> pure value
+        Right (Left (Remote problem)) | problem.retryable && remaining > 0 -> retry remaining
+        Right (Left failure) -> throwError failure
         Left (ConnectionError _) | remaining > 0 -> retry remaining
         Left (ConnectionError _) -> throwError (Local "Could not reach Hanmoto")
         Left _ -> throwError (Local "Hanmoto returned an unexpected HTTP response")
     retry remaining = liftIO (threadDelay 250_000) >> attempt (remaining - 1)
-    failure = \case
-      BadRequest problem -> Remote problem
-      Unauthenticated problem -> Remote problem
-      Forbidden problem -> Remote problem
-      NotFound problem -> Remote problem
-      Conflict problem -> Remote problem
-      LimitExceeded problem -> Remote problem
-      InternalFault problem -> Remote problem
-      Unavailable problem -> Remote problem
-      Success _ -> Local "Unexpected response"
 
-putSigned :: Connection -> Text -> Asset -> UploadTarget -> Run ()
-putSigned (Connection manager _ _) upload asset target = do
+putSigned :: ClientConnection -> Text -> Asset -> UploadTarget -> Run ()
+putSigned (ClientConnection manager _ _) upload asset target = do
   parsed <- liftIO $ try @HTTP.HttpException (HTTP.parseRequest (Text.unpack target.url))
   template <- either (const (throwError invalid)) pure parsed
   let bytes = Manifest.sizeBytes asset.entry.size
@@ -286,5 +315,6 @@ die failure = do
   let body = case failure of
         Local detail -> encode (object ["code" .= ("cli_error" :: Text), "detail" .= detail])
         Remote problem -> encode problem
+        RemotePageError problem -> encode problem
   Lazy.hPutStrLn stderr body
   exitFailure

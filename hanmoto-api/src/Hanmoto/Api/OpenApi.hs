@@ -1,18 +1,24 @@
 {-# LANGUAGE RankNTypes #-}
+{-# OPTIONS_GHC -Wno-orphans #-}
 
 module Hanmoto.Api.OpenApi (openApi, allowedMethods) where
 
 import Control.Lens (Lens', itoListOf, itraversed, ix, traversed, (%@~), (%~), (&), (.~), (?~), (^?))
 import Control.Lens qualified as Lens
+import Data.Aeson (toJSON)
 import Data.List (nub)
 import Data.Maybe (isJust)
+import Data.OpenApi (ToParamSchema (..))
 import Data.OpenApi qualified as Api
 import Data.Proxy (Proxy (..))
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Hanmoto.Api (ServiceApi)
+import Hanmoto.Api.Publication (PublicationRelationFilter, PublicationStatusFilter)
+import Relay.Pagination.Servant.OpenApi ()
 import Servant.API (NamedRoutes)
 import Servant.OpenApi (toOpenApi)
+import Web.HttpApiData (ToHttpApiData (..))
 
 openApi :: Api.OpenApi
 openApi =
@@ -97,6 +103,7 @@ operationIds =
   [ ((Get, "/health/live"), "getLiveness"),
     ((Get, "/health/ready"), "getReadiness"),
     ((Get, "/v1/publications"), "listPublications"),
+    ((Get, "/v1/session"), "getSession"),
     ((Delete, "/v1/publications/{publication}"), "erasePublication"),
     ((Get, "/v1/publications/{publication}"), "getPublication"),
     ((Patch, "/v1/publications/{publication}"), "retitlePublication"),
@@ -122,3 +129,15 @@ operationIds =
     ((Post, "/v1/publications/{publication}/archive"), "archivePublication"),
     ((Post, "/v1/publications/{publication}/restore"), "restorePublication")
   ]
+
+instance ToParamSchema PublicationStatusFilter where
+  toParamSchema = filterSchema
+
+instance ToParamSchema PublicationRelationFilter where
+  toParamSchema = filterSchema
+
+filterSchema :: forall a. (Bounded a, Enum a, ToHttpApiData a) => Proxy a -> Api.Schema
+filterSchema _ =
+  mempty
+    & Api.type_ ?~ Api.OpenApiTypeSingle Api.OpenApiString
+    & Api.enum_ ?~ map (toJSON . toUrlPiece) ([minBound .. maxBound] :: [a])

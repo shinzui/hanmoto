@@ -49,3 +49,21 @@ Origin: {{ui_origin}}
 HTTP 401
 [Asserts]
 header "Access-Control-Allow-Origin" == "{{ui_origin}}"
+
+
+GET {{base_url}}/v1/publications?first=500
+HTTP 400
+[Asserts]
+jsonpath "$.code" == "page_size_too_large"
+
+GET {{base_url}}/v1/publications/pub_01perimeter/revisions
+HTTP 401
+[Asserts]
+header "Content-Type" contains "application/problem+json"
+jsonpath "$.code" == "invalid_credentials"
+
+GET {{base_url}}/v1/session
+HTTP 401
+[Asserts]
+header "Content-Type" contains "application/problem+json"
+jsonpath "$.code" == "invalid_credentials"

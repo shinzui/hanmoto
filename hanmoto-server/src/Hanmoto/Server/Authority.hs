@@ -16,7 +16,8 @@ module Hanmoto.Server.Authority
     authenticateCaller,
     callerPrincipal,
     requirePermission,
-    visiblePublications,
+    visiblePublicationsWith,
+    verifyCallerProof,
     unavailableAuthority,
   )
 where
@@ -55,10 +56,10 @@ data PrincipalKind = Person | Agent !(Maybe Subject)
 data Eligibility = ActiveOnly | AnyLifecycle
   deriving stock (Eq, Show)
 
-data Permission = Create | View | ViewHistory | Publish | Manage | Erase | ShareInternal | ShareExternal
+data Permission = Create | View | ViewHistory | Publish | Manage | Own | Erase | ShareInternal | ShareExternal
   deriving stock (Eq, Ord, Show)
 
-data Resource = NewPublication !PublicationId | ExistingPublication !PublicationId
+data Resource = NewPublication !PublicationId | ExistingPublication !PublicationId | DeploymentPolicy
   deriving stock (Eq, Show)
 
 data ForwardedProof = InScope | OutsideScope
@@ -79,6 +80,7 @@ data Authority = Authority
   { authenticate :: !(Text -> IO (Either AuthorityFailure Principal)),
     verifyProof :: !(Principal -> Text -> Maybe (Permission, Resource) -> IO (Either AuthorityFailure ForwardedProof)),
     check :: !(Principal -> Permission -> Resource -> IO (Either AuthorityFailure ())),
+    checkMany :: !(Principal -> [(Permission, Resource)] -> IO (Either AuthorityFailure [Bool])),
     lookup :: !(Principal -> Permission -> IO (Either AuthorityFailure (Set PublicationId))),
     resolveSubject :: !(Eligibility -> Text -> IO (Either AuthorityFailure Subject)),
     -- A mutation key identifies one atomic batch of idempotent tuple updates.
@@ -116,12 +118,16 @@ requirePermission authority fresh caller permission resource = runExceptT $ do
     InScope | not fresh -> pure ()
     _ -> ExceptT (authority.check caller.principal permission resource)
 
-visiblePublications :: Authority -> VerifiedCaller -> IO (Either AuthorityFailure (Set PublicationId))
-visiblePublications authority caller = runExceptT $ do
+verifyCallerProof :: Authority -> VerifiedCaller -> IO (Either AuthorityFailure ())
+verifyCallerProof authority caller =
   case caller.proof of
-    Nothing -> pure ()
-    Just proof -> ExceptT (authority.verifyProof caller.principal proof Nothing) >> pure ()
-  ExceptT (authority.lookup caller.principal View)
+    Nothing -> pure (Right ())
+    Just proof -> fmap (fmap (const ())) (authority.verifyProof caller.principal proof Nothing)
+
+visiblePublicationsWith :: Authority -> VerifiedCaller -> Permission -> IO (Either AuthorityFailure (Set PublicationId))
+visiblePublicationsWith authority caller permission = runExceptT $ do
+  ExceptT (verifyCallerProof authority caller)
+  ExceptT (authority.lookup caller.principal permission)
 
 unavailableAuthority :: Authority
 unavailableAuthority =
@@ -129,6 +135,7 @@ unavailableAuthority =
     { authenticate = \_ -> unavailable,
       verifyProof = \_ _ _ -> unavailable,
       check = \_ _ _ -> unavailable,
+      checkMany = \_ _ -> unavailable,
       lookup = \_ _ -> unavailable,
       resolveSubject = \_ _ -> unavailable,
       changeRelations = \_ _ _ -> unavailable,

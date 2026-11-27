@@ -10,6 +10,42 @@
         ],
         "type": "string"
       },
+      "Connection_PublicationSummary": {
+        "properties": {
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/Edge_PublicationSummary"
+            },
+            "type": "array"
+          },
+          "pageInfo": {
+            "$ref": "#/components/schemas/PageInfo"
+          }
+        },
+        "required": [
+          "edges",
+          "pageInfo"
+        ],
+        "type": "object"
+      },
+      "Connection_RevisionView": {
+        "properties": {
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/Edge_RevisionView"
+            },
+            "type": "array"
+          },
+          "pageInfo": {
+            "$ref": "#/components/schemas/PageInfo"
+          }
+        },
+        "required": [
+          "edges",
+          "pageInfo"
+        ],
+        "type": "object"
+      },
       "CurrentPrecondition": {
         "properties": {
           "revision": {
@@ -24,6 +60,33 @@
           }
         },
         "type": "object"
+      },
+      "CurrentRevisionSummary": {
+        "properties": {
+          "revision": {
+            "type": "string"
+          },
+          "sequence": {
+            "format": "int64",
+            "maximum": 9223372036854775807,
+            "minimum": -9223372036854775808,
+            "type": "integer"
+          },
+          "viewerUrl": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "sequence",
+          "viewerUrl"
+        ],
+        "type": "object"
+      },
+      "Cursor": {
+        "description": "opaque pagination cursor",
+        "format": "base64url",
+        "type": "string"
       },
       "DiscussionRevision": {
         "properties": {
@@ -90,6 +153,36 @@
           "canonicalText",
           "selectorCapabilities",
           "deepLink"
+        ],
+        "type": "object"
+      },
+      "Edge_PublicationSummary": {
+        "properties": {
+          "cursor": {
+            "$ref": "#/components/schemas/Cursor"
+          },
+          "node": {
+            "$ref": "#/components/schemas/PublicationSummary"
+          }
+        },
+        "required": [
+          "node",
+          "cursor"
+        ],
+        "type": "object"
+      },
+      "Edge_RevisionView": {
+        "properties": {
+          "cursor": {
+            "$ref": "#/components/schemas/Cursor"
+          },
+          "node": {
+            "$ref": "#/components/schemas/RevisionView"
+          }
+        },
+        "required": [
+          "node",
+          "cursor"
         ],
         "type": "object"
       },
@@ -211,6 +304,41 @@
           "publication",
           "changed",
           "cleanupPending"
+        ],
+        "type": "object"
+      },
+      "PageInfo": {
+        "properties": {
+          "endCursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cursor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hasNextPage": {
+            "type": "boolean"
+          },
+          "hasPreviousPage": {
+            "type": "boolean"
+          },
+          "startCursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cursor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "hasNextPage",
+          "hasPreviousPage"
         ],
         "type": "object"
       },
@@ -492,6 +620,24 @@
         ],
         "type": "object"
       },
+      "PublicationDetail": {
+        "properties": {
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/PublicationSummary"
+          }
+        },
+        "required": [
+          "summary",
+          "capabilities"
+        ],
+        "type": "object"
+      },
       "PublicationDraft": {
         "properties": {
           "description": {
@@ -513,36 +659,15 @@
         ],
         "type": "object"
       },
-      "PublicationPage": {
+      "PublicationSummary": {
         "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/PublicationView"
-            },
-            "type": "array"
+          "createdAt": {
+            "$ref": "#/components/schemas/UTCTime"
           },
-          "nextCursor": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "type": "object"
-      },
-      "PublicationView": {
-        "properties": {
           "current": {
             "anyOf": [
               {
-                "type": "string"
+                "$ref": "#/components/schemas/CurrentRevisionSummary"
               },
               {
                 "type": "null"
@@ -559,20 +684,42 @@
               }
             ]
           },
+          "owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "publication": {
             "type": "string"
+          },
+          "revisionCount": {
+            "format": "int64",
+            "maximum": 9223372036854775807,
+            "minimum": -9223372036854775808,
+            "type": "integer"
           },
           "status": {
             "type": "string"
           },
           "title": {
             "type": "string"
+          },
+          "updatedAt": {
+            "$ref": "#/components/schemas/UTCTime"
           }
         },
         "required": [
           "publication",
           "title",
-          "status"
+          "status",
+          "createdAt",
+          "updatedAt",
+          "revisionCount"
         ],
         "type": "object"
       },
@@ -672,6 +819,35 @@
         ],
         "type": "object"
       },
+      "RelayPageError": {
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "parameter": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retryable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "retryable"
+        ],
+        "type": "object"
+      },
       "RevisionView": {
         "properties": {
           "agentSession": {
@@ -752,6 +928,38 @@
           "principal",
           "role",
           "present"
+        ],
+        "type": "object"
+      },
+      "SessionView": {
+        "properties": {
+          "accountableOwner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "kind",
+          "capabilities"
         ],
         "type": "object"
       },
@@ -1067,21 +1275,80 @@
             }
           },
           {
+            "description": "Forward page size (0..100). Defaults to 20 when neither 'first' nor 'last' is given. Cannot be combined with 'last' or 'before'.",
+            "in": "query",
+            "name": "first",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque cursor: return items after this position (forward pagination).",
             "in": "query",
             "name": "after",
             "required": false,
             "schema": {
+              "format": "base64url",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Backward page size (0..100). Cannot be combined with 'first' or 'after'.",
+            "in": "query",
+            "name": "last",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque cursor: return items before this position (backward pagination).",
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "format": "base64url",
               "type": "string"
             }
           },
           {
             "in": "query",
-            "name": "limit",
+            "name": "status",
             "required": false,
             "schema": {
-              "maximum": 9223372036854775807,
-              "minimum": -9223372036854775808,
-              "type": "integer"
+              "enum": [
+                "active",
+                "archived"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "relation",
+            "required": false,
+            "schema": {
+              "enum": [
+                "any",
+                "owned",
+                "managed",
+                "editable"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -1090,12 +1357,12 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PublicationPage"
+                  "$ref": "#/components/schemas/Connection_PublicationSummary"
                 }
               },
               "application/json;charset=utf-8": {
                 "schema": {
-                  "$ref": "#/components/schemas/PublicationPage"
+                  "$ref": "#/components/schemas/Connection_PublicationSummary"
                 }
               }
             },
@@ -1103,13 +1370,18 @@
           },
           "400": {
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Problem"
+                  "$ref": "#/components/schemas/RelayPageError"
+                }
+              },
+              "application/json;charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelayPageError"
                 }
               }
             },
-            "description": "Invalid request or `limit` or `after` or `X-En-Biscuit` or `Authorization`"
+            "description": "Invalid pagination or filter or `q` or `relation` or `status` or `X-En-Biscuit` or `Authorization`"
           },
           "401": {
             "content": {
@@ -1140,26 +1412,6 @@
               }
             },
             "description": "Publication or revision unavailable"
-          },
-          "409": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "413": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Publication limit exceeded"
           },
           "500": {
             "content": {
@@ -1346,12 +1598,12 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PublicationView"
+                  "$ref": "#/components/schemas/PublicationDetail"
                 }
               },
               "application/json;charset=utf-8": {
                 "schema": {
-                  "$ref": "#/components/schemas/PublicationView"
+                  "$ref": "#/components/schemas/PublicationDetail"
                 }
               }
             },
@@ -3276,6 +3528,57 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Forward page size (0..100). Defaults to 20 when neither 'first' nor 'last' is given. Cannot be combined with 'last' or 'before'.",
+            "in": "query",
+            "name": "first",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque cursor: return items after this position (forward pagination).",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "format": "base64url",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Backward page size (0..100). Cannot be combined with 'first' or 'after'.",
+            "in": "query",
+            "name": "last",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque cursor: return items before this position (backward pagination).",
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "format": "base64url",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "includeWithdrawn",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -3283,18 +3586,12 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/RevisionView"
-                  },
-                  "type": "array"
+                  "$ref": "#/components/schemas/Connection_RevisionView"
                 }
               },
               "application/json;charset=utf-8": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/RevisionView"
-                  },
-                  "type": "array"
+                  "$ref": "#/components/schemas/Connection_RevisionView"
                 }
               }
             },
@@ -3302,13 +3599,18 @@
           },
           "400": {
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Problem"
+                  "$ref": "#/components/schemas/RelayPageError"
+                }
+              },
+              "application/json;charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelayPageError"
                 }
               }
             },
-            "description": "Invalid request or `X-En-Biscuit` or `Authorization`"
+            "description": "Invalid pagination or filter or `includeWithdrawn` or `X-En-Biscuit` or `Authorization`"
           },
           "401": {
             "content": {
@@ -3339,26 +3641,6 @@
               }
             },
             "description": "`publication` or Publication or revision unavailable"
-          },
-          "409": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "413": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Publication limit exceeded"
           },
           "500": {
             "content": {
@@ -4476,6 +4758,123 @@
               }
             },
             "description": "`publication` or `upload` or `digest` or Publication or revision unavailable"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Publication limit exceeded"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal fault"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Dependency unavailable"
+          }
+        },
+        "security": [
+          {
+            "shomeiBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/session": {
+      "get": {
+        "operationId": "getSession",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-En-Biscuit",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionView"
+                }
+              },
+              "application/json;charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionView"
+                }
+              }
+            },
+            "description": "The authenticated caller"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or `X-En-Biscuit` or `Authorization`"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Permission required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Publication or revision unavailable"
           },
           "409": {
             "content": {

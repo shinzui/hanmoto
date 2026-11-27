@@ -6,6 +6,7 @@ import Hanmoto.Server.GuestShell (guestShell)
 import Hanmoto.Server.Management (Management (..), ViewGrantConfig (..), managementServer)
 import Hanmoto.Server.Problem (problemFormatters, problemMiddleware)
 import Hanmoto.Server.Viewer (serveViewer)
+import Hanmoto.Session.Handler (sessionServer)
 import Network.Wai (Application, mapResponseHeaders, pathInfo)
 import Servant.Health (ProbeCheck, healthServer)
 import Servant.Server (Context (..), Handler)
@@ -16,7 +17,11 @@ serviceServer = serveRoutes Nothing
 
 serveRoutes :: Maybe Management -> ProbeCheck -> ProbeCheck -> ServiceApi (AsServerT Handler)
 serveRoutes settings liveCheck readyCheck =
-  ServiceApi {health = healthServer liveCheck readyCheck, management = managementServer settings}
+  ServiceApi
+    { health = healthServer liveCheck readyCheck,
+      management = managementServer settings,
+      session = sessionServer settings
+    }
 
 -- Checks and production policy are supplied by the caller.
 mkApp :: ProbeCheck -> ProbeCheck -> IO Application

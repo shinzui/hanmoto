@@ -6,7 +6,6 @@ module Hanmoto.Publication.Store
     lookupPublicationReceipt,
     PublicationEffects,
     readPublication,
-    readVisiblePublications,
     claimPublicationProvisioning,
     readRevisionMetadata,
     resolveRevision,
@@ -30,6 +29,7 @@ import Data.Time (UTCTime, getCurrentTime)
 import Effectful (Eff, IOE, liftIO, (:>))
 import Effectful.Error.Static (Error)
 import Hanmoto.Generated.Nominals (labelIdText, parseLabelId)
+import Hanmoto.Publication.Catalog qualified as Catalog
 import Hanmoto.Publication.EventFields
 import Hanmoto.Publication.Generated.Codec (publicationCodec)
 import Hanmoto.Publication.Generated.Domain qualified as Domain
@@ -160,6 +160,8 @@ submitPublicationWith publication actor key mutation onCommit = do
             Just projection <- projectEvent latest.state event -> do
               writeProjection publicationKey committedVersion projection
               writePrivateData publicationKey mutation event
+              Catalog.writeCatalog publicationKey
+              updateRevisionCatalog publicationKey event projection
               advanceReferences publicationKey event
               onCommit pending.result
               writeReceipt publicationKey actor key fingerprint pending.result
@@ -348,6 +350,15 @@ writeProjection publication version state =
     """
     (object ["publication" .= publication, "version" .= version, "state" .= state])
 
+updateRevisionCatalog :: Text -> Domain.PublicationEvent -> PublicationState -> Tx.Transaction ()
+updateRevisionCatalog publication event state = case event of
+  Domain.RevisionPublished fields -> upsert fields.revisionId
+  Domain.RevisionWithdrawn fields -> upsert fields.revisionId
+  Domain.PublicationErased _ -> Catalog.removeRevisions publication
+  _ -> pure ()
+  where
+    upsert revision = mapM_ (Catalog.writeRevision publication) (Map.lookup (revisionIdText revision) state.revisions)
+
 writeReceipt :: Text -> CommandActor -> OperationKey -> Text -> PublicationResult -> Tx.Transaction ()
 writeReceipt publication actor key fingerprint result =
   writeJson
@@ -448,6 +459,9 @@ rebuildPublicationProjection publication = runTransaction $ do
             Right state -> do
               let StreamVersion version = info.version
               writeProjection publicationKey version state
+              Catalog.writeCatalog publicationKey
+              Catalog.removeRevisions publicationKey
+              mapM_ (Catalog.writeRevision publicationKey) state.revisions
               deletePublicationRows publicationKey "DELETE FROM hanmoto.blob_references WHERE publication_id = $1"
               forM_ (Map.elems state.revisions) $ \revision ->
                 whenLive revision (insertReferences publicationKey revision.revisionId revision.blobs)
@@ -492,28 +506,6 @@ readPublication publication =
         WHERE h.publication_id = $1
         """
         (Dec.rowMaybe ((,) <$> jsonColumn <*> nullableJsonColumn))
-
--- | En supplies the authorized identifiers. PostgreSQL intersects that set
--- with visible rows before reading metadata or applying the cursor and limit.
-readVisiblePublications ::
-  (Store :> es) => [PublicationId] -> Maybe PublicationId -> Int -> Eff es [(Text, PublicationState, PublicationMetadata)]
-readVisiblePublications allowed after limit =
-  runTransaction
-    $ Tx.statement
-      (object ["allowed" .= map KindID.toText allowed, "after" .= fmap KindID.toText after, "limit" .= limit])
-    $ jsonStatement
-      """
-      SELECT h.publication_id, h.state, m.details
-      FROM jsonb_to_record($1) AS request(allowed jsonb, after text, "limit" int)
-      CROSS JOIN LATERAL jsonb_array_elements_text(request.allowed) AS permitted(publication_id)
-      JOIN hanmoto.publication_state h USING (publication_id)
-      JOIN hanmoto.publication_metadata m USING (publication_id)
-      WHERE h.state->>'status' = 'Active'
-        AND (request.after IS NULL OR h.publication_id > request.after)
-      ORDER BY h.publication_id
-      LIMIT ($1->>'limit')::int
-      """
-      (Dec.rowList ((,,) <$> Dec.column (Dec.nonNullable Dec.text) <*> jsonColumn <*> jsonColumn))
 
 -- | Reserve a publication for a single create intent before writing En tuples.
 -- The public projection is committed only after the relationship write succeeds.

@@ -14,7 +14,7 @@ GET {{base_url}}/v1/publications/{{publication_id}}
 Authorization: Bearer {{person_token}}
 HTTP 200
 [Asserts]
-jsonpath "$.title" == "Hurl fixture"
+jsonpath "$.summary.title" == "Hurl fixture"
 
 PUT {{base_url}}/v1/publications/{{publication_id}}
 Authorization: Bearer {{person_token}}
@@ -39,6 +39,19 @@ Authorization: Bearer {{person_token}}
 HTTP 404
 [Asserts]
 jsonpath "$.code" == "publication_unavailable"
+
+GET {{base_url}}/v1/publications?first=1
+Authorization: Bearer {{person_token}}
+HTTP 200
+[Asserts]
+jsonpath "$.pageInfo.hasNextPage" exists
+
+GET {{base_url}}/v1/session
+Authorization: Bearer {{person_token}}
+HTTP 200
+[Asserts]
+jsonpath "$.kind" == "person"
+jsonpath "$.capabilities" includes "create_publication"
 
 DELETE {{base_url}}/v1/publications/{{publication_id}}
 Authorization: Bearer {{person_token}}

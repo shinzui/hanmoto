@@ -64,6 +64,8 @@ executable hanmoto
     mmzk-typeid ==0.7.1.2,
     mtl >=2.3 && <2.4,
     optparse-applicative >=0.19 && <0.20,
+    relay-pagination ^>=0.1.1.2 || ^>=0.2.0.0,
+    relay-pagination-servant ^>=0.1.1.2 || ^>=0.2.0.0,
     servant >=0.20.2 && <0.21,
     servant-client >=0.20.2 && <0.21,
     servant-client-core >=0.20.2 && <0.21,
