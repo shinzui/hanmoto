@@ -68,7 +68,7 @@ data Relation = Owner | Manager | Editor | Commenter | Viewer
   deriving stock (Eq, Ord, Show, Generic)
   deriving anyclass (FromJSON, ToJSON)
 
-data RelationChange = PutRelation !Subject !Relation | RemoveRelation !Subject !Relation
+data RelationChange = PutRelation !Subject !Relation | RemoveRelation !Subject !Relation | LinkPolicy
   deriving stock (Eq, Show, Generic)
   deriving anyclass (FromJSON, ToJSON)
 
@@ -83,6 +83,7 @@ data Authority = Authority
     resolveSubject :: !(Eligibility -> Text -> IO (Either AuthorityFailure Subject)),
     -- A mutation key identifies one atomic batch of idempotent tuple updates.
     changeRelations :: !(PublicationId -> Text -> [RelationChange] -> IO (Either AuthorityFailure ())),
+    linkPolicies :: !([PublicationId] -> IO (Either AuthorityFailure ())),
     checkShare :: !(PublicationId -> ShareId -> IO (Either AuthorityFailure ())),
     changeShare :: !(PublicationId -> ShareId -> Bool -> IO (Either AuthorityFailure ()))
   }
@@ -131,6 +132,7 @@ unavailableAuthority =
       lookup = \_ _ -> unavailable,
       resolveSubject = \_ _ -> unavailable,
       changeRelations = \_ _ _ -> unavailable,
+      linkPolicies = const unavailable,
       checkShare = \_ _ -> unavailable,
       changeShare = \_ _ _ -> unavailable
     }

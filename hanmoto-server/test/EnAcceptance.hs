@@ -1,7 +1,8 @@
 module EnAcceptance (exerciseEn) where
 
-import Control.Monad (replicateM)
-import Data.Aeson (Value, encode, object, (.=))
+import Control.Monad (forM_, replicateM)
+import Data.Aeson (Value, eitherDecode, encode, object, withObject, (.:), (.=))
+import Data.Aeson.Types (parseEither)
 import Data.ByteString.Char8 qualified as Bytes
 import Data.KindID qualified as KindID
 import Data.Set qualified as Set
@@ -23,12 +24,14 @@ exerciseEn url key = do
       authority = bindEn manager endpoint Auth.unavailableAuthority
       owner = Auth.PersonSubject "owner"
       reader = Auth.PersonSubject "reader"
+      administrator = Auth.PersonSubject "administrator"
+      teamAdmin = Auth.PersonSubject "team-administrator"
       operator = Auth.AgentSubject "operator"
       user person = Auth.Principal person Auth.Person Nothing
       agent = Auth.Principal operator (Auth.Agent (Just owner)) (Just "session")
       resource = Auth.ExistingPublication publication
       create = Auth.NewPublication publication
-      ownerWrites = [Auth.PutRelation owner Auth.Owner, Auth.PutRelation operator Auth.Editor]
+      ownerWrites = [Auth.PutRelation owner Auth.Owner, Auth.PutRelation operator Auth.Editor, Auth.LinkPolicy]
       transfer = [Auth.RemoveRelation owner Auth.Owner, Auth.PutRelation reader Auth.Owner]
       ref :: Text -> Text -> Value
       ref kind identifier = object ["objectType" .= kind, "objectId" .= identifier]
@@ -36,17 +39,24 @@ exerciseEn url key = do
       subject kind identifier = object ["kind" .= ("id" :: Text), "objectType" .= kind, "objectId" .= identifier]
       tuple :: Value -> Text -> Value -> Value
       tuple target relation principal = object ["object" .= target, "relation" .= relation, "subject" .= principal]
+      adminTeam = object ["kind" .= ("set" :: Text), "objectType" .= ("team" :: Text), "objectId" .= ("readers" :: Text), "relation" .= ("administrator_member" :: Text)]
       seed =
-        tuple (ref "publication_policy" "hanmoto") "creator" (subject "agent" "operator")
-          : tuple (ref "team" "readers") "member" (subject "person" "reader")
-          : [tuple (ref "publication" (KindID.toText pub)) "viewer" (subject "person" "reader") | pub <- otherPublications]
-      seedRequest =
+        [ tuple (ref "publication_policy" "hanmoto") "creator" (subject "agent" "operator"),
+          tuple (ref "publication_policy" "hanmoto") "administrator" (subject "person" "administrator"),
+          tuple (ref "publication_policy" "hanmoto") "administrator" adminTeam,
+          tuple (ref "team" "readers") "administrator_member" (subject "person" "team-administrator"),
+          tuple (ref "team" "readers") "member" (subject "person" "reader"),
+          tuple (ref "team" "readers") "member" (subject "agent" "operator")
+        ]
+          <> [tuple (ref "publication" (KindID.toText pub)) "viewer" (subject "person" "reader") | pub <- otherPublications]
+      post path body =
         endpoint
           { Http.method = "POST",
-            Http.path = "/v1/relationships",
+            Http.path = path,
             Http.requestHeaders = ("Content-Type", "application/json") : Http.requestHeaders endpoint,
-            Http.requestBody = Http.RequestBodyLBS (encode (object ["tuples" .= seed]))
+            Http.requestBody = Http.RequestBodyLBS (encode body)
           }
+      seedRequest = post "/v1/relationships" (object ["tuples" .= seed])
   reply <- Http.httpLbs seedRequest manager
   Http.responseStatus reply @?= status200
   let unauthenticated = bindEn manager base Auth.unavailableAuthority
@@ -56,6 +66,28 @@ exerciseEn url key = do
   authority.check (user owner) Auth.View resource >>= (@?= Left Auth.Denied)
   authority.changeRelations publication "initialize" ownerWrites >>= (@?= Right ())
   authority.changeRelations publication "initialize" ownerWrites >>= (@?= Right ())
+  let administratorPermissions = [Auth.View, Auth.ViewHistory, Auth.Manage, Auth.Erase, Auth.ShareInternal, Auth.ShareExternal]
+  forM_ administratorPermissions $ \permission ->
+    authority.check (user administrator) permission resource >>= (@?= Right ())
+  authority.check (user administrator) Auth.Publish resource >>= (@?= Left Auth.Denied)
+  authority.check (user teamAdmin) Auth.Manage resource >>= (@?= Right ())
+  let checkDirect =
+        post "/v1/check" $
+          object
+            [ "consistency" .= object ["mode" .= ("fullyConsistent" :: Text)],
+              "context" .= object ["values" .= object []],
+              "object" .= ref "publication" (KindID.toText publication),
+              "subject" .= subject "person" "administrator",
+              "permission" .= ("direct_manage" :: Text)
+            ]
+  direct <- Http.httpLbs checkDirect manager
+  Http.responseStatus direct @?= status200
+  let decision = eitherDecode (Http.responseBody direct) >>= parseEither (withObject "check" (\value -> value .: "decision" >>= withObject "decision" (.: "result")))
+  decision @?= Right ("denied" :: Text)
+  authority.lookup (user administrator) Auth.View >>= (@?= Right (Set.singleton publication))
+  authority.linkPolicies otherPublications >>= (@?= Right ())
+  authority.linkPolicies otherPublications >>= (@?= Right ())
+  authority.lookup (user administrator) Auth.View >>= (@?= Right (Set.fromList (publication : otherPublications)))
   authority.check (user owner) Auth.Erase resource >>= (@?= Right ())
   authority.check agent Auth.Publish resource >>= (@?= Right ())
   authority.check agent Auth.Erase resource >>= (@?= Left Auth.Denied)

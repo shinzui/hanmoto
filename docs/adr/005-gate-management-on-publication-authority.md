@@ -54,3 +54,6 @@ Forwarded proofs and the directory read belong to the Kikan integration. See
 mori://shinzui/kikan/docs/architecture-atlas,
 mori://shinzui/kikan-en/okf/improvement-requests/concepts/IR-6 and
 mori://shinzui/meibo/docs/initial-spec.
+
+[ADR 010](010-administer-publications-through-an-inherited-en-policy-relation.md)
+adds inherited standalone administrator permissions through the En policy.

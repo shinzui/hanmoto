@@ -31,8 +31,10 @@ bindEn manager endpoint authority =
       changeRelations = \publication _ changes ->
         runExceptT $
           writeTuples
-            [tuple publication subject relation | PutRelation subject relation <- changes]
+            ([tuple publication subject relation | PutRelation subject relation <- changes] <> [policyTuple publication | LinkPolicy <- changes])
             [tuple publication subject relation | RemoveRelation subject relation <- changes],
+      linkPolicies = \publications ->
+        runExceptT (mapM_ (\batch -> writeTuples (map policyTuple batch) []) (policyBatches publications)),
       checkShare = \publication share -> runExceptT $ do
         allowed <-
           post
@@ -69,6 +71,11 @@ bindEn manager endpoint authority =
         Just value
           | Set.member value seen -> throwError AuthorityUnavailable
           | otherwise -> pages query (Set.insert value seen) results (Just value)
+
+    policyBatches [] = []
+    policyBatches publications =
+      let (batch, remaining) = splitAt 100 publications
+       in batch : policyBatches remaining
 
     common principal permission =
       [ "subject" .= subjectWire principal.subject,
@@ -202,6 +209,14 @@ tuple publication subject relation =
     [ "object" .= objectRef "publication" (KindID.toText publication),
       "subject" .= subjectWire subject,
       "relation" .= relationName relation
+    ]
+
+policyTuple :: PublicationId -> Value
+policyTuple publication =
+  object
+    [ "object" .= objectRef "publication" (KindID.toText publication),
+      "subject" .= concrete "publication_policy" "hanmoto",
+      "relation" .= ("policy" :: Text)
     ]
 
 permissionName :: Permission -> Text

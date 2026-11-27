@@ -4,3 +4,4 @@
 0004-publication-provisioning.sql
 0005-delegated-sessions.sql
 0006-guest-shares.sql
+0007-publication-policy-links.sql

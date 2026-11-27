@@ -11,6 +11,12 @@ provenance:
     model: "claude-opus-5-5"
     harness: "claude-code"
     at: 2026-11-27T08:34:08Z
+  revisions:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-27T14:12:41Z
+      mode: "implement"
+      note: "Implement and verify inherited standalone administrator authorization"
 ---
 
 # Administer every publication through an inherited En policy
@@ -32,19 +38,19 @@ To see it working, grant the relationship in a disposable En and call the API as
 
 ## Progress
 
-- [ ] M1. The schema, the policy link and the arrow proof. `config/publication.en` declares `administrator`, `policy` and the `direct_*` permissions. New publications write the policy link in their creation batch, and the startup reconciler links existing ones. The En acceptance test shows `check` and `lookup` admitting a subject that holds only `administrator`, and the En commit is recorded.
+- [x] 2026-11-27, M1. En commit `001c2014baaaae172cb1dac7cad842aa8c23307f` passed the standalone schema check and the live adapter tests for inherited check and paged lookup. The real Shomei and En stack verified administrator access to someone else’s publication and startup repair of missing links.
 - [ ] M2. Administrator reads. `GET /v1/admin/publications` and `GET /v1/admin/administrators` serve Relay connections with conformance tests, `GET /v1/session` reports `administer`, OpenAPI is regenerated, and `tests/api/administration.hurl` passes.
 - [ ] M3. The administrative audit. Activity entries carry `administrative`. Inherited mutations and administrator view grants record administrative entries (`view_granted` for content), as shown by a server test and the Hurl fragment.
 
 
 ## Surprises & Discoveries
 
-(None yet.)
+The original standalone team membership relation admits agents. The administrator grant instead accepts `team#administrator_member`, a person-only userset. A live En probe confirmed direct person and team administrator check and lookup, while an ordinary agent on that team was denied. [ADR 010](../adr/010-administer-publications-through-an-inherited-en-policy-relation.md) records the rule.
 
 
 ## Decision Log
 
-- Decision: Administrators are persons and team members, never agents. The relation reads `relation administrator: person, team#member`.
+- Decision: Administrators are persons and team members, never agents. The relation reads `relation administrator: person, team#administrator_member`.
   Rationale: An agent acting with deployment-wide authority would let one leaked machine token read and erase every publication. Hanmoto's agents always act for an accountable person (ADR 005). A person who wants an agent's help can delegate, and the delegated token then carries that agent's own, narrower authority. Allowing agents later only widens the relation's allowed subjects, which En accepts as an additive schema change. Narrowing an existing relation is refused while live tuples use it.
   Date: 2026-11-27.
 
@@ -95,7 +101,7 @@ Hanmoto is a Haskell service that stores immutable revisions of HTML publication
 
 This milestone has no prerequisite and should run early. If En cannot follow the arrow in `lookup` or `batch-check`, the whole design changes. Treat the arrow proof as a prototype gate. If it fails against the En commit in use, stop and record the failure in Surprises & Discoveries. Then either raise an improvement request against mori://shinzui/en or fall back to Hanmoto-side policy checks, and choose between them with the MasterPlan's owner, since the fallback contradicts ADR 005.
 
-Edit `config/publication.en`. On `publication_policy`, keep the existing relations and add `relation administrator: person, team#member` and `permission can_administer = administrator`. Subject lists are comma-separated, as the existing `creator: person, agent, team#member` line shows, and permission unions use `|`. On `publication`, add `relation policy: publication_policy` and rewrite the permissions as below.
+Edit `config/publication.en`. On `publication_policy`, keep the existing relations and add `relation administrator: person, team#administrator_member` and `permission can_administer = administrator`. Subject lists are comma-separated, as the existing `creator: person, agent, team#member` line shows, and permission unions use `|`. On `publication`, add `relation policy: publication_policy` and rewrite the permissions as below.
 
 ```text
   permission direct_erase = owner

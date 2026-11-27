@@ -115,6 +115,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                       atomicModifyIORef' roles (\current -> (Map.alter (Just . applyChanges changes . maybe [] id) publication current, ()))
                       interrupted <- readIORef failProvision
                       pure (if interrupted then Left Auth.AuthorityUnavailable else Right ()),
+                    linkPolicies = Auth.unavailableAuthority.linkPolicies,
                     checkShare = Auth.unavailableAuthority.checkShare,
                     changeShare = Auth.unavailableAuthority.changeShare
                   }
@@ -289,6 +290,7 @@ applyChanges changes roles = Set.toList (foldl update (Set.fromList roles) chang
   where
     update current (Auth.PutRelation subject relation) = Set.insert (subject, relation) current
     update current (Auth.RemoveRelation subject relation) = Set.delete (subject, relation) current
+    update current Auth.LinkPolicy = current
 
 filterIO :: (a -> IO Bool) -> [a] -> IO [a]
 filterIO predicate =

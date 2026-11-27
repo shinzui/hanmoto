@@ -47,6 +47,7 @@ import Hanmoto.Publication.Storage.SignedUpload qualified as Storage
 import Hanmoto.Publication.Storage.TextMap qualified as TextMap
 import Hanmoto.Publication.Store qualified as Store
 import Hanmoto.Server.Authority qualified as Auth
+import Hanmoto.Server.PolicyLinks qualified as PolicyLinks
 import Hanmoto.Server.RoleJournal qualified as Roles
 import Hanmoto.Server.ShareStore qualified as Shares
 import Kiroku.Store.Effect (Store)
@@ -553,8 +554,11 @@ createPublication environment caller publication key draft = withRoleFence envir
       unless (isNothing state) (throwError (Failed Problems.publicationExists "This publication identity is already reserved"))
       reserved <- db environment (Store.claimPublicationProvisioning publication (actor caller) key ownerKey details)
       unless reserved (throwError (Failed Problems.publicationExists "This publication identity is already reserved"))
-      provider (environment.authority.changeRelations publication (digestIntent publication (actor caller) key ("create" :: Text, ownerKey, details)) relations)
-      mutate environment caller publication key mutation
+      provider (environment.authority.changeRelations publication (digestIntent publication (actor caller) key ("create" :: Text, ownerKey, details)) (relations <> [Auth.LinkPolicy]))
+      result <-
+        db environment (Store.submitPublicationWith publication (actor caller) key mutation (const (PolicyLinks.markLinked publication)))
+          >>= liftEither domainFailure
+      pure (resultValue publication False result)
 
 configureRole :: Management -> Auth.VerifiedCaller -> PublicationId -> Domain.OperationKey -> RoleRequest -> Operation MutationResult
 configureRole environment caller publication key request =

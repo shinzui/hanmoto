@@ -158,6 +158,13 @@ def exercise(stack, directory, shares):
     admin("users", "create", "--email", email, "--email-verified", data=(password + "\n").encode())
     login = request(shomei_port, "POST", "/v1/auth/login", data={"loginId": email, "password": password})
     person_token = login["token"]["accessToken"]
+    administrator_email = "standalone-admin@example.test"
+    administrator_password = secrets.token_urlsafe(28)
+    admin("users", "create", "--email", administrator_email, "--email-verified", data=(administrator_password + "\n").encode())
+    administrator_login = request(shomei_port, "POST", "/v1/auth/login", data={
+        "loginId": administrator_email, "password": administrator_password,
+    })
+    administrator_token = administrator_login["token"]["accessToken"]
     introspector = service_account(admin, "Hanmoto introspection")
     agent_client = service_account(admin, "Publication agent", SCOPE, "fixture:other", "token-exchange:subject")
     machine = oracle(shomei_port, agent_client, "token", {"grant_type": "client_credentials", "scope": SCOPE})["access_token"]
@@ -172,6 +179,7 @@ def exercise(stack, directory, shares):
         return oracle(shomei_port, introspector, "introspect", {"token": token})
 
     person, agent, delegation = map(evidence, (person_token, machine, delegated))
+    administrator = evidence(administrator_token)
     assert [record["session_kind"] for record in (person, agent, delegation)] == ["interactive", "machine", "delegated"]
 
     storage = directory / "objects"
@@ -191,6 +199,8 @@ def exercise(stack, directory, shares):
     policy = en_object("publication_policy", "hanmoto")
     agent_id = "agent:" + agent["sub"]
     request(en_port, "POST", "/v1/relationships", token=en_key, data={"tuples": [
+        en_tuple(policy, "administrator", "person", administrator["sub"]),
+        en_tuple(policy, "member", "person", administrator["sub"]),
         en_tuple(policy, "member", "person", person["sub"]), en_tuple(policy, "member", "agent", agent_id),
         en_tuple(policy, "creator", "person", person["sub"]), en_tuple(policy, "creator", "agent", agent_id),
         en_tuple(en_object("agent", agent_id), "responsible_person", "person", person["sub"]),
@@ -235,6 +245,22 @@ def exercise(stack, directory, shares):
         assert f"{name} publication".encode() in content
         shell, _ = request(server_port, "GET", urllib.parse.urlsplit(published["viewerUrl"]).path)
         assert b"Hanmoto viewer" in shell
+    request(server_port, "GET", reports[0], token=administrator_token)
+    assert run(["psql", connection["hanmoto"], "-Atc", "SELECT count(*) FROM hanmoto.publication_policy_links"]).strip() == b"3"
+    stop(server)
+    # Simulate publications that already existed when policy links were introduced.
+    old_links = [en_tuple(en_object("publication", path.rsplit("/", 1)[1]), "policy", "publication_policy", "hanmoto")
+                 for path in reports]
+    request(en_port, "POST", "/v1/relationships", token=en_key, data={"tuples": [], "deletes": old_links})
+    run(["psql", connection["hanmoto"], "-Atc", "DELETE FROM hanmoto.publication_policy_links"])
+    server = boot(stack, "HANMOTO_SERVER", server_port, server_env)
+    for _ in range(35):
+        if run(["psql", connection["hanmoto"], "-Atc", "SELECT count(*) FROM hanmoto.publication_policy_links"]).strip() == b"3":
+            break
+        time.sleep(0.1)
+    else:
+        raise AssertionError("Existing publication policy links did not reconcile")
+    request(server_port, "GET", reports[0], token=administrator_token)
     assert len(request(server_port, "GET", "/v1/publications", token=person_token)["items"]) == 3
     assert len(request(server_port, "GET", "/v1/publications", token=machine)["items"]) == 2
     request(server_port, "GET", reports[0], token=machine, expected=403)

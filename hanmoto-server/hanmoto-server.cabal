@@ -52,6 +52,7 @@ library
     Hanmoto.Server.Cors
     Hanmoto.Server.En
     Hanmoto.Server.Management
+    Hanmoto.Server.PolicyLinks
     Hanmoto.Server.Problem
     Hanmoto.Server.RoleJournal
     Hanmoto.Server.Shomei
@@ -135,6 +136,7 @@ executable hanmoto-server
 
   build-depends:
     aeson >=2.2 && <2.4,
+    async >=2.2 && <2.3,
     base >=4.21 && <4.22,
     bytestring >=0.12 && <0.13,
     effectful ==2.7.1.0,

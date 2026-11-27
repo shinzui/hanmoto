@@ -10,6 +10,7 @@ module Standalone
 where
 
 import Control.Applicative ((<|>))
+import Control.Concurrent.Async (withAsync)
 import Data.Aeson (object, (.=))
 import Data.ByteString qualified as Bytes
 import Data.Text (Text)
@@ -26,9 +27,10 @@ import Hanmoto.Publication.Storage.Filesystem (filesystemReader, filesystemWrite
 import Hanmoto.Publication.Storage.Gcs (GcsEnvironment, gcsReader, gcsWriter)
 import Hanmoto.Publication.Storage.Publish (Publisher (..))
 import Hanmoto.Publication.Storage.SignedUpload (iamSignBlob, signStagedPut)
-import Hanmoto.Server.Authority (AuthorityFailure (..))
+import Hanmoto.Server.Authority (Authority (linkPolicies), AuthorityFailure (..))
 import Hanmoto.Server.En (bindStandaloneEn)
 import Hanmoto.Server.Management (AssociationLookup (..), DatabaseEffects, Management (..), ShareConfig (..), ViewGrantConfig (..))
+import Hanmoto.Server.PolicyLinks qualified as PolicyLinks
 import Hanmoto.Server.Shomei (ShomeiPolicy (..), authenticateShomei)
 import Hasql.Connection.Settings qualified as Settings
 import Hasql.Decoders qualified as Dec
@@ -245,7 +247,13 @@ withStandalone connection config action = do
         authority = bindStandaloneEn manager en (authenticateShomei manager shomei config.shomeiPolicy) (persistDelegation runDatabase config.shomeiPolicy.issuer)
         grants = ViewGrantConfig signer config.contentDomain 600 getCurrentTime
     -- The project association projection will supply this lookup.
-    action (Management authority publisher runDatabase config.viewerBase upload (Just grants) shares (const (pure AssociationUnavailable)) config.allowedOrigins)
+    let reconcile =
+          PolicyLinks.reconcilePolicyLinks
+            (runDatabase PolicyLinks.unlinked)
+            authority.linkPolicies
+            (runDatabase . runTransaction . mapM_ PolicyLinks.markLinked)
+    withAsync reconcile $ \_ ->
+      action (Management authority publisher runDatabase config.viewerBase upload (Just grants) shares (const (pure AssociationUnavailable)) config.allowedOrigins)
   where
     credential = urlEncode True . encodeUtf8
 
