@@ -39,8 +39,8 @@ To see it working, grant the relationship in a disposable En and call the API as
 ## Progress
 
 - [x] 2026-11-27, M1. En commit `001c2014baaaae172cb1dac7cad842aa8c23307f` passed the standalone schema check and the live adapter tests for inherited check and paged lookup. The real Shomei and En stack verified administrator access to someone else’s publication and startup repair of missing links.
-- [ ] M2. Administrator reads. `GET /v1/admin/publications` and `GET /v1/admin/administrators` serve Relay connections with conformance tests, `GET /v1/session` reports `administer`, OpenAPI is regenerated, and `tests/api/administration.hurl` passes.
-- [ ] M3. The administrative audit. Activity entries carry `administrative`. Inherited mutations and administrator view grants record administrative entries (`view_granted` for content), as shown by a server test and the Hurl fragment.
+- [x] 2026-11-27, M2. Deployment catalog and administrator pages passed typed and live-En conformance. OpenAPI and the authenticated session and administrator recipe passed.
+- [x] 2026-11-27, M3. The live administration recipe proved inherited archive, restore and view-grant audit. In-process tests distinguish the owner’s direct archive from inherited actions.
 
 
 ## Surprises & Discoveries
@@ -69,7 +69,7 @@ The original standalone team membership relation admits agents. The administrato
 
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+The standalone En policy now controls administrator listings, publication access and inherited mutations. Administrative grants and actions produce marked activity records. Erasure retains a deployment tombstone and only the erasure activity. [ADR 010](../adr/010-administer-publications-through-an-inherited-en-policy-relation.md) records the policy and audit decisions.
 
 
 ## Context and Orientation

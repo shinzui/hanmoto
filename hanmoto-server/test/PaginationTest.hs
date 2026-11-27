@@ -13,6 +13,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Time (UTCTime, addUTCTime, getCurrentTime)
+import Hanmoto.Administration.Api qualified as Admin
 import Hanmoto.Api (ServiceApi (..))
 import Hanmoto.Api.Page (PageOutcome (..))
 import Hanmoto.Api.Publication
@@ -118,6 +119,8 @@ main =
         must (runStore (runTransaction (Tx.statement (object ["publication" .= KindID.toText history, "labels" .= labelValues]) seedLabels)))
         must (runStore (runTransaction (Tx.statement (KindID.toText history) seedActivity)))
         activityOrder <- must (runStore (runTransaction (Tx.statement (KindID.toText history) readActivityOrder)))
+        must (runStore (runTransaction (Tx.statement () seedAdminTombstone)))
+        adminOrder <- must (runStore (runTransaction (Tx.statement () readAdminOrder)))
         testWithApplication (mkAppWithManagement settings (pure Healthy) (pure Healthy)) $ \port -> do
           manager <- newManager defaultManagerSettings
           let client = mkClientEnv manager (BaseUrl Http "127.0.0.1" port "")
@@ -132,6 +135,7 @@ main =
               shares page status = must (runClientM (api.listShares token Nothing page status) client) >>= pageSuccess
               labelPage page = must (runClientM (api.listLabels token Nothing page) client) >>= pageSuccess
               activities page = must (runClientM (api.activity token Nothing page []) client) >>= pageSuccess
+              adminPage page status owner query = must (runClientM (serviceClient.administration.publications token Nothing page status owner query) client) >>= pageSuccess
               shareOrder (_, identifier, created, _) = (Down created, identifier)
               shareKey row = (Down row.createdAt, row.share)
               allSequences = [105, 104 .. 1]
@@ -193,6 +197,17 @@ main =
                   id
                   (\request -> fmap (.activity) <$> activities (clientPage request))
                   (pure activityOrder),
+                testConformance
+                  "administrator catalog includes the entire deployment"
+                  (defaultConformanceConfig 20)
+                  id
+                  (\request -> fmap (.publication) <$> adminPage (clientPage request) Nothing Nothing Nothing)
+                  (pure adminOrder),
+                testCase "administrator filters limit the result without exposing erased metadata" $ do
+                  erased <- adminPage (forwardPage 100 Nothing) (Just Admin.CatalogErased) Nothing Nothing
+                  map (\edge -> (edge.node.status, edge.node.title, edge.node.description)) erased.edges @?= [("erased", Nothing, Nothing)]
+                  owned <- adminPage (forwardPage 100 Nothing) (Just Admin.CatalogArchived) (Just "archive-owner") (Just "Archive")
+                  map (\edge -> (edge.node.publication, edge.node.title)) owned.edges @?= [("archived-fixture", Just "Archive sample")],
                 testCase "CLI writes all revision pages as one array" $
                   assertCliHistory port history allSequences
               ]
@@ -283,6 +298,26 @@ readActivityOrder =
     ORDER BY recorded_at DESC, activity_id ASC
     """
     (Enc.param (Enc.nonNullable Enc.text))
+    (Dec.rowList (Dec.column (Dec.nonNullable Dec.text)))
+
+seedAdminTombstone :: Statement () ()
+seedAdminTombstone =
+  preparable
+    """
+    INSERT INTO hanmoto.publication_catalog
+      (publication_id, title, status, owner, created_at, updated_at, revision_count)
+    VALUES
+      ('erased-fixture', NULL, 'erased', NULL, now(), now(), 0),
+      ('archived-fixture', 'Archive sample', 'archived', 'archive-owner', now(), now(), 0)
+    """
+    Enc.noParams
+    Dec.noResult
+
+readAdminOrder :: Statement () [Text]
+readAdminOrder =
+  preparable
+    "SELECT publication_id FROM hanmoto.publication_catalog ORDER BY updated_at DESC, publication_id ASC"
+    Enc.noParams
     (Dec.rowList (Dec.column (Dec.nonNullable Dec.text)))
 
 assertCliHistory :: Int -> PublicationId -> [Int64] -> IO ()

@@ -59,6 +59,7 @@ library
     Hanmoto.Server.Viewer
 
   other-modules:
+    Hanmoto.Administration.Handler
     Hanmoto.Server.GuestShell
     Hanmoto.Server.ProviderHttp
     Hanmoto.Server.ShareStore

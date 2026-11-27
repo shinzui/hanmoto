@@ -7,6 +7,7 @@ module Hanmoto.Publication.Activity
     ActivityRecord (..),
     ActivityRow (..),
     recordActivity,
+    recordViewGrantActivity,
     eraseActivity,
     eventActivity,
     readActivityPage,
@@ -52,6 +53,7 @@ data ActivityKind
   | ShareCreated
   | ShareRevoked
   | Erased
+  | ViewGranted
   deriving stock (Eq, Show, Bounded, Enum)
 
 kindText :: ActivityKind -> Text
@@ -69,6 +71,7 @@ kindText = \case
   ShareCreated -> "share_created"
   ShareRevoked -> "share_revoked"
   Erased -> "erased"
+  ViewGranted -> "view_granted"
 
 parseKind :: Text -> Maybe ActivityKind
 parseKind name = find ((== name) . kindText) [minBound .. maxBound]
@@ -88,6 +91,7 @@ data ActivityRecord = ActivityRecord
     agentSession :: !(Maybe Text),
     revisionId :: !(Maybe Text),
     revisionSequence :: !(Maybe Int64),
+    administrative :: !Bool,
     details :: !Value
   }
 
@@ -111,21 +115,39 @@ recordActivity record = do
           "session" .= record.agentSession,
           "revision" .= record.revisionId,
           "sequence" .= record.revisionSequence,
+          "administrative" .= record.administrative,
           "details" .= record.details
         ]
     statement =
       preparable
         """
         INSERT INTO hanmoto.publication_activity
-          (publication_id, source_key, recorded_at, kind, actor, agent_session, revision_id, revision_sequence, details)
-        SELECT publication, source, recorded, kind, actor, session, revision, sequence, details
+          (publication_id, source_key, recorded_at, kind, actor, agent_session, revision_id, revision_sequence, administrative, details)
+        SELECT publication, source, recorded, kind, actor, session, revision, sequence, administrative, details
         FROM jsonb_to_record($1) AS entry(publication text, source text, recorded timestamptz,
-          kind text, actor text, session text, revision text, sequence bigint, details jsonb)
+          kind text, actor text, session text, revision text, sequence bigint, administrative boolean, details jsonb)
         ON CONFLICT (publication_id, source_key) DO NOTHING
         RETURNING activity_id
         """
         (Enc.param (Enc.nonNullable Enc.jsonb))
         (Dec.rowMaybe (column Dec.int8))
+
+-- Serialize with projection updates so a late grant cannot add activity
+-- after its publication was archived or erased.
+recordViewGrantActivity :: ActivityRecord -> Tx.Transaction Bool
+recordViewGrantActivity record = do
+  active <-
+    Tx.statement record.publication $
+      preparable
+        """
+        SELECT state->>'status' = 'Active' FROM hanmoto.publication_state
+        WHERE publication_id = $1 FOR UPDATE
+        """
+        (Enc.param (Enc.nonNullable Enc.text))
+        (Dec.rowMaybe (column Dec.bool))
+  case active of
+    Just True -> recordActivity record
+    _ -> pure False
 
 eraseActivity :: Text -> Tx.Transaction ()
 eraseActivity publication =
@@ -168,7 +190,7 @@ eventActivity publication version mutation state = \case
     base Erased fields.actor fields.timestamp
   where
     source = "event:" <> Text.pack (show version)
-    base kind actor timestamp = ActivityRecord publication source timestamp kind actor Nothing Nothing Nothing (object [])
+    base kind actor timestamp = ActivityRecord publication source timestamp kind actor Nothing Nothing Nothing False (object [])
     withRevision kind actor timestamp revision =
       let key = revisionIdText revision
        in (base kind actor timestamp)
@@ -185,15 +207,15 @@ backfillRelatedActivity publication =
       """
       WITH inserted AS (
         INSERT INTO hanmoto.publication_activity
-          (publication_id, source_key, recorded_at, kind, actor, agent_session, revision_id, details)
+          (publication_id, source_key, recorded_at, kind, actor, agent_session, revision_id, administrative, details)
         SELECT publication_id, 'share:' || sequence, recorded_at,
                CASE kind WHEN 'created' THEN 'share_created' ELSE 'share_revoked' END,
-               actor, NULL, revision_id,
+               actor, NULL, revision_id, false,
                jsonb_build_object('share', share_id, 'audience', audience, 'expiresAt', expires_at)
         FROM hanmoto.share_facts WHERE publication_id = $1
         UNION ALL
         SELECT publication_id, 'role:' || actor || ':' || operation_key, created_at,
-               'role_changed', actor, intent->>'session', NULL,
+               'role_changed', actor, intent->>'session', NULL, COALESCE((intent->>'administrative')::boolean, false),
                jsonb_build_object('changes', intent->'relations')
         FROM hanmoto.publication_role_intents
         WHERE publication_id = $1 AND result IS NOT NULL AND intent->>'owner' IS NULL
@@ -215,7 +237,7 @@ readActivityPage publication kinds page =
     query =
       """
       SELECT activity_id, publication_id, source_key, recorded_at, kind, actor,
-             agent_session, revision_id, revision_sequence, details
+             agent_session, revision_id, revision_sequence, administrative, details
       FROM hanmoto.publication_activity
       WHERE publication_id =
       """
@@ -239,6 +261,7 @@ readActivityPage publication kinds page =
                 <*> Dec.column (Dec.nullable Dec.text)
                 <*> Dec.column (Dec.nullable Dec.text)
                 <*> Dec.column (Dec.nullable Dec.int8)
+                <*> column Dec.bool
                 <*> column Dec.jsonb
             )
 

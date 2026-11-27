@@ -17,7 +17,7 @@ import Data.Aeson (FromJSON, ToJSON, Value, object, (.=))
 import Data.Aeson qualified as Json
 import Data.Aeson.Types (Pair)
 import Data.KindID qualified as KindID
-import Data.Maybe (isJust, isNothing)
+import Data.Maybe (fromMaybe, isJust, isNothing)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Time (UTCTime)
@@ -43,7 +43,8 @@ data RoleIntent = RoleIntent
     operation :: !Text,
     fingerprint :: !Text,
     relations :: ![RelationChange],
-    owner :: !(Maybe Text)
+    owner :: !(Maybe Text),
+    administrative :: !(Maybe Bool)
   }
   deriving stock (Eq, Show, Generic)
   deriving anyclass (FromJSON, ToJSON)
@@ -109,6 +110,7 @@ finishRoleIntent publication intent instant result = do
           intent.session
           Nothing
           Nothing
+          (fromMaybe False intent.administrative)
           (object ["changes" .= intent.relations])
 
 intentScope :: PublicationId -> RoleIntent -> [Pair] -> Value

@@ -3,6 +3,7 @@
 module Hanmoto.Publication.Store
   ( submitPublication,
     submitPublicationWith,
+    submitPublicationAudited,
     lookupPublicationReceipt,
     PublicationEffects,
     readPublication,
@@ -100,7 +101,18 @@ submitPublicationWith ::
   PublicationMutation ->
   (PublicationResult -> Tx.Transaction ()) ->
   Eff es (Either PublicationFailure PublicationResult)
-submitPublicationWith publication actor key mutation onCommit = do
+submitPublicationWith = submitPublicationAudited False
+
+submitPublicationAudited ::
+  (PublicationEffects es) =>
+  Bool ->
+  PublicationId ->
+  CommandActor ->
+  OperationKey ->
+  PublicationMutation ->
+  (PublicationResult -> Tx.Transaction ()) ->
+  Eff es (Either PublicationFailure PublicationResult)
+submitPublicationAudited administrative publication actor key mutation onCommit = do
   now <- liftIO getCurrentTime
   labelCandidate <- case mutation of
     SetRevisionLabel {} -> liftIO (KindID.toText <$> KindID.genKindID @"label")
@@ -165,7 +177,8 @@ submitPublicationWith publication actor key mutation onCommit = do
             Just projection <- projectEvent latest.state event -> do
               writeProjection publicationKey committedVersion projection
               writePrivateData publicationKey mutation event
-              void (Activity.recordActivity (Activity.eventActivity publicationKey committedVersion (Just mutation) projection event))
+              let activity = Activity.eventActivity publicationKey committedVersion (Just mutation) projection event
+              void (Activity.recordActivity activity {Activity.administrative = administrative})
               Catalog.writeCatalog publicationKey
               updateRevisionCatalog publicationKey event projection
               advanceReferences publicationKey event

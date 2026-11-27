@@ -8,7 +8,9 @@ module Hanmoto.Publication.Storage.Publish
     stageFile,
     publishRevision,
     withdrawRevision,
+    withdrawRevisionAudited,
     erasePublication,
+    erasePublicationAudited,
     sweepStorage,
     readCanonicalText,
   )
@@ -284,8 +286,21 @@ withdrawRevision ::
   Text ->
   Maybe RevisionId ->
   Eff es (Either PublishFailure PublicationResult)
-withdrawRevision publisher publication actor key revision reason replacement =
-  retireRevisions publisher publication actor key (WithdrawRevision revision reason replacement) (Just revision)
+withdrawRevision = withdrawRevisionAudited False
+
+withdrawRevisionAudited ::
+  (PublicationEffects es) =>
+  Bool ->
+  Publisher ->
+  PublicationId ->
+  CommandActor ->
+  OperationKey ->
+  RevisionId ->
+  Text ->
+  Maybe RevisionId ->
+  Eff es (Either PublishFailure PublicationResult)
+withdrawRevisionAudited administrative publisher publication actor key revision reason replacement =
+  retireRevisions administrative publisher publication actor key (WithdrawRevision revision reason replacement) (Just revision)
 
 erasePublication ::
   (PublicationEffects es) =>
@@ -294,11 +309,22 @@ erasePublication ::
   CommandActor ->
   OperationKey ->
   Eff es (Either PublishFailure PublicationResult)
-erasePublication publisher publication actor key =
-  retireRevisions publisher publication actor key ErasePublication Nothing
+erasePublication = erasePublicationAudited False
+
+erasePublicationAudited ::
+  (PublicationEffects es) =>
+  Bool ->
+  Publisher ->
+  PublicationId ->
+  CommandActor ->
+  OperationKey ->
+  Eff es (Either PublishFailure PublicationResult)
+erasePublicationAudited administrative publisher publication actor key =
+  retireRevisions administrative publisher publication actor key ErasePublication Nothing
 
 retireRevisions ::
   (PublicationEffects es) =>
+  Bool ->
   Publisher ->
   PublicationId ->
   CommandActor ->
@@ -306,10 +332,10 @@ retireRevisions ::
   PublicationMutation ->
   Maybe RevisionId ->
   Eff es (Either PublishFailure PublicationResult)
-retireRevisions publisher publication actor key mutation revision =
+retireRevisions administrative publisher publication actor key mutation revision =
   runExceptT $ withPublicationLock publisher publication $ do
     let value = object ["publication" .= KindID.toText publication, "revision" .= fmap revisionIdText revision]
-    result <- lift $ submitPublicationWith publication actor key mutation $ \_ -> do
+    result <- lift $ submitPublicationAudited administrative publication actor key mutation $ \_ -> do
       write
         """
         INSERT INTO hanmoto.manifest_cleanup (publication_id, revision_id, generation)

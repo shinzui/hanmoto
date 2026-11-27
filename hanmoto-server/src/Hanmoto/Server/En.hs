@@ -38,6 +38,18 @@ bindEn manager endpoint authority =
           writeTuples
             ([tuple publication subject relation | PutRelation subject relation <- changes] <> [policyTuple publication | LinkPolicy <- changes])
             [tuple publication subject relation | RemoveRelation subject relation <- changes],
+      holdsDirectly = \principal permission publication ->
+        runExceptT $
+          case directPermission permission of
+            Nothing -> pure True
+            Just direct ->
+              post "/v1/check" (fullyConsistent <> directFields principal publication direct) checkResponse,
+      readAdministrators =
+        relationshipPage manager endpoint "publication_policy" "hanmoto" "administrator" $ \value -> do
+          subject <- readSubject "administrator_member" value
+          case subject of
+            AgentSubject _ -> fail "Unexpected administrator subject"
+            _ -> pure subject,
       readRoles = \publication relation ->
         relationshipPage manager endpoint "publication" (KindID.toText publication) (relationName relation) (readSubject "member"),
       linkPolicies = \publications ->
@@ -78,6 +90,12 @@ bindEn manager endpoint authority =
         Just value
           | Set.member value seen -> throwError AuthorityUnavailable
           | otherwise -> pages query (Set.insert value seen) results (Just value)
+
+    directFields principal publication direct =
+      [ "subject" .= subjectWire principal.subject,
+        "permission" .= direct,
+        "object" .= resourceRef (ExistingPublication publication)
+      ]
 
     policyBatches [] = []
     policyBatches publications =
@@ -293,6 +311,7 @@ policyTuple publication =
 permissionName :: Permission -> Text
 permissionName = \case
   Create -> "can_create"
+  Administer -> "can_administer"
   View -> "can_view"
   ViewHistory -> "can_view_history"
   Publish -> "can_publish"
@@ -301,6 +320,16 @@ permissionName = \case
   Erase -> "can_erase"
   ShareInternal -> "can_share_internal"
   ShareExternal -> "can_share_external"
+
+directPermission :: Permission -> Maybe Text
+directPermission = \case
+  View -> Just "direct_view"
+  ViewHistory -> Just "direct_view_history"
+  Manage -> Just "direct_manage"
+  Erase -> Just "direct_erase"
+  ShareInternal -> Just "direct_share_internal"
+  ShareExternal -> Just "direct_share_external"
+  _ -> Nothing
 
 relationName :: Relation -> Text
 relationName = \case

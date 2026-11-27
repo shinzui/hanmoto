@@ -58,7 +58,7 @@ data PrincipalKind = Person | Agent !(Maybe Subject)
 data Eligibility = ActiveOnly | AnyLifecycle
   deriving stock (Eq, Show)
 
-data Permission = Create | View | ViewHistory | Publish | Manage | Own | Erase | ShareInternal | ShareExternal
+data Permission = Create | Administer | View | ViewHistory | Publish | Manage | Own | Erase | ShareInternal | ShareExternal
   deriving stock (Eq, Ord, Show)
 
 data Resource = NewPublication !PublicationId | ExistingPublication !PublicationId | DeploymentPolicy
@@ -87,6 +87,8 @@ data Authority = Authority
     resolveSubject :: !(Eligibility -> Text -> IO (Either AuthorityFailure Subject)),
     -- A mutation key identifies one atomic batch of idempotent tuple updates.
     changeRelations :: !(PublicationId -> Text -> [RelationChange] -> IO (Either AuthorityFailure ())),
+    holdsDirectly :: !(Principal -> Permission -> PublicationId -> IO (Either AuthorityFailure Bool)),
+    readAdministrators :: !(PageRequest -> IO (Either AuthorityFailure (Either RelayPageError (Connection Subject)))),
     readRoles :: !(PublicationId -> Relation -> PageRequest -> IO (Either AuthorityFailure (Either RelayPageError (Connection Subject)))),
     linkPolicies :: !([PublicationId] -> IO (Either AuthorityFailure ())),
     checkShare :: !(PublicationId -> ShareId -> IO (Either AuthorityFailure ())),
@@ -142,6 +144,8 @@ unavailableAuthority =
       lookup = \_ _ -> unavailable,
       resolveSubject = \_ _ -> unavailable,
       changeRelations = \_ _ _ -> unavailable,
+      holdsDirectly = \_ _ _ -> unavailable,
+      readAdministrators = const unavailable,
       readRoles = \_ _ _ -> unavailable,
       linkPolicies = const unavailable,
       checkShare = \_ _ -> unavailable,

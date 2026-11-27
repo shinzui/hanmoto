@@ -15,6 +15,7 @@ sessionServer settings =
               Auth.Person -> ("person", Nothing)
               Auth.Agent accountable -> ("agent", subjectText <$> accountable)
         provider (Auth.verifyCallerProof environment.authority caller)
-        decisions <- provider (environment.authority.checkMany principal [(Auth.Create, Auth.DeploymentPolicy)])
-        pure (SessionView (subjectText principal.subject) kind owner ["create_publication" | or decisions])
+        let capabilities = [(Auth.Create, "create_publication"), (Auth.Administer, "administer")]
+        decisions <- provider (environment.authority.checkMany principal [(permission, Auth.DeploymentPolicy) | (permission, _) <- capabilities])
+        pure (SessionView (subjectText principal.subject) kind owner [name | ((_, name), True) <- zip capabilities decisions])
     }

@@ -104,6 +104,8 @@ operationIds =
     ((Get, "/health/ready"), "getReadiness"),
     ((Get, "/v1/publications"), "listPublications"),
     ((Get, "/v1/session"), "getSession"),
+    ((Get, "/v1/admin/publications"), "listAdministrativePublications"),
+    ((Get, "/v1/admin/administrators"), "listAdministrators"),
     ((Delete, "/v1/publications/{publication}"), "erasePublication"),
     ((Get, "/v1/publications/{publication}"), "getPublication"),
     ((Patch, "/v1/publications/{publication}"), "retitlePublication"),

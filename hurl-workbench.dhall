@@ -9,6 +9,11 @@ in Schema.Workspace::{
       , Schema.Parameter::{ name = "publication_id" }
       , Schema.Parameter::{ name = "publication" }
       , Schema.Parameter::{
+        , name = "admin_token"
+        , kind = Schema.ParameterKind.Secret
+        , environment = Some "HANMOTO_TEST_ADMIN_TOKEN"
+        }
+      , Schema.Parameter::{
         , name = "manager_token"
         , kind = Schema.ParameterKind.Secret
         , environment = Some "HANMOTO_TEST_MANAGER_TOKEN"
@@ -25,6 +30,7 @@ in Schema.Workspace::{
       , Schema.Fragment::{ name = "collaborators", path = "tests/api/collaborators.hurl" }
       , Schema.Fragment::{ name = "shares", path = "tests/api/shares.hurl" }
       , Schema.Fragment::{ name = "labels", path = "tests/api/labels.hurl" }
+      , Schema.Fragment::{ name = "administration", path = "tests/api/administration.hurl" }
       , Schema.Fragment::{ name = "activity", path = "tests/api/activity.hurl" }
       , Schema.Fragment::{ name = "publications", path = "tests/api/publications.hurl" }
       ]
@@ -34,6 +40,7 @@ in Schema.Workspace::{
       , Schema.Workflow::{ name = "collaborators", fragments = [ "collaborators" ], parameters = [ "base_url", "manager_token", "publication" ] }
       , Schema.Workflow::{ name = "shares", fragments = [ "shares" ], parameters = [ "base_url", "manager_token", "publication" ] }
       , Schema.Workflow::{ name = "labels", fragments = [ "labels" ], parameters = [ "base_url", "manager_token", "publication" ] }
+      , Schema.Workflow::{ name = "administration", fragments = [ "administration" ], parameters = [ "base_url", "admin_token", "publication" ] }
       , Schema.Workflow::{ name = "activity", fragments = [ "activity" ], parameters = [ "base_url", "manager_token", "publication" ] }
       , Schema.Workflow::{ name = "publications", fragments = [ "publications" ], parameters = [ "base_url", "person_token", "publication_id" ] }
       ]
@@ -43,6 +50,7 @@ in Schema.Workspace::{
       , Schema.Recipe::{ name = "collaborators", workflow = "collaborators", safety = Schema.Safety.ReadOnly }
       , Schema.Recipe::{ name = "shares", workflow = "shares", safety = Schema.Safety.ReadOnly }
       , Schema.Recipe::{ name = "labels", workflow = "labels", safety = Schema.Safety.ReadOnly }
+      , Schema.Recipe::{ name = "administration", workflow = "administration", safety = Schema.Safety.Mutating }
       , Schema.Recipe::{ name = "activity", workflow = "activity", safety = Schema.Safety.ReadOnly }
       , Schema.Recipe::{ name = "publications", workflow = "publications", safety = Schema.Safety.Mutating }
       ]

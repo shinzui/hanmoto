@@ -26,6 +26,16 @@ records the successful link in the projection transaction. On startup the
 standalone service reconciles missing links for existing active and archived
 publications with repeatable En writes and a PostgreSQL completion marker.
 
+Authorize deployment-wide reads against `can_administer` on the policy.
+They page the complete publication catalog and the policy’s current
+administrator relationship. Erased entries contain tombstone data.
+
+Mark mutations administrative when they rely on an inherited permission.
+Audit an inherited view grant with its actor and revision before returning
+the grant. Include a history permission in that decision when opening a
+revision requires history access. Preserve the permitted publication
+lifecycle and the existing content-origin restrictions.
+
 ## Consequences
 
 En check and lookup both recognize administrators without a Hanmoto bypass.

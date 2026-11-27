@@ -73,8 +73,8 @@ reserveShare publication creator key fingerprint identifier digest revision audi
     """
     (Dec.rowMaybe shareRow)
 
-activateShare :: (Store :> es) => Text -> UTCTime -> Eff es ()
-activateShare identifier instant =
+activateShare :: (Store :> es) => Bool -> Text -> UTCTime -> Eff es ()
+activateShare administrative identifier instant =
   runTransaction $ do
     fact <-
       Tx.statement (object ["share" .= identifier, "now" .= instant]) $
@@ -91,10 +91,10 @@ activateShare identifier instant =
           RETURNING sequence, share_id, publication_id, actor, recorded_at, revision_id, audience, expires_at
           """
           (Dec.rowMaybe factRow)
-    forM_ fact (record Activity.ShareCreated)
+    forM_ fact (record administrative Activity.ShareCreated)
 
-revokeShare :: (Store :> es) => Text -> Text -> Text -> UTCTime -> Eff es Bool
-revokeShare publication identifier actor instant =
+revokeShare :: (Store :> es) => Bool -> Text -> Text -> Text -> UTCTime -> Eff es Bool
+revokeShare administrative publication identifier actor instant =
   runTransaction $ do
     fact <-
       Tx.statement input $
@@ -112,7 +112,7 @@ revokeShare publication identifier actor instant =
           """
           (Dec.rowMaybe factRow)
     case fact of
-      Just row -> True <$ record Activity.ShareRevoked row
+      Just row -> True <$ record administrative Activity.ShareRevoked row
       Nothing ->
         Tx.statement input $
           statement
@@ -135,11 +135,11 @@ factRow =
     <*> column Dec.text
     <*> column Dec.timestamptz
 
-record :: Activity.ActivityKind -> ShareFact -> Tx.Transaction ()
-record kind (ShareFact sequenceNumber share publication actor instant revision audience expiry) =
+record :: Bool -> Activity.ActivityKind -> ShareFact -> Tx.Transaction ()
+record administrative kind (ShareFact sequenceNumber share publication actor instant revision audience expiry) =
   void $
     Activity.recordActivity $
-      Activity.ActivityRecord publication ("share:" <> Text.pack (show sequenceNumber)) instant kind actor Nothing revision Nothing $
+      Activity.ActivityRecord publication ("share:" <> Text.pack (show sequenceNumber)) instant kind actor Nothing revision Nothing administrative $
         object ["share" .= share, "audience" .= audience, "expiresAt" .= expiry]
 
 lookupShare :: (Store :> es) => Text -> UTCTime -> Eff es (Maybe Share)

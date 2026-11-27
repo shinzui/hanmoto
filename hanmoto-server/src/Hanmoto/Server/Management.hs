@@ -14,6 +14,9 @@ module Hanmoto.Server.Management
     provider,
     db,
     subjectText,
+    publicationSummary,
+    parseFilter,
+    readPage,
   )
 where
 
@@ -21,7 +24,7 @@ import Control.Monad (forM, unless, when)
 import Control.Monad.Except (ExceptT (..), runExceptT, throwError, withExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Crypto.Random (getRandomBytes)
-import Data.Aeson (ToJSON, encode, withObject, (.:?))
+import Data.Aeson (ToJSON, encode, object, withObject, (.:?))
 import Data.Aeson.Types (parseEither)
 import Data.ByteString qualified as Bytes
 import Data.ByteString.Base64.URL qualified as Base64
@@ -234,7 +237,8 @@ publicationServer settings raw =
         write Auth.Manage Auth.ExistingPublication $ \environment caller publication key request -> do
           revision <- parseRevision identifier
           replacement <- traverse parseRevision request.replacement
-          outcome <- db environment (Storage.withdrawRevision environment.publisher publication (actor caller) key revision request.reason replacement)
+          administrative <- inheritedAuthority environment caller publication [Auth.Manage]
+          outcome <- db environment (Storage.withdrawRevisionAudited administrative environment.publisher publication (actor caller) key revision request.reason replacement)
           mutationOutcome publication outcome,
       setRole = write Auth.Manage Auth.ExistingPublication configureRole,
       transfer = write Auth.Erase Auth.ExistingPublication transferOwner,
@@ -247,7 +251,8 @@ publicationServer settings raw =
           ( \environment caller publication key () ->
               withRoleFence environment publication $ do
                 authorize environment True caller Auth.Erase (Auth.ExistingPublication publication)
-                outcome <- db environment (Storage.erasePublication environment.publisher publication (actor caller) key)
+                administrative <- inheritedAuthority environment caller publication [Auth.Erase]
+                outcome <- db environment (Storage.erasePublicationAudited administrative environment.publisher publication (actor caller) key)
                 mutationOutcome publication outcome
           )
           bearer
@@ -329,6 +334,12 @@ authorize :: Management -> Bool -> Auth.VerifiedCaller -> Auth.Permission -> Aut
 authorize environment fresh caller permission resource =
   provider (Auth.requirePermission environment.authority fresh caller permission resource)
 
+inheritedAuthority :: Management -> Auth.VerifiedCaller -> PublicationId -> [Auth.Permission] -> Operation Bool
+inheritedAuthority environment caller publication permissions =
+  any not <$> traverse direct permissions
+  where
+    direct permission = provider (environment.authority.holdsDirectly (Auth.callerPrincipal caller) permission publication)
+
 provider :: IO (Either Auth.AuthorityFailure a) -> Operation a
 provider action = ExceptT $ fmap (either (Left . providerFailure) Right) action
 
@@ -345,21 +356,25 @@ authorizedRevision :: Management -> Auth.VerifiedCaller -> PublicationId -> Stor
 authorizedRevision = resolveAuthorizedRevision False
 
 resolveAuthorizedRevision :: Bool -> Management -> Auth.VerifiedCaller -> PublicationId -> Store.RevisionSelector -> Operation Domain.RevisionRecord
-resolveAuthorizedRevision fresh environment caller publication selector = do
+resolveAuthorizedRevision fresh environment caller publication selector =
+  fst <$> resolveAuthorizedRevisionWithPermissions fresh environment caller publication selector
+
+resolveAuthorizedRevisionWithPermissions :: Bool -> Management -> Auth.VerifiedCaller -> PublicationId -> Store.RevisionSelector -> Operation (Domain.RevisionRecord, [Auth.Permission])
+resolveAuthorizedRevisionWithPermissions fresh environment caller publication selector = do
   authorize environment fresh caller Auth.View target
   (state, _) <- publicationState environment publication
   unless (state.status == Domain.Active) (throwError Hidden)
   revision <- db environment (Store.resolveRevision publication selector) >>= maybe (throwError Hidden) pure
   when (revision.withdrawnAt /= Nothing) (throwError Hidden)
-  authorizeRevisionHistory environment fresh caller publication state revision
-  pure revision
+  extra <- authorizeRevisionHistory environment fresh caller publication state revision
+  pure (revision, Auth.View : extra)
   where
     target = Auth.ExistingPublication publication
 
-authorizeRevisionHistory :: Management -> Bool -> Auth.VerifiedCaller -> PublicationId -> Domain.PublicationState -> Domain.RevisionRecord -> Operation ()
-authorizeRevisionHistory environment fresh caller publication state revision =
-  unless (state.current == Just revision.revisionId || revision.revisionId `elem` Map.elems state.labels) $
-    authorize environment fresh caller Auth.ViewHistory (Auth.ExistingPublication publication)
+authorizeRevisionHistory :: Management -> Bool -> Auth.VerifiedCaller -> PublicationId -> Domain.PublicationState -> Domain.RevisionRecord -> Operation [Auth.Permission]
+authorizeRevisionHistory environment fresh caller publication state revision
+  | state.current == Just revision.revisionId || revision.revisionId `elem` Map.elems state.labels = pure []
+  | otherwise = [Auth.ViewHistory] <$ authorize environment fresh caller Auth.ViewHistory (Auth.ExistingPublication publication)
 
 discussionRevision ::
   Management ->
@@ -388,7 +403,7 @@ discussionRevision environment caller publication reference number digest = do
     Nothing -> do
       when (number /= Nothing) (hideDenied (authorize environment True caller Auth.ViewHistory target))
       throwError revisionUnavailable
-  hideDenied (authorizeRevisionHistory environment True caller publication state revision)
+  _ <- hideDenied (authorizeRevisionHistory environment True caller publication state revision)
   when (revision.withdrawnAt /= Nothing) $
     throwError (Failed Problems.revisionWithdrawn "The requested revision was withdrawn")
   when (maybe False (/= (discussionRevisionToken revision).token) digest) $
@@ -489,12 +504,30 @@ malformedSelector = Failed Problems.selectorMalformed "The selector needs a posi
 
 issueViewGrant :: Management -> Auth.VerifiedCaller -> PublicationId -> RevisionId -> Operation ViewGrant
 issueViewGrant environment caller publication revision = do
-  _ <- resolveAuthorizedRevision True environment caller publication (Store.ById revision)
+  (selected, permissions) <- resolveAuthorizedRevisionWithPermissions True environment caller publication (Store.ById revision)
+  administrative <- inheritedAuthority environment caller publication permissions
   config <- maybe (throwError (dependencyDown Problems.viewSigningUnavailable "view_signing")) pure environment.viewGrants
   now <- liftIO config.clock
   signer <- liftIO config.signer
   let subject = Grant.PrincipalGrant (actor caller).principal
   (token, claims) <- liftEither (const (dependencyDown Problems.viewSigningUnavailable "view_signing")) (Grant.mintGrant signer config.domain now config.lifetime publication revision subject)
+  when administrative $ do
+    key <- liftIO (KindID.toText <$> KindID.genKindID @"activity")
+    let author = actor caller
+        audit =
+          Activity.ActivityRecord
+            (KindID.toText publication)
+            ("view:" <> key)
+            now
+            Activity.ViewGranted
+            author.principal
+            author.agentSession
+            (Just (revisionIdText revision))
+            (Just selected.sequence)
+            True
+            (object [])
+    stored <- db environment (runTransaction (Activity.recordViewGrantActivity audit))
+    unless stored (throwError Hidden)
   pure (ViewGrant (Grant.grantUrl token claims) (Grant.grantExpiry claims))
 
 createGuestShare :: Management -> Auth.VerifiedCaller -> PublicationId -> Domain.OperationKey -> ShareDraft -> Operation ShareCreated
@@ -503,6 +536,7 @@ createGuestShare environment caller publication key request = withRoleFence envi
         Internal -> Auth.ShareInternal
         External -> Auth.ShareExternal
   authorize environment True caller permission (Auth.ExistingPublication publication)
+  administrative <- inheritedAuthority environment caller publication [permission]
   config <- maybe (throwError (dependencyDown Problems.sharingUnavailable "sharing")) pure environment.shareLinks
   signer <- maybe (throwError (dependencyDown Problems.viewSigningUnavailable "view_signing")) pure environment.viewGrants
   let duration = fromMaybe config.defaultSeconds request.expiresInSeconds
@@ -542,7 +576,7 @@ createGuestShare environment caller publication key request = withRoleFence envi
       then do
         share <- parseIdentifier Problems.shareId (KindID.parseText @"share") stored.identifier
         provider (environment.authority.changeShare publication share True)
-        db environment (Shares.activateShare stored.identifier now)
+        db environment (Shares.activateShare administrative stored.identifier now)
         pure (Just (config.base <> "/s/" <> decodeUtf8 (Base64.encodeUnpadded secret)))
       else pure Nothing
   pure (ShareCreated stored.identifier url stored.expiresAt)
@@ -550,9 +584,10 @@ createGuestShare environment caller publication key request = withRoleFence envi
 revokeGuestShare :: Management -> Auth.VerifiedCaller -> PublicationId -> ShareId -> Operation ShareRevoked
 revokeGuestShare environment caller publication share = withRoleFence environment publication $ do
   authorize environment True caller Auth.Manage (Auth.ExistingPublication publication)
+  administrative <- inheritedAuthority environment caller publication [Auth.Manage]
   let identifier = KindID.toText share
   now <- liftIO (maybe getCurrentTime (.clock) environment.viewGrants)
-  existed <- db environment (Shares.revokeShare (KindID.toText publication) identifier (actor caller).principal now)
+  existed <- db environment (Shares.revokeShare administrative (KindID.toText publication) identifier (actor caller).principal now)
   unless existed (throwError Hidden)
   provider (environment.authority.changeShare publication share False)
   pure (ShareRevoked identifier)
@@ -665,7 +700,8 @@ changeRole environment caller publication key permission request plan = withRole
     Nothing -> do
       (state, _) <- publicationState environment publication
       (changes, owner) <- plan state
-      let intent = Roles.RoleIntent author.principal author.agentSession operation fingerprint changes owner
+      administrative <- inheritedAuthority environment caller publication [permission]
+      let intent = Roles.RoleIntent author.principal author.agentSession operation fingerprint changes owner (Just administrative)
       db environment (Roles.reserveRoleIntent publication intent)
       applyRole environment publication intent
   where
@@ -686,7 +722,7 @@ applyRole environment publication intent = do
       accepted <-
         db
           environment
-          ( Store.submitPublicationWith publication author key (Domain.TransferPublicationOwner owner) $ \result ->
+          ( Store.submitPublicationAudited (fromMaybe False intent.administrative) publication author key (Domain.TransferPublicationOwner owner) $ \result ->
               Roles.finishRoleIntent publication intent completedAt (resultValue publication False result)
           )
           >>= liftEither domainFailure
@@ -729,6 +765,7 @@ activityEntry row =
         (ActivityKindWire entry.kind)
         entry.recordedAt
         entry.actor
+        entry.administrative
         entry.agentSession
         entry.revisionId
         entry.revisionSequence
@@ -957,7 +994,10 @@ viewerUrlFor environment publication revision =
 
 mutate :: Management -> Auth.VerifiedCaller -> PublicationId -> Domain.OperationKey -> Domain.PublicationMutation -> Operation MutationResult
 mutate environment caller publication key mutation = do
-  result <- db environment (Store.submitPublication publication (actor caller) key mutation) >>= liftEither domainFailure
+  administrative <- inheritedAuthority environment caller publication [Auth.Manage]
+  result <-
+    db environment (Store.submitPublicationAudited administrative publication (actor caller) key mutation (const (pure ())))
+      >>= liftEither domainFailure
   pure (resultValue publication False result)
 
 mutationOutcome :: PublicationId -> Either Storage.PublishFailure Domain.PublicationResult -> Operation MutationResult

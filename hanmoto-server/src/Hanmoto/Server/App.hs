@@ -1,5 +1,6 @@
 module Hanmoto.Server.App (serviceServer, mkApp, mkAppWithManagement) where
 
+import Hanmoto.Administration.Handler (administrationServer)
 import Hanmoto.Api (ServiceApi (..))
 import Hanmoto.Server.Cors (managementCors)
 import Hanmoto.Server.GuestShell (guestShell)
@@ -20,7 +21,8 @@ serveRoutes settings liveCheck readyCheck =
   ServiceApi
     { health = healthServer liveCheck readyCheck,
       management = managementServer settings,
-      session = sessionServer settings
+      session = sessionServer settings,
+      administration = administrationServer settings
     }
 
 -- Checks and production policy are supplied by the caller.

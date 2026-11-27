@@ -15,6 +15,7 @@ import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
 import Data.Time (getCurrentTime)
 import EnAcceptance (exerciseEn)
+import Hanmoto.Administration.Api qualified as Admin
 import Hanmoto.Api (ServiceApi (..))
 import Hanmoto.Api.Page (PageOutcome (..))
 import Hanmoto.Api.Publication
@@ -75,6 +76,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                 "agent" -> Right (Auth.Principal (Auth.AgentSubject "operator") (Auth.Agent (Just (Auth.PersonSubject "owner"))) (Just "agent-session"))
                 "orphan" -> Right (Auth.Principal (Auth.AgentSubject "orphan") (Auth.Agent Nothing) (Just "orphan-session"))
                 "member" -> Right (Auth.Principal (Auth.PersonSubject "member") Auth.Person Nothing)
+                "administrator" -> Right (Auth.Principal (Auth.PersonSubject "administrator") Auth.Person Nothing)
                 "owner" -> Right (Auth.Principal (Auth.PersonSubject "owner") Auth.Person Nothing)
                 _ -> Left Auth.InvalidCredentials
               hasRole principal permission publication = do
@@ -90,7 +92,12 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                       Auth.ShareInternal -> [Auth.Owner, Auth.Manager]
                       Auth.ShareExternal -> [Auth.Owner, Auth.Manager]
                       Auth.Create -> []
+                      Auth.Administer -> []
                 pure (any (\(subject, role) -> subject `elem` subjects && role `elem` accepted) (Map.findWithDefault [] publication allRoles))
+              isAdmin principal = principal.subject == Auth.PersonSubject "administrator"
+              effectiveRole principal permission target = do
+                direct <- hasRole principal permission target
+                pure (direct || (isAdmin principal && permission `elem` [Auth.View, Auth.ViewHistory, Auth.Manage, Auth.Erase, Auth.ShareInternal, Auth.ShareExternal]))
               authority =
                 Auth.Authority
                   { authenticate = identityProvider,
@@ -108,9 +115,9 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                         then pure (Left Auth.AuthorityUnavailable)
                         else case resource of
                           Auth.NewPublication _ -> pure (Right ())
-                          Auth.DeploymentPolicy -> pure (Right ())
+                          Auth.DeploymentPolicy -> pure (if permission == Auth.Administer && isAdmin principal then Right () else Left Auth.Denied)
                           Auth.ExistingPublication publication -> do
-                            allowed <- hasRole principal permission publication
+                            allowed <- effectiveRole principal permission publication
                             pure (if allowed then Right () else Left Auth.Denied),
                     checkMany = \principal pairs -> do
                       down <- readIORef outage
@@ -121,8 +128,8 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                             <$> traverse
                               ( \(p, r) -> case r of
                                   Auth.NewPublication _ -> pure (p == Auth.Create)
-                                  Auth.DeploymentPolicy -> pure (p == Auth.Create)
-                                  Auth.ExistingPublication target -> hasRole principal p target
+                                  Auth.DeploymentPolicy -> pure (p == Auth.Create || (p == Auth.Administer && isAdmin principal))
+                                  Auth.ExistingPublication target -> effectiveRole principal p target
                               )
                               pairs,
                     lookup = \principal permission -> do
@@ -140,6 +147,8 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                       atomicModifyIORef' roles (\current -> (Map.alter (Just . applyChanges changes . maybe [] id) publication current, ()))
                       interrupted <- readIORef failProvision
                       pure (if interrupted then Left Auth.AuthorityUnavailable else Right ()),
+                    holdsDirectly = \principal permission target -> Right <$> hasRole principal permission target,
+                    readAdministrators = \page -> pure (Right (Right (rolePage page [Auth.PersonSubject "administrator"]))),
                     readRoles = \target relation page -> do
                       available <- Map.findWithDefault [] target <$> readIORef roles
                       pure (Right (Right (rolePage page [subject | (subject, role) <- available, role == relation]))),
@@ -169,6 +178,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                 author = Just "Bearer agent"
                 member = Just "Bearer member"
                 owner = Just "Bearer owner"
+                administrator = Just "Bearer administrator"
                 publishPage key contents expected = do
                   let digest = digestText (hashBytes (Lazy.fromStrict contents))
                       draft = ManifestDraft Nothing [ManifestEntry "index.html" digest (fromIntegral (Bytes.length contents)) "text/html"]
@@ -254,6 +264,20 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
 
             first <- publishPage (Just "first") (encodeUtf8 "<p>🧭 <span hidden>secret</span>Serving   HTML tail</p>") (Just (CurrentPrecondition Nothing))
             second <- publishPage (Just "second") "<p>Two Serving HTML end</p>" (Just (CurrentPrecondition (Just first.revision)))
+            adminSession <- call (serviceClient.session.current administrator Nothing) >>= success
+            assertBool "deployment capability is present" ("administer" `elem` adminSession.capabilities)
+            call (serviceClient.administration.publications owner Nothing noPageArgs Nothing Nothing Nothing) >>= \case
+              PageForbidden problem -> problem.code @?= "permission_denied"
+              _ -> assertFailure "Expected deployment listing denial"
+            allAdmin <- call (serviceClient.administration.administrators administrator Nothing noPageArgs) >>= pageSuccess
+            map (.node) allAdmin.edges @?= [Admin.AdministratorView "administrator" "person"]
+            detailsForAdmin <- call (api.detail administrator Nothing) >>= success
+            assertBool "policy admin can manage but cannot publish" ("manage" `elem` detailsForAdmin.capabilities && "publish" `notElem` detailsForAdmin.capabilities)
+            _ <- call (api.viewGrant first.revision administrator Nothing) >>= success
+            _ <- call (api.archive administrator Nothing (Just "admin-archive")) >>= success
+            _ <- call (api.restore administrator Nothing (Just "admin-restore")) >>= success
+            audits <- call (api.activity owner Nothing (forwardPage 100 Nothing) [ActivityKindParam "archived", ActivityKindParam "view_granted"]) >>= pageSuccess
+            map (\edge -> edge.node.administrative) audits.edges @?= [True, True, False]
             second.sequence @?= 2
             let sourceRequest = api.discussionSource owner Nothing reference
                 firstToken = "sha256:" <> first.digest

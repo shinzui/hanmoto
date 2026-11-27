@@ -37,6 +37,26 @@ Use Application Default Credentials for GCS. A workload identity federation cred
 
 Set `HANMOTO_VIEWER_BASE` and, for guest links, `HANMOTO_SHARE_BASE`. Set `HANMOTO_CONTENT_DOMAIN` on both workloads. Use a separate registrable domain for content and include the exact HTTPS viewer and share origins in `HANMOTO_SHELL_ORIGINS` on the gateway. Route wildcard publication hosts to the gateway and preserve the original Host header. Configure access logs to redact guest tokens and view grants in request paths.
 
+## Deployment administrators
+
+Provision the administrator’s Shomei subject as a member of
+`publication_policy:hanmoto`. Grant administrative authority in the En
+tenant by adding this relationship under `tuples` in the relationship write.
+
+```json
+{
+  "object": {"objectType": "publication_policy", "objectId": "hanmoto"},
+  "relation": "administrator",
+  "subject": {"kind": "id", "objectType": "person", "objectId": "<Shomei subject>"}
+}
+```
+
+Revoke the grant by submitting the same relationship under `deletes`.
+For a team, use a `team#administrator_member` userset and provision its person
+members in En. Load the updated standalone En schema before deploying a Hanmoto
+build that writes policy links. On startup the standalone service fills in
+missing links for existing publications.
+
 ## Verify
 
 Run each role's `--check-config` with its intended environment, then confirm the API's readiness after migration. Verify a publish, a viewer load, and a guest redemption through the deployed routes.

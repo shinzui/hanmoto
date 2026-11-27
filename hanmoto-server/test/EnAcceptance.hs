@@ -76,6 +76,18 @@ exerciseEn url key = do
   let administratorPermissions = [Auth.View, Auth.ViewHistory, Auth.Manage, Auth.Erase, Auth.ShareInternal, Auth.ShareExternal]
   forM_ administratorPermissions $ \permission ->
     authority.check (user administrator) permission resource >>= (@?= Right ())
+  authority.check (user administrator) Auth.Administer Auth.DeploymentPolicy >>= (@?= Right ())
+  authority.check (user owner) Auth.Administer Auth.DeploymentPolicy >>= (@?= Left Auth.Denied)
+  authority.holdsDirectly (user administrator) Auth.Manage publication >>= (@?= Right False)
+  authority.holdsDirectly (user owner) Auth.Manage publication >>= (@?= Right True)
+  let administrators page =
+        authority.readAdministrators page >>= \case
+          Right (Right connection) -> pure connection
+          failure -> assertFailure (show failure)
+  orderedAdmins <- map (.node) . (.edges) <$> administrators (PageRequest 100 Forward Nothing)
+  sort orderedAdmins @?= sort [administrator, Auth.TeamMembers "readers"]
+  adminWalk <- checkConformance (defaultConformanceConfig 1) id administrators orderedAdmins
+  assertBool (Text.unpack (renderConformanceReport adminWalk)) (conformancePassed adminWalk)
   authority.check (user administrator) Auth.Publish resource >>= (@?= Left Auth.Denied)
   authority.checkMany (user administrator) (map (,resource) (administratorPermissions <> [Auth.Publish]))
     >>= (@?= Right (replicate (length administratorPermissions) True <> [False]))

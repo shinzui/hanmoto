@@ -58,6 +58,7 @@ data ActivityEntry = ActivityEntry
     kind :: !ActivityKindWire,
     recordedAt :: !UTCTime,
     actor :: !Text,
+    administrative :: !Bool,
     agentSession :: !(Maybe Text),
     revision :: !(Maybe Text),
     sequence :: !(Maybe Int64),
