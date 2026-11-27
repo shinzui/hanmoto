@@ -2,6 +2,12 @@
 
 ## 2026-11-27
 
+* **Update**: FRIC-17 resolved: Status set to resolved.
+
+
+* **Addition**: FRIC-17 records detour tooling friction with mori://shinzui/hurl-workbench: Released Hurl Workbench lacks generated bindings and suite file roots
+
+
 * **Update**: FRIC-16 accepted: Retain the verified link workaround for future linker-option changes.
 
 

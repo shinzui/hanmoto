@@ -31,6 +31,7 @@
 --   HANMOTO_NAGARE_SHOMEI_AUDIENCE   expected token audience (default: hanmoto)
 --   HANMOTO_NAGARE_SHOMEI_CLIENT_ID  introspection client (default: hanmoto)
 --   HANMOTO_NAGARE_AGENT_SCOPE       machine and delegation scope (default: hanmoto:publish)
+--   HANMOTO_NAGARE_UI_ORIGINS    comma-separated HTTPS UI origins (default: empty)
 --   HANMOTO_NAGARE_NAMESPACE     namespace (default: personal)
 --
 -- The two credentials are application secrets, set once per context:
@@ -97,7 +98,8 @@ data Settings = Settings
     shomeiAudience :: Text,
     shomeiClientId :: Text,
     agentScope :: Text,
-    enUrl :: Text
+    enUrl :: Text,
+    uiOrigins :: Text
   }
 
 literals :: [(Text, Text)] -> Either Text (Map.Map Types.EnvName ScopedEnvVar)
@@ -122,7 +124,7 @@ applicationConfig settings = do
   -- The management API, the viewer shell and the guest share shell.
   apiPort <- mkPort 8080
   apiEnv <-
-    literals
+    literals $
       [ ("HTTP_PORT", "8080"),
         ("HANMOTO_MANAGEMENT_ENABLED", "true"),
         ("HANMOTO_SHOMEI_URL", shomeiUrl settings),
@@ -136,6 +138,7 @@ applicationConfig settings = do
         ("HANMOTO_SHARE_BASE", shareOrigin),
         ("HANMOTO_CONTENT_DOMAIN", content)
       ]
+        <> [("HANMOTO_MANAGEMENT_ALLOWED_ORIGINS", uiOrigins settings) | not (Text.null (uiOrigins settings))]
   -- An application's service cannot bind an app database, so it reads the
   -- runtime user's URL from the Secret the app database review created.
   databaseUrl <- mkEnvName "DATABASE_URL"
@@ -257,4 +260,5 @@ main = do
       <*> optional "HANMOTO_NAGARE_SHOMEI_CLIENT_ID" "hanmoto"
       <*> optional "HANMOTO_NAGARE_AGENT_SCOPE" "hanmoto:publish"
       <*> required "HANMOTO_NAGARE_EN_URL"
+      <*> (Text.strip <$> optional "HANMOTO_NAGARE_UI_ORIGINS" "")
   either (ioError . userError . Text.unpack) emitApplication (applicationConfig settings)

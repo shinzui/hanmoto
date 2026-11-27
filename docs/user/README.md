@@ -15,6 +15,7 @@ Start with the [publishing guide](publish-and-revise.md) to upload a finished HT
 
 - [Publish and revise HTML](publish-and-revise.md) covers the CLI, review drafts, and rollback.
 - [Share a publication](share-a-publication.md) covers guest links, pinning, follow-current, and revocation.
+- [Build a publication management interface](build-a-management-interface.md) covers browser authentication, catalog pagination, uploads, and administrator workflows.
 - [Operate standalone Hanmoto](operate-standalone.md) covers authentication, storage, signing keys, and local acceptance.
 - [Publication API and discussion sources](publication-api.md) describes the HTTP contract and the current discussion-integration boundary.
 - [Capability catalog](../capabilities/index.md) links the implemented behaviors to source and verification evidence.

@@ -116,6 +116,14 @@ def main():
 
     # Neither secret is declared: both come from the application's managed secret store.
     api_settings = literals(service)
+    planning_origins = os.environ.get("HANMOTO_NAGARE_UI_ORIGINS", "").strip()
+    browser_setting = "HANMOTO_MANAGEMENT_ALLOWED_ORIGINS"
+    if planning_origins:
+        assert api_settings[browser_setting] == planning_origins
+    else:
+        assert browser_setting not in api_settings
+    assert browser_setting not in literals(gateway) and browser_setting not in literals(migrate)
+
     for secret in ("HANMOTO_SHOMEI_CLIENT_SECRET", "HANMOTO_EN_KEY", "DATABASE_URL"):
         assert secret not in api_settings, f"{secret} must not be a literal"
 

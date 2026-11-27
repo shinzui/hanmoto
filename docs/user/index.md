@@ -8,6 +8,7 @@ okf_version: "0.2"
 
 # Guide
 
+- [Build a publication management interface](build-a-management-interface.md) - Use the Hanmoto API to list, publish, share, and administer publications from a browser.
 - [Publish and revise HTML](publish-and-revise.md) - Publish a finished HTML bundle, share a pinned review link, and move the current revision safely.
 - [Share a publication with a guest](share-a-publication.md) - Create, pin, and revoke guest links for a published revision.
 

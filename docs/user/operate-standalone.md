@@ -37,6 +37,12 @@ Use Application Default Credentials for GCS. A workload identity federation cred
 
 Set `HANMOTO_VIEWER_BASE` and, for guest links, `HANMOTO_SHARE_BASE`. Set `HANMOTO_CONTENT_DOMAIN` on both workloads. Use a separate registrable domain for content and include the exact HTTPS viewer and share origins in `HANMOTO_SHELL_ORIGINS` on the gateway. Route wildcard publication hosts to the gateway and preserve the original Host header. Configure access logs to redact guest tokens and view grants in request paths.
 
+Set `HANMOTO_MANAGEMENT_ALLOWED_ORIGINS` on the API to a comma-separated
+list of exact browser UI origins, including the scheme and any non-default
+port. An empty list disables cross-origin management requests. Nagare sets
+the same variable through `HANMOTO_NAGARE_UI_ORIGINS`.
+[Interface guide](build-a-management-interface.md) · [Nagare runbook](deploy-on-nagare.md)
+
 ## Deployment administrators
 
 Provision the administrator’s Shomei subject as a member of
@@ -62,5 +68,7 @@ missing links for existing publications.
 Run each role's `--check-config` with its intended environment, then confirm the API's readiness after migration. Verify a publish, a viewer load, and a guest redemption through the deployed routes.
 
 For a disposable filesystem test from the repository root, set `SHOMEI_SERVER`, `SHOMEI_ADMIN`, `EN_SERVER`, and `EN_MIGRATE` to the provider binary paths and run `just share-test`. Set `HANMOTO_PLAYWRIGHT_MODULE` to the local Playwright `index.mjs` to include the guest browser flow. The runner uses temporary databases and service credentials.
+
+With the same provider binaries set, run `just interface-test` to verify the person and administrator Hurl journeys and the Chromium management upload and CORS checks. The recipe installs the pinned Playwright package and its Chromium shell.
 
 The disposable run verifies the packaged flows with real Shomei and En. The GCS adapter and IAM signing request have fixture evidence. Live keyless upload and workload permissions remain deployment gates. [Standalone acceptance runner](../../tests/acceptance/standalone-management.py) · [Deployment plan](../plans/7-deploy-hanmoto-and-prove-the-publication-use-cases.md)

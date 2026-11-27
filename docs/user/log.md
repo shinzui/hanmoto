@@ -1,5 +1,11 @@
 # Bundle Update Log
 
+## 2026-11-27
+
+* **Documentation**: Document the allowed browser origins for standalone and Nagare deployments.
+
+* **Documentation**: Add the management interface guide and describe the session, listing, activity and administration routes.
+
 ## 2026-11-26
 
 * **Documentation**: Record the labs intranet deployment in the Nagare runbook.

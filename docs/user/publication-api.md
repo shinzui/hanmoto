@@ -13,14 +13,23 @@ generated:
 
 ## Management
 
-The management API accepts a Shomei access token in the Authorization bearer header. The [OpenAPI document](../openapi.json) defines the wire vocabulary, including upload preparation, revision history, view grants, role management, and guest links. The [Haskell client](../../hanmoto-client/src/Hanmoto/Client.hs) derives its routes from the same Servant contract.
+The management API accepts a Shomei bearer access token. Start at
+`GET /v1/session` for deployment capabilities, `GET /v1/publications`
+for the filtered Relay catalog, and `GET /v1/publications/{publication}`
+for publication details and action capabilities. Deployment administrators
+also use `GET /v1/admin/publications` and `GET /v1/admin/administrators`.
 
-A publication ID identifies the collection of revisions. A revision ID and its sequence identify a single immutable revision. The manifest digest identifies the authored entry and assets. The viewer link for a revision points to the viewer shell, which requests a short-lived grant for the isolated content origin.
+The per-publication routes offer uploads and publishing, revision history and
+view grants, lifecycle and ownership changes, role holders at `/roles/{role}`,
+guest link lifecycles at `/shares`, revision labels at `/labels`, and audit
+entries at `/activity`. The publication ID identifies the collection. The
+revision ID and its sequence identify an immutable revision. The manifest
+digest identifies the authored entry and assets.
 
-On an active publication, managers can page role holders at `/roles/{role}`
-and share links at `/shares`. The share listing includes lifecycle status and
-never repeats the guest URL. Viewers can page labels at `/labels` in name order.
-These three paths are relative to `/v1/publications/{publication}`.
+The generated OpenAPI document and the Haskell client derive from the
+same Servant contract. The guide covers browser authentication and
+uploads, pagination, idempotency, and handling errors.
+[Interface guide](build-a-management-interface.md) · [OpenAPI](../openapi.json) · [Haskell client](../../hanmoto-client/src/Hanmoto/Client.hs)
 
 ## Discussion sources
 

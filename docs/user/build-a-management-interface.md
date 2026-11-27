@@ -1,0 +1,135 @@
+---
+type: Guide
+title: "Build a publication management interface"
+description: "Use the Hanmoto API to list, publish, share, and administer publications from a browser."
+docId: DOC-7
+tags: ["api", "browser", "administration"]
+generated:
+  by: codex-cli/gpt-6.2-sol
+  at: "2026-11-27T15:00:00Z"
+---
+
+# Build a publication management interface
+
+## Sign in and discover capabilities
+
+Use Shomei's browser sign-in flow to obtain an access token. Send it as
+`Authorization: Bearer <access-token>` on each management request. Hanmoto
+introspects the token on every request, so revocation takes effect on the next
+request. Agents use Shomei machine or delegated tokens.
+
+Start with `GET /v1/session`. Use its `capabilities` to show the actions
+available across the deployment. For example, show **New publication** for
+`create_publication` and the administration area for `administer`. Ignore
+capability names your client does not recognize.
+
+Use `GET /v1/publications/{publication}` to enable actions on an individual
+publication. Its `capabilities` can include `view`, `publish`, `manage`,
+`erase`, and `share_external`. Treat them as UI hints. The server checks each
+call through En, and a role change can produce `403 permission_denied` after
+the UI has rendered an action.
+
+## Load and page lists
+
+Start a forward walk with `GET /v1/publications?first=20`. Render each
+`edges[].node`. If `pageInfo.hasNextPage` is true, use the response's
+`endCursor` as the URL-encoded `after` value on the next request. To walk
+backward, use `last=20` and pass the current page's `startCursor` as
+`before` while `hasPreviousPage` is true. Keep cursors opaque and restart
+from the first page when filters change.
+
+The general catalog accepts `status=active|archived`, `relation=any|owned|managed|editable`,
+and `q` for a title substring. The default status is `active`. Revision history,
+role holders, share links, labels, activity and administrator lists use the
+same page envelope.
+
+A list's 400 response uses `application/json` with a `RelayPageError` body.
+The pagination codes are `invalid_integer`, `invalid_cursor`,
+`mixed_pagination_directions`, `negative_page_size`, and
+`page_size_too_large`. Invalid listing filters use `invalid_filter`. Check
+`parameter` to identify the input and restart the walk if a cursor is rejected.
+
+## Retry changes and handle conflicts
+
+For operations with an `Idempotency-Key` header in the contract, generate one
+key of 1 to 256 characters per user intent. Persist it as long as you may retry
+that intent. Reuse the key and request body after losing the response to avoid
+applying the change again. Create a new key for a changed request. The upload
+flow uses a separate key for publication creation and reuses a revision
+operation key for preparation, file uploads, and publishing.
+
+Management errors use `application/problem+json`. Branch on `code` and use
+`title` and `detail` for messages. Automatically retry a returned problem only
+when `retryable` is true. After an interrupted request with no response, retry
+with the original idempotency key.
+
+| HTTP status | Codes | UI behavior |
+| --- | --- | --- |
+| 400 | `idempotency_key`, `operation_key`, `body_parse_error`, `bad_request`, `title`, `owner`, `metadata`, `publication_id`, `revision_id`, `share_id`, `share_expiry`, `share_note`, `share_scope` | Correct the indicated input and submit a new intent. |
+| 400 | `manifest`, `entry_path`, `path`, `digest`, `file_size`, `media_type`, `upload_id`, `upload_missing`, `file_not_declared`, `entry_text` | Check the manifest and upload state before continuing. |
+| 401 | `invalid_credentials` | Renew the session through Shomei. |
+| 403 | `permission_denied`, `owner_required`, `cors_origin_denied` | Refresh capabilities and check the caller's access. A browser blocks responses when its origin is disallowed. |
+| 404 | `publication_unavailable`, `not_found` | Refresh the publication or revision selection. A draft without a current revision also returns `publication_unavailable` from `/current`. |
+| 409 | `current_conflict`, `operation_key_conflict`, `publication_exists`, `publication_conflict`, `generation_changed`, `upload_expired`, `revision_withdrawn` | Reload state. Use a fresh key for a revised intent, or prepare a fresh upload after expiry. |
+| 405, 406, 415 | `method_not_allowed`, `not_acceptable`, `unsupported_media_type` | Check the route's method, `Accept` and request content type. |
+| 413 | `max_files`, `max_file_bytes`, `max_total_bytes`, `max_manifest_bytes` | Reduce the bundle and rebuild the manifest. |
+| 500 | `internal_error` | Report the failure. |
+| 503 | `authorization_unavailable`, `view_signing_unavailable`, `sharing_unavailable`, `database_unavailable`, `upload_signing_unavailable`, `storage_unavailable` | Retry with backoff and keep the same key for a pending mutation. |
+
+When publishing or moving the current pointer, send
+`"expectedCurrent": {"revision": "<current revision ID>"}` to protect a
+revision the user has inspected. Set `expectedCurrent` to `{"revision": null}` to require an
+empty current pointer. A `409 current_conflict` supplies `actualCurrent`
+with the current revision ID or null. Show that the current revision has
+changed and let the user reload before submitting a new intent.
+
+## Upload and publish a revision
+
+Use the API proxy for a browser upload. Start with an existing publication or
+create one at `PUT /v1/publications/{publication}` using a fresh `pub_` TypeID
+chosen by the client. In the steps below, each route is relative to
+`/v1/publications/{publication}`.
+
+1. Send `POST /uploads` with `entryPath` and a `files` array. Each file
+   declares its relative `path`, lowercase hex `sha256`, byte `size`, and
+   `mediaType`. Keep the `uploadId` and the list of `missing` digests.
+2. For every missing digest, send the raw bytes as a `Blob` with
+   `Content-Type: application/octet-stream` to
+   `PUT /uploads/{uploadId}/{digest}`. Skip files whose digests are already
+   present. Confirm `staged` for each uploaded digest.
+3. Send `POST /publish` with `uploadId` and `setCurrent`. Use
+   `expectedCurrent` if the user is updating an inspected current revision.
+4. Use the resulting `externalFollowCount` to tell the user how many
+   active external follow-current links are affected when the current
+   pointer changes.
+
+## View and share content
+
+Open a revision's `viewerUrl` or request a short-lived grant through
+`POST /revisions/{revision}/view-grant` relative to the publication.
+The viewer opens content on a separate origin in a sandboxed frame. Keep UI
+behavior in your own page and treat the content frame as isolated.
+
+Display a share's URL immediately on successful creation. Later share listings
+return the share ID and lifecycle metadata. If the creation response is lost,
+retry with its key to get the share ID, revoke it, and issue a new link.
+[Share a publication with a guest](share-a-publication.md)
+
+## Build the administrator area
+
+Operators grant the administrator relationship in En. An administrator can
+page the full catalog at `GET /v1/admin/publications`, including archived
+publications and erased tombstones, and list administrators at
+`GET /v1/admin/administrators`. Use the ordinary publication routes to inspect
+content, transfer ownership, revoke links, or erase a publication.
+Publishing requires its own publication permission. Activity entries with
+`administrative: true` identify actions that relied on inherited authority.
+[Provision deployment administrators](operate-standalone.md#deployment-administrators)
+
+## Configure the browser origin
+
+Ask the deployment operator to include your UI's exact scheme, hostname, and
+port in `HANMOTO_MANAGEMENT_ALLOWED_ORIGINS`. On Nagare the planning setting
+is `HANMOTO_NAGARE_UI_ORIGINS`. Send the bearer token explicitly in the
+`Authorization` header. The generated OpenAPI document is the exact HTTP
+contract. [Nagare runbook](deploy-on-nagare.md) · [OpenAPI](../openapi.json)

@@ -11,6 +11,12 @@ provenance:
     model: "claude-opus-5-5"
     harness: "claude-code"
     at: 2026-11-27T08:34:08Z
+  revisions:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-27T14:56:56Z
+      mode: "implement"
+      note: "Implement disposable interface journeys, browser and deployment acceptance, and the UI integration guide."
 ---
 
 # Publish the interface developer guide and prove user and administrator workflows
@@ -34,14 +40,16 @@ The third is a Nagare deployment setting for the UI's origin, so a deployed Hanm
 
 ## Progress
 
-- [ ] M1: `just interface-test` starts a disposable standalone stack with real Shomei, En and PostgreSQL and a configured allowed origin, then passes the Hurl `person-journey` recipe, including a two-page walk of the publication listing.
-- [ ] M2: The same run passes the Hurl `administrator-journey` recipe, shows administrative entries in the activity feed, and passes the Chromium browser-boundary check for an allowed and a disallowed origin.
-- [ ] M3: The interface developer guide, the updated API reference and two capability pages pass `just docs-check`. The Nagare configuration renders the allowed origins and passes `just deployment-render-test`. Labs deployment evidence is recorded only if an operator authorizes that run.
+- [x] M1: `just interface-test` starts a disposable standalone stack with real Shomei, En and PostgreSQL and a configured allowed origin, then passes the Hurl `person-journey` recipe, including a two-page walk of the publication listing.
+- [x] M2: The same run passes the Hurl `administrator-journey` recipe, shows administrative entries in the activity feed, and passes the Chromium browser-boundary check for an allowed and a disallowed origin.
+- [x] M3: The interface developer guide, the updated API reference and two capability pages pass `just docs-check`. The Nagare configuration renders the allowed origins and passes `just deployment-render-test`. Labs deployment evidence is recorded only if an operator authorizes that run.
 
 
 ## Surprises & Discoveries
 
-(None yet.)
+- The development shell ships Hurl Workbench 0.1.0.0. Its workspace schema omits `Generated` and `fileRootParameter`. The Python runner generates the TypeIDs and keys and the released CLI reads checked-in fixtures relative to the workspace. [FRIC-17](../friction-log/17-released-hurl-workbench-lacks-generated-bindings-and-suite-file-roots.md)
+- A draft the owner can access serves a readable `404 publication_unavailable` from `/current` before it has a revision. The Chromium fixture exercises that application response from the allowed origin.
+- The OpenAPI contract requires keys for the state-changing routes that declare `Idempotency-Key`. Share revocation and view-grant issuance have no key header. The guide follows the wire contract and describes the distinction.
 
 
 ## Decision Log
@@ -51,7 +59,7 @@ The third is a Nagare deployment setting for the UI's origin, so a deployed Hanm
   Date: 2026-11-27.
 
 - Decision: The browser check uploads through the proxied route `PUT /v1/publications/{publication}/uploads/{upload}/{digest}`. It does not use signed bucket URLs.
-  Rationale: The MasterPlan decided on 2026-11-27 that browsers upload through the API, because Hanmoto does not control the CORS policy of the Nagare-provisioned bucket. The standalone stack uses filesystem storage, which offers no direct uploads.
+  Rationale: The MasterPlan decided on 2026-11-27 that browsers upload through the API because Hanmoto does not control the CORS policy of the Nagare-provisioned bucket. The standalone stack uses filesystem storage, which offers no direct uploads.
   Date: 2026-11-27.
 
 - Decision: A labs intranet run is optional. It happens only when an operator supplies credentials and authorizes it.
@@ -59,9 +67,19 @@ The third is a Nagare deployment setting for the UI's origin, so a deployed Hanm
   Date: 2026-11-27.
 
 
+- Decision: Use the pinned Hurl Workbench release for both journeys.
+  Rationale: Explicit bindings from Python and workspace-root fixture paths work across existing development shells. The pinned CLI can enforce the mutating-recipe gate, validate fragments and keep secrets in runtime files.
+  Date: 2026-11-27.
+
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+Two consecutive runs of `just interface-test` passed against disposable PostgreSQL, Shomei at `4d41e8c213f70cd4aa3790cf57fe8b3d18d3b2e1`, and En at `001c2014baaaae172cb1dac7cad842aa8c23307f`. The person journey replayed create, uploaded two files, paged across three publications and exercised revision, role, label, share and activity operations. The administrator journey exercised inherited authorization, ownership transfer, revocation, audit and erasure. The runner separately retrieved authored bytes through the gateway using an inherited grant. Chromium driven by Playwright 1.65.1 made an authenticated cross-origin upload and read the 404 problem. It rejected the same authenticated session request on the foreign origin.
+
+With an empty allowlist the browser failed at its first allowed-page session fetch. With only a direct publication manager role the test could open the target and then failed its session assertion for `administer`. The acceptance runner remained unmodified by both negative checks.
+
+`just share-test`, `just docs-check`, `just openapi-check`, `just api-validate`, and `just test` passed. `just deployment-render-test` passed with Nagare 0.30.0 both with the setting absent and with two configured HTTPS origins. The management interface guide and the capability entries record the supported paths and evidence.
+
+Labs run not authorized.
 
 
 ## Context and Orientation

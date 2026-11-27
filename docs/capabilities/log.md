@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-11-27
+* **Documentation**: Catalog browser management and inherited deployment administration with standalone workflow evidence.
+
 ## 2026-11-25
 
 * **Documentation**: Catalog versioned HTML, standalone authorization, isolated revision serving, guest sharing, and fixture-verified discussion sources.

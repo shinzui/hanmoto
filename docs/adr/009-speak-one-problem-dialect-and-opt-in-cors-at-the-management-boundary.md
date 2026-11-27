@@ -24,6 +24,11 @@ allowlisted origin and vary the response on `Origin`. Management calls use
 bearer credentials supplied explicitly in the request header. CORS does not
 grant browser credential mode or change the authorization check.
 
+Browser clients stream missing digests through the publication API's
+proxied upload route. The Nagare-managed bucket supplies signed upload URLs
+for CLI and agent clients. Nagare's `HANMOTO_NAGARE_UI_ORIGINS` setting maps
+to the API service's management allowlist when configured.
+
 Derive OpenAPI from the Servant route types and supply stable operation identifiers
 and the Shomei bearer security declaration in the generator.
 

@@ -78,6 +78,8 @@ nagarectl app deploy --file nagare/Config.hs --tag TAG --image-resource RESOURCE
 nagarectl inventory apply ./app-review --yes
 ```
 
+For a browser interface hosted separately, export `HANMOTO_NAGARE_UI_ORIGINS` before reviewing the application. Use a comma-separated list of exact HTTPS origins, for example `https://ui.example.org,https://admin.example.org`. The plan sets `HANMOTO_MANAGEMENT_ALLOWED_ORIGINS` on the API service. An empty setting keeps cross-origin management disabled. [Interface guide](build-a-management-interface.md)
+
 The hook applies migrations before the Service and the Worker are promoted. An application's service cannot bind an app database, so the API reads `DATABASE_URL` from the runtime Secret `hanmoto-pg-runtime`, which the review names as an external dependency.
 
 The image reference is the bare name `hanmoto` on a context with its own registry. When Shomei and En are the platform's own, set their in-cluster service URLs, set `HANMOTO_NAGARE_SHOMEI_ISSUER` to the public issuer, and bind the En tenant key with `nagarectl en-tenant bind hanmoto --app hanmoto --config nagare/Config.hs --read-write-as HANMOTO_EN_KEY --version TOKEN`.

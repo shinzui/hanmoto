@@ -8,7 +8,9 @@ okf_version: "0.2"
 
 # Capability
 
+- [Administer publications](administer-publications.md) - List and administer publications across the deployment through the inherited En policy.
 - [Authorize standalone publication management](authorize-standalone-management.md) - Authenticate direct Shomei sessions and enforce publication decisions and relationship writes through En.
+- [Manage publications from an interface](manage-publications-from-an-interface.md) - Discover the caller's capabilities and manage visible publications from an allowed browser origin.
 - [Publish versioned HTML](publish-versioned-html.md) - Publish verified HTML bundles as immutable revisions and control which revision readers see as current.
 - [Validate and resolve publication passages](resolve-discussion-passages.md) - Serve authorized canonical revision text and validate or relocate a recorded passage using a trusted publication association.
 - [Serve isolated publication revisions](serve-isolated-revisions.md) - Serve a concrete authorized revision on a separate origin using a short-lived signed grant and a read-only gateway.
