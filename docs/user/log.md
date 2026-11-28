@@ -1,5 +1,9 @@
 # Bundle Update Log
 
+## 2026-11-28
+
+* **Documentation**: Describe Mori project associations in the API reference, publishing guide and standalone runbook.
+
 ## 2026-11-27
 
 * **Documentation**: Document the allowed browser origins for standalone and Nagare deployments.

@@ -30,6 +30,7 @@ import Hanmoto.Publication.Store (rebuildPublicationProjection)
 import Hanmoto.Server.App (mkAppWithManagement)
 import Hanmoto.Server.Authority qualified as Auth
 import Hanmoto.Server.Management (AssociationLookup (..), Management (..), ViewGrantConfig (..), subjectText)
+import Hanmoto.Server.Mori (unavailableMori)
 import Hanmoto.Session.Api qualified as Session
 import Hasql.Connection.Settings qualified as Settings
 import Keiro.Test.Postgres (StoreRunner (..), withFreshResourceStoresSameDatabaseWithConnection)
@@ -166,7 +167,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                       if identifier == publication
                         then Associated reference
                         else AssociationMissing
-              settings = Management authority publisher runStore "https://shell.fixture" Nothing (Just (ViewGrantConfig (pure signer) domain 600 getCurrentTime)) Nothing association []
+              settings = Management authority publisher runStore "https://shell.fixture" Nothing (Just (ViewGrantConfig (pure signer) domain 600 getCurrentTime)) Nothing association [] unavailableMori
           testWithApplication (mkAppWithManagement settings (pure Healthy) (pure Healthy)) $ \port -> do
             manager <- newManager defaultManagerSettings
             let environment = mkClientEnv manager (BaseUrl Http "127.0.0.1" port "")
@@ -185,7 +186,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                   prepared <- call (api.prepare author Nothing key draft) >>= success
                   prepared.missing @?= [digest]
                   _ <- call (api.upload prepared.uploadId digest author Nothing key (source [UploadBytes contents])) >>= success
-                  let request = PublishRequest prepared.uploadId Nothing expected True
+                  let request = PublishRequest prepared.uploadId Nothing expected True Nothing
                   result <- call (api.publish author Nothing key request) >>= success
                   call (api.publish author Nothing key request) >>= (@?= Success result)
                   pure result

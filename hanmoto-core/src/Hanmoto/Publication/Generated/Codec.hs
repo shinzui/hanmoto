@@ -79,7 +79,7 @@ parseReplacementRevisionShape :: Value -> Parser ShapeReplacementRevision.Replac
 parseReplacementRevisionShape = \value0 -> case value0 of Null -> pure Nothing; other0 -> Just <$> (parseRevisionIdLeaf) other0
 
 publicationEventTypes :: NonEmpty EventType
-publicationEventTypes = EventType "PublicationCreated" :| [EventType "PublicationRetitled", EventType "PublicationOwnershipTransferred", EventType "RevisionPublished", EventType "CurrentRevisionChanged", EventType "RevisionLabelled", EventType "RevisionWithdrawn", EventType "PublicationArchived", EventType "PublicationRestored", EventType "PublicationErased"]
+publicationEventTypes = EventType "PublicationCreated" :| [EventType "PublicationRetitled", EventType "PublicationOwnershipTransferred", EventType "RevisionPublished", EventType "CurrentRevisionChanged", EventType "RevisionLabelled", EventType "RevisionWithdrawn", EventType "PublicationArchived", EventType "PublicationRestored", EventType "PublicationErased", EventType "PublicationAssociated", EventType "PublicationDissociated"]
 
 publicationCodec :: Codec PublicationEvent
 publicationCodec =
@@ -95,7 +95,9 @@ publicationCodec =
         RevisionWithdrawn {} -> EventType "RevisionWithdrawn"
         PublicationArchived {} -> EventType "PublicationArchived"
         PublicationRestored {} -> EventType "PublicationRestored"
-        PublicationErased {} -> EventType "PublicationErased",
+        PublicationErased {} -> EventType "PublicationErased"
+        PublicationAssociated {} -> EventType "PublicationAssociated"
+        PublicationDissociated {} -> EventType "PublicationDissociated",
       schemaVersion = 1,
       encode = encodePublicationEvent,
       decode = parsePublicationEvent,
@@ -177,6 +179,18 @@ encodePublicationEvent = \case
         "actor" .= payload.actor,
         "timestamp" .= payload.timestamp
       ]
+  PublicationAssociated payload ->
+    object
+      [ "kind" .= ("PublicationAssociated" :: Text),
+        "actor" .= payload.actor,
+        "timestamp" .= payload.timestamp
+      ]
+  PublicationDissociated payload ->
+    object
+      [ "kind" .= ("PublicationDissociated" :: Text),
+        "actor" .= payload.actor,
+        "timestamp" .= payload.timestamp
+      ]
 
 parsePublicationEvent :: EventType -> Value -> Either Text PublicationEvent
 parsePublicationEvent (EventType tag) = mapLeftText . parseEither (withObject "PublicationEvent" go)
@@ -253,6 +267,18 @@ parsePublicationEvent (EventType tag) = mapLeftText . parseEither (withObject "P
         "PublicationErased" ->
           PublicationErased
             <$> ( PublicationErasedData
+                    <$> o .: "actor"
+                    <*> o .: "timestamp"
+                )
+        "PublicationAssociated" ->
+          PublicationAssociated
+            <$> ( PublicationAssociatedData
+                    <$> o .: "actor"
+                    <*> o .: "timestamp"
+                )
+        "PublicationDissociated" ->
+          PublicationDissociated
+            <$> ( PublicationDissociatedData
                     <$> o .: "actor"
                     <*> o .: "timestamp"
                 )

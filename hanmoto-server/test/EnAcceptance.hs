@@ -51,7 +51,9 @@ exerciseEn url key = do
           tuple (ref "publication_policy" "hanmoto") "administrator" adminTeam,
           tuple (ref "team" "readers") "administrator_member" (subject "person" "team-administrator"),
           tuple (ref "team" "readers") "member" (subject "person" "reader"),
-          tuple (ref "team" "readers") "member" (subject "agent" "operator")
+          tuple (ref "team" "readers") "member" (subject "agent" "operator"),
+          tuple (ref "project" "fixture/kikan") "publisher" (subject "agent" "operator"),
+          tuple (ref "project" "fixture/kikan") "publisher" (object ["kind" .= ("set" :: Text), "objectType" .= ("team" :: Text), "objectId" .= ("readers" :: Text), "relation" .= ("member" :: Text)])
         ]
           <> [tuple (ref "publication" (KindID.toText pub)) "viewer" (subject "person" "reader") | pub <- otherPublications]
           <> [tuple (ref "publication" (KindID.toText publication)) "viewer" (subject "person" viewer) | viewer <- viewers]
@@ -71,6 +73,12 @@ exerciseEn url key = do
   authority.check (user reader) Auth.Create create >>= (@?= Left Auth.Denied)
   authority.check agent Auth.Create create >>= (@?= Right ())
   authority.check (user owner) Auth.View resource >>= (@?= Left Auth.Denied)
+  -- A canonical Mori project is the En object project:<namespace>/<name>.
+  let kikan = Auth.Project "mori://fixture/kikan"
+  authority.check agent Auth.PublishInto kikan >>= (@?= Right ())
+  authority.check (user reader) Auth.PublishInto kikan >>= (@?= Right ())
+  authority.check (user owner) Auth.PublishInto kikan >>= (@?= Left Auth.Denied)
+  authority.check agent Auth.PublishInto (Auth.Project "mori://fixture/other") >>= (@?= Left Auth.Denied)
   authority.changeRelations publication "initialize" ownerWrites >>= (@?= Right ())
   authority.changeRelations publication "initialize" ownerWrites >>= (@?= Right ())
   let administratorPermissions = [Auth.View, Auth.ViewHistory, Auth.Manage, Auth.Erase, Auth.ShareInternal, Auth.ShareExternal]

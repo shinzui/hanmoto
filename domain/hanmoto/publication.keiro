@@ -60,6 +60,9 @@ aggregate Publication
   command Archive { actor:Text timestamp:Time }
   command Restore { actor:Text timestamp:Time }
   command Erase { actor:Text timestamp:Time }
+  # The project and slug are erasable application data, like the title.
+  command Associate { actor:Text timestamp:Time }
+  command Dissociate { actor:Text timestamp:Time }
 
   event PublicationCreated = fields(Create)
   event PublicationRetitled = fields(Retitle)
@@ -71,6 +74,8 @@ aggregate Publication
   event PublicationArchived = fields(Archive)
   event PublicationRestored = fields(Restore)
   event PublicationErased = fields(Erase)
+  event PublicationAssociated = fields(Associate)
+  event PublicationDissociated = fields(Dissociate)
 
   Absent -- Create -->
     emit PublicationCreated
@@ -116,6 +121,17 @@ aggregate Publication
   ArchivedState -- Restore -->
     emit PublicationRestored
     goto Active
+
+  Active -- Associate -->
+    emit PublicationAssociated
+    goto Active
+
+  Active -- Dissociate -->
+    emit PublicationDissociated
+    goto Active
+  ArchivedState -- Dissociate -->
+    emit PublicationDissociated
+    goto ArchivedState
 
   Active -- Erase -->
     emit PublicationErased

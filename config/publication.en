@@ -45,3 +45,8 @@ object publication {
 }
 
 object share_link {}
+
+object project {
+  relation publisher: person, agent, team#member
+  permission can_publish_into = publisher
+}

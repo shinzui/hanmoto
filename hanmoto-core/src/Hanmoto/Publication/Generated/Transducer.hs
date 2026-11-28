@@ -113,6 +113,24 @@ publicationTransducer =
               }
           )
         B.goto PublicationArchivedState
+      B.onCmd inCtorAssociate $ \d -> B.do
+        B.emit
+          wirePublicationAssociated
+          ( PublicationAssociatedTermFields
+              { actor = d.actor,
+                timestamp = d.timestamp
+              }
+          )
+        B.goto PublicationActive
+      B.onCmd inCtorDissociate $ \d -> B.do
+        B.emit
+          wirePublicationDissociated
+          ( PublicationDissociatedTermFields
+              { actor = d.actor,
+                timestamp = d.timestamp
+              }
+          )
+        B.goto PublicationActive
       B.onCmd inCtorErase $ \d -> B.do
         B.emit
           wirePublicationErased
@@ -162,6 +180,15 @@ publicationTransducer =
               }
           )
         B.goto PublicationActive
+      B.onCmd inCtorDissociate $ \d -> B.do
+        B.emit
+          wirePublicationDissociated
+          ( PublicationDissociatedTermFields
+              { actor = d.actor,
+                timestamp = d.timestamp
+              }
+          )
+        B.goto PublicationArchivedState
       B.onCmd inCtorErase $ \d -> B.do
         B.emit
           wirePublicationErased
@@ -177,7 +204,7 @@ publicationTransducer =
       _ -> False
 
 publicationFoldFingerprint :: Text
-publicationFoldFingerprint = "0e627eeeaf003bc8688ddb313e64202d"
+publicationFoldFingerprint = "546a735e1789c6d6506e775df3c0f342"
 
 data BehaviorOwnership = GeneratedOwned | HoleOwned
   deriving stock (Eq, Show)
@@ -195,12 +222,15 @@ publicationPredicateVerifications =
       verifyTransition "transition8ActiveSetLabel" GeneratedOwned PublicationActive 4,
       verifyTransition "transition9ActiveWithdraw" GeneratedOwned PublicationActive 5,
       verifyTransition "transition11ActiveArchive" GeneratedOwned PublicationActive 6,
-      verifyTransition "transition13ActiveErase" GeneratedOwned PublicationActive 7,
+      verifyTransition "transition13ActiveAssociate" GeneratedOwned PublicationActive 7,
+      verifyTransition "transition14ActiveDissociate" GeneratedOwned PublicationActive 8,
+      verifyTransition "transition16ActiveErase" GeneratedOwned PublicationActive 9,
       verifyTransition "transition3ArchivedStateRetitle" GeneratedOwned PublicationArchivedState 0,
       verifyTransition "transition5ArchivedStateTransferOwner" GeneratedOwned PublicationArchivedState 1,
       verifyTransition "transition10ArchivedStateWithdraw" GeneratedOwned PublicationArchivedState 2,
       verifyTransition "transition12ArchivedStateRestore" GeneratedOwned PublicationArchivedState 3,
-      verifyTransition "transition14ArchivedStateErase" GeneratedOwned PublicationArchivedState 4
+      verifyTransition "transition15ArchivedStateDissociate" GeneratedOwned PublicationArchivedState 4,
+      verifyTransition "transition17ArchivedStateErase" GeneratedOwned PublicationArchivedState 5
     ]
   where
     verifyTransition label owner source edgeIndex =

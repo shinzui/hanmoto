@@ -1,6 +1,7 @@
 module Hanmoto.Server.Management
   ( Management (..),
     AssociationLookup (..),
+    storedAssociation,
     ViewGrantConfig (..),
     ShareConfig (..),
     GuestView (..),
@@ -34,7 +35,7 @@ import Data.Int (Int64)
 import Data.KindID qualified as KindID
 import Data.List (find)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, isNothing, mapMaybe)
+import Data.Maybe (fromMaybe, isJust, isNothing, mapMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -58,6 +59,7 @@ import Hanmoto.Publication.Storage.SignedUpload qualified as Storage
 import Hanmoto.Publication.Storage.TextMap qualified as TextMap
 import Hanmoto.Publication.Store qualified as Store
 import Hanmoto.Server.Authority qualified as Auth
+import Hanmoto.Server.Mori (MoriProjects (..), ProjectResolution (..))
 import Hanmoto.Server.PolicyLinks qualified as PolicyLinks
 import Hanmoto.Server.RoleJournal qualified as Roles
 import Hanmoto.Server.ShareStore qualified as Shares
@@ -83,11 +85,22 @@ data Management = Management
     viewGrants :: !(Maybe ViewGrantConfig),
     shareLinks :: !(Maybe ShareConfig),
     publicationAssociation :: !(PublicationId -> IO AssociationLookup),
-    allowedOrigins :: ![Text]
+    allowedOrigins :: ![Text],
+    -- | Normalizes a project reference when a publication is associated.
+    moriProjects :: !MoriProjects
   }
 
 -- The owner supplies the unpinned, normalized Mori reference for this publication.
 data AssociationLookup = AssociationUnavailable | AssociationMissing | Associated !Text
+
+-- | Answer the discussion lookup from the association projection.
+storedAssociation :: (forall a. Eff DatabaseEffects a -> IO (Either StoreError a)) -> PublicationId -> IO AssociationLookup
+storedAssociation database publication = do
+  found <- database (Store.readAssociation publication)
+  pure $ case found of
+    Left _ -> AssociationUnavailable
+    Right Nothing -> AssociationMissing
+    Right (Just association) -> Associated (Domain.publicationMoriUri association Nothing)
 
 data ViewGrantConfig = ViewGrantConfig
   { -- Read per grant, so a rotated key set takes effect without a restart.
@@ -258,7 +271,15 @@ publicationServer settings raw =
           bearer
           proof
           rawKey
-          ()
+          (),
+      associate = \bearer proof rawKey request ->
+        route settings bearer proof $ \environment caller -> do
+          publication <- parsePublication raw
+          key <- maybe (throwError (Failed Problems.idempotencyKey "An Idempotency-Key of 1 to 256 characters is required")) pure (rawKey >>= Domain.operationKey)
+          (association, changed) <- associatePublication environment caller publication key request
+          pure (AssociationResult (KindID.toText publication) (Just (associationView association)) changed),
+      dissociate = \bearer proof rawKey ->
+        write Auth.Manage Auth.ExistingPublication dissociatePublication bearer proof rawKey ()
     }
   where
     write :: Auth.Permission -> (PublicationId -> Auth.Resource) -> (Management -> Auth.VerifiedCaller -> PublicationId -> Domain.OperationKey -> input -> Operation result) -> Maybe Text -> Maybe Text -> Maybe Text -> input -> Handler (Outcome result)
@@ -779,6 +800,8 @@ activityEntry row =
         <*> details .:? "audience"
         <*> details .:? "expiresAt"
         <*> (fmap (mapMaybe roleChange) <$> details .:? "changes")
+        <*> details .:? "project"
+        <*> details .:? "slug"
     roleChange = \case
       Auth.PutRelation subject relation -> Just (RoleChangeView (subjectText subject) (roleText relation) True)
       Auth.RemoveRelation subject relation -> Just (RoleChangeView (subjectText subject) (roleText relation) False)
@@ -853,7 +876,8 @@ publicationSummary environment row =
       createdAt = row.createdAt,
       updatedAt = row.updatedAt,
       current = fmap summary row.current,
-      revisionCount = row.revisionCount
+      revisionCount = row.revisionCount,
+      association = associationView <$> row.association
     }
   where
     summary (revision, sequenceNumber) =
@@ -972,6 +996,18 @@ publish environment caller publication key request = do
         now <- liftIO (maybe getCurrentTime (.clock) environment.viewGrants)
         db environment (Shares.activeFollowCount (KindID.toText publication) now)
       else pure 0
+  -- The revision is published. An association failure is reported beside it
+  -- and never undoes the publish.
+  (association, associationFailure) <- case request.association of
+    Nothing -> (,Nothing) <$> db environment (Store.readAssociation publication)
+    Just wanted -> do
+      associationKey <- derivedAssociationKey key
+      outcome <- liftIO (runExceptT (associatePublication environment caller publication associationKey wanted))
+      case outcome of
+        Right (associated, _) -> pure (Just associated, Nothing)
+        Left failure -> do
+          current <- either (const Nothing) id <$> liftIO (runDatabase environment (Store.readAssociation publication))
+          pure (current, Just (AssociationFailure (failureProblem failure) (Domain.operationKeyText associationKey)))
   pure $
     PublishResult
       { publication = KindID.toText publication,
@@ -981,9 +1017,71 @@ publish environment caller publication key request = do
         viewerUrl = viewerUrl environment publication revision,
         current = revisionIdText <$> result.resultCurrent,
         changed = result.changed,
-        moriUri = Nothing,
-        externalFollowCount = following
+        moriUri = (\value -> Domain.publicationMoriUri value (Just published.sequence)) <$> association,
+        externalFollowCount = following,
+        association = associationView <$> association,
+        associationFailure = associationFailure
       }
+
+-- | A stable, valid key for the association step of one publish request.
+derivedAssociationKey :: Domain.OperationKey -> Operation Domain.OperationKey
+derivedAssociationKey key =
+  maybe (throwError (dependencyDown Problems.databaseUnavailable "database")) pure $
+    Domain.operationKey ("association:" <> Text.take 64 (Manifest.digestText (Manifest.hashBytes (Lazy.fromStrict (encodeUtf8 (Domain.operationKeyText key))))))
+
+-- | Associate a publication with a Mori project. A first association needs
+-- publish rights on the publication and on the project. Moving an associated
+-- publication also needs manage rights. The prior association the caller was
+-- authorized against is a precondition of the command.
+associatePublication :: Management -> Auth.VerifiedCaller -> PublicationId -> Domain.OperationKey -> AssociationRequest -> Operation (Domain.ProjectAssociation, Bool)
+associatePublication environment caller publication key request = withRoleFence environment publication $ do
+  authorize environment True caller Auth.Publish target
+  unless (isJust (Domain.projectSegments request.project)) $
+    throwError (Failed Problems.project "The project must be a Mori project URI such as mori://namespace/project")
+  unless (Domain.validSlug request.slug) $
+    throwError (Failed Problems.slug "The slug must be 1 to 96 lowercase letters and digits joined by single hyphens")
+  _ <- publicationState environment publication
+  existing <- db environment (Store.readAssociation publication)
+  requested <- case existing of
+    -- An exact repeat of the stored association needs no project lookup.
+    Just current | current.project == request.project && current.slug == request.slug -> pure current
+    _ -> (\canonical -> Domain.ProjectAssociation canonical request.slug) <$> canonicalProject environment request.project
+  moving <-
+    if existing == Just requested
+      then pure False
+      else do
+        authorize environment True caller Auth.PublishInto (Auth.Project requested.project)
+        when (isJust existing) (authorize environment True caller Auth.Manage target)
+        pure (isJust existing)
+  administrative <- if moving then inheritedAuthority environment caller publication [Auth.Manage] else pure False
+  result <-
+    db environment (Store.submitPublicationAudited administrative publication (actor caller) key (Domain.AssociateProject existing requested) (const (pure ())))
+      >>= liftEither domainFailure
+  pure (requested, result.changed)
+  where
+    target = Auth.ExistingPublication publication
+
+dissociatePublication :: Management -> Auth.VerifiedCaller -> PublicationId -> Domain.OperationKey -> () -> Operation AssociationResult
+dissociatePublication environment caller publication key () = withRoleFence environment publication $ do
+  _ <- publicationState environment publication
+  existing <- db environment (Store.readAssociation publication)
+  administrative <- inheritedAuthority environment caller publication [Auth.Manage]
+  result <-
+    db environment (Store.submitPublicationAudited administrative publication (actor caller) key (Domain.DissociateProject existing) (const (pure ())))
+      >>= liftEither domainFailure
+  pure (AssociationResult (KindID.toText publication) Nothing result.changed)
+
+canonicalProject :: Management -> Text -> Operation Text
+canonicalProject environment reference = do
+  resolution <- liftIO (environment.moriProjects.normalizeProject reference)
+  case resolution of
+    ProjectCanonical canonical -> pure canonical
+    ProjectUnknown -> throwError (Failed Problems.projectUnknown "Mori has no project with this reference")
+    ProjectMalformed -> throwError (Failed Problems.project "Mori does not recognize this as a project reference")
+    ProjectUnavailable -> throwError (dependencyDown Problems.referenceUnavailable "Mori")
+
+associationView :: Domain.ProjectAssociation -> AssociationView
+associationView association = AssociationView association.project association.slug (Domain.publicationMoriUri association Nothing)
 
 viewerUrl :: Management -> PublicationId -> RevisionId -> Text
 viewerUrl environment publication = viewerUrlFor environment (KindID.toText publication)
@@ -1092,6 +1190,8 @@ domainFailure = \case
   Domain.InvalidReplacement -> Failed Problems.publicationConflict "The replacement revision is ineligible"
   Domain.SequenceExhausted -> Failed Problems.publicationConflict "The publication has no remaining revision numbers"
   Domain.OperationKeyConflict -> Failed Problems.operationKeyConflict "The operation key already names another publication change"
+  Domain.SlugTaken -> Failed Problems.slugTaken "Another publication already uses this slug in the project"
+  Domain.AssociationChanged _ -> Failed Problems.associationChanged "The association changed during the request; read it and retry"
 
 storeFailure :: StoreError -> Failure
 storeFailure = \case
@@ -1115,6 +1215,18 @@ failureResponse = \case
       (Problems.problem Problems.currentConflict "The supplied current revision precondition failed")
         { actualCurrent = revisionIdText <$> current
         }
+
+failureProblem :: Failure -> Problem
+failureProblem failure = case failureResponse failure :: Outcome () of
+  BadRequest value -> value
+  Unauthenticated value -> value
+  Forbidden value -> value
+  NotFound value -> value
+  Conflict value -> value
+  LimitExceeded value -> value
+  InternalFault value -> value
+  Unavailable value -> value
+  Success () -> Problems.problem Problems.internalError "The association step returned no problem"
 
 dependencyDown :: ProblemSpec -> Text -> Failure
 dependencyDown spec dependency = Failed spec ("Could not reach " <> dependency)

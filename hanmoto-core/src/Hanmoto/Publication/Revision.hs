@@ -15,13 +15,18 @@ module Hanmoto.Publication.Revision
     PublicationMutation (..),
     PublicationFailure (..),
     PublicationResult (..),
+    ProjectAssociation (..),
+    projectAssociation,
+    validSlug,
+    projectSegments,
+    publicationMoriUri,
     projectEvent,
     lookupRevision,
   )
 where
 
 import Data.Aeson (FromJSON, ToJSON, Value)
-import Data.Char (isControl)
+import Data.Char (isAsciiLower, isControl, isDigit)
 import Data.Int (Int64)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -109,6 +114,48 @@ data CommandActor = CommandActor
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON)
 
+-- | One publication's place in one canonical Mori project, such as
+-- @mori://shinzui/kikan@ with the slug @cross-team-initiatives@.
+data ProjectAssociation = ProjectAssociation
+  { project :: !Text,
+    slug :: !Text
+  }
+  deriving stock (Eq, Ord, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON)
+
+-- | Accept a canonical project identity and a slug, or reject either.
+projectAssociation :: Text -> Text -> Maybe ProjectAssociation
+projectAssociation project slug = do
+  _ <- projectSegments project
+  if validSlug slug then Just (ProjectAssociation project slug) else Nothing
+
+-- | The namespace and name of a project-level Mori URI with no artifact path.
+projectSegments :: Text -> Maybe (Text, Text)
+projectSegments project = do
+  rest <- Text.stripPrefix "mori://" project
+  case Text.splitOn "/" rest of
+    [namespace, name] | segment namespace && segment name -> Just (namespace, name)
+    _ -> Nothing
+  where
+    segment value =
+      not (Text.null value)
+        && Text.length value <= 128
+        && Text.all (\c -> isAsciiLower c || isDigit c || c `elem` ("-_." :: String)) value
+
+-- | Lowercase ASCII letters and digits separated by single hyphens, at most 96
+-- characters. This is a subset of any URI path segment Mori can render.
+validSlug :: Text -> Bool
+validSlug slug =
+  not (Text.null slug)
+    && Text.length slug <= 96
+    && all (\part -> not (Text.null part) && Text.all (\c -> isAsciiLower c || isDigit c) part) (Text.splitOn "-" slug)
+
+-- | Render the IR-74 grammar: @<project>/publications/<slug>@, optionally pinned
+-- with @/revisions/<n>@.
+publicationMoriUri :: ProjectAssociation -> Maybe Int64 -> Text
+publicationMoriUri association pinned =
+  association.project <> "/publications/" <> association.slug <> foldMap (\n -> "/revisions/" <> Text.pack (show n)) pinned
+
 data PublicationMutation
   = CreatePublication !Text !PublicationMetadata
   | RetitlePublication !PublicationMetadata
@@ -120,6 +167,9 @@ data PublicationMutation
   | ArchivePublication
   | RestorePublication
   | ErasePublication
+  | -- | The association the caller authorized against, then the requested one.
+    AssociateProject !(Maybe ProjectAssociation) !ProjectAssociation
+  | DissociateProject !(Maybe ProjectAssociation)
   deriving stock (Eq, Show)
 
 data PublicationFailure
@@ -135,6 +185,8 @@ data PublicationFailure
   | OperationKeyConflict
   | ConcurrentWrite
   | PublicationStreamFailure
+  | SlugTaken
+  | AssociationChanged !(Maybe ProjectAssociation)
   deriving stock (Eq, Show)
 
 data PublicationResult = PublicationResult
@@ -179,6 +231,8 @@ projectEvent previous event = do
               }
     PublicationArchived fields -> touched fields.actor fields.timestamp state {status = Archived}
     PublicationRestored fields -> touched fields.actor fields.timestamp state {status = Active}
+    PublicationAssociated fields -> touched fields.actor fields.timestamp state
+    PublicationDissociated fields -> touched fields.actor fields.timestamp state
     PublicationErased fields -> PublicationState Erased Nothing Nothing 0 Map.empty Map.empty fields.actor fields.timestamp
   where
     touched actor timestamp state = state {lastActor = actor, lastChangedAt = timestamp}

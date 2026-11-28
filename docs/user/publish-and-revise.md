@@ -54,3 +54,25 @@ hanmoto current set "$revision" --publication "$publication" \
 ```
 
 The last command rolls back the current pointer to the first revision. Both revisions keep their original identities and content. [CLI publishing check](../../hanmoto-server/test/CliAcceptance.hs)
+
+## Cite a publication from a Mori project
+
+Associate a publication with a Mori project to give it a portable reference. Supply the project and a slug when you publish, or later with `hanmoto associate`. You need publishing rights on the publication and the `publisher` relation on the project in En.
+
+```bash
+result=$(hanmoto publish ./explainer --title "Cross-team initiatives" \
+  --project mori://shinzui/kikan --slug cross-team-initiatives)
+jq -r .moriUri <<<"$result"
+```
+
+The `moriUri` names the published revision, for example `mori://shinzui/kikan/publications/cross-team-initiatives/revisions/1`. Drop the `/revisions/1` suffix to refer to the current revision. The reference grants no access; readers still need permission to open the publication.
+
+Hanmoto asks Mori for the canonical project when you associate, so an alias and its canonical name share one set of slugs. A slug is lowercase letters and digits joined by single hyphens, at most 96 characters, and is unique within its project. Publishing without a project never contacts Mori. If Mori is unavailable during a combined publish, the revision is still published, the result carries `associationFailure`, and the command exits 1. Retry the association with the key it reports.
+
+```bash
+hanmoto associate --publication "$publication" \
+  --project mori://shinzui/kikan --slug cross-team-initiatives \
+  --operation-key "$(jq -r .associationFailure.operationKey <<<"$result")"
+```
+
+Only an owner or manager can move an associated publication to another slug or remove it with `hanmoto dissociate`. Erasing a publication frees its slug. [Association check](../../hanmoto-server/test/AssociationTest.hs)

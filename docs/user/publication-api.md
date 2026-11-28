@@ -21,8 +21,8 @@ also use `GET /v1/admin/publications` and `GET /v1/admin/administrators`.
 
 The per-publication routes offer uploads and publishing, revision history and
 view grants, lifecycle and ownership changes, role holders at `/roles/{role}`,
-guest link lifecycles at `/shares`, revision labels at `/labels`, and audit
-entries at `/activity`. The publication ID identifies the collection. The
+guest link lifecycles at `/shares`, revision labels at `/labels`, audit
+entries at `/activity`, and the Mori project association at `/association`. The publication ID identifies the collection. The
 revision ID and its sequence identify an immutable revision. The manifest
 digest identifies the authored entry and assets.
 
@@ -30,6 +30,22 @@ The generated OpenAPI document and the Haskell client derive from the
 same Servant contract. The guide covers browser authentication and
 uploads, pagination, idempotency, and handling errors.
 [Interface guide](build-a-management-interface.md) · [OpenAPI](../openapi.json) · [Haskell client](../../hanmoto-client/src/Hanmoto/Client.hs)
+
+## Project associations
+
+`PUT /v1/publications/{publication}/association` with `project` and `slug` associates a publication with one canonical Mori project. Send an `Idempotency-Key`. Hanmoto normalizes the project through Mori's `GET /v1/refs/resolve` and stores the canonical identity. A first association needs `can_publish` on the publication and `can_publish_into` on the En `project` object named by the project's namespace and name, such as `project:shinzui/kikan`. Moving an associated publication or calling `DELETE /association` also needs `can_manage`. Repeating the stored association changes nothing and does not call Mori.
+
+`POST /publish` accepts an optional `association` with the same fields. The revision is published first. A failed association is returned as `associationFailure`, holding the problem and the operation key that retries it with `PUT /association`. Repeating the publish request with its own key also retries it.
+
+| Problem | Meaning |
+| --- | --- |
+| `project`, `slug` | The project is not a Mori project URI, or the slug is not lowercase letters and digits joined by single hyphens. |
+| `project_unknown` | Mori has no such project. |
+| `slug_taken` | Another publication uses the slug in that project. |
+| `association_changed` | The association changed while the request was authorized. Read it and retry. |
+| `reference_unavailable` | Mori could not be reached. The problem is retryable. |
+
+Publication details and catalog entries include `association` with the project, slug and unpinned `moriUri`. `PublishResult.moriUri` pins the published revision. Association and dissociation appear in `/activity` as `associated` and `dissociated`.
 
 ## Discussion sources
 
@@ -43,4 +59,4 @@ The discussion-source routes are relative to `/v1/publications/{publication}`. E
 
 Selectors use `hanmoto-canonical-text/1` and half-open Unicode scalar offsets. The browser bridge maps DOM UTF-16 positions to scalar coordinates. Hidden subtrees are excluded from the canonical text. An ambiguous result returns candidate ranges without selecting one.
 
-These operations pass with a trusted association fixture and real PostgreSQL. The packaged standalone API returns `reference_unavailable` for member discussion operations until the association lookup is connected. Guest tokens and content grants authorize viewing alone. Thread creation and reopening live in the composed Kikan and Danwa workflow. [Discussion ExecPlan](../plans/8-serve-authorized-publication-descriptors-and-resolve-discussion-passages.md)
+The trusted association is the publication's stored Mori project association. Its unpinned reference, such as `mori://shinzui/kikan/publications/cross-team-initiatives`, is the only `canonicalRef` accepted for that publication. An unassociated publication answers `reference_unresolved`. Guest tokens and content grants authorize viewing alone. Thread creation and reopening live in the composed Kikan and Danwa workflow. [Discussion ExecPlan](../plans/8-serve-authorized-publication-descriptors-and-resolve-discussion-passages.md)

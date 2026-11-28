@@ -17,6 +17,11 @@ provenance:
       at: 2026-11-28T05:39:21Z
       mode: "update"
       note: "Drop Kikan gate; add Mori feed and resolver milestone; renumber events to M3"
+    - model: "claude-opus-5-5"
+      harness: "claude-code"
+      at: 2026-11-28T20:43:12Z
+      mode: "implement"
+      note: "Implement and verify M1 project association, the Mori adapter and the stored discussion lookup"
 ---
 
 # Associate Mori projects and deliver publication events
@@ -44,9 +49,22 @@ M3, consumers receive the versioned `hanmoto.v1` event family.
 
 ## Progress
 
-- [ ] M1. Association, dissociation and CLI project flags use canonical project identities from
+- [x] M1. Association, dissociation and CLI project flags use canonical project identities from
   Mori, enforce one slug per project under concurrency, preserve publishing during a Mori
   outage, populate `moriUri`, and back the production discussion association lookup.
+  Completed 2026-11-28. `just association-test` passed on real PostgreSQL with a fixture
+  authority and fixture Mori: alias convergence, two colliding spellings refused, five
+  concurrent races with one winner each, agent association as editor, editor move and
+  dissociation denied, manager move and dissociation, a publish during a Mori outage with a
+  visible `reference_unavailable` failure and recovery by repeating the publish or by the
+  reported key, `moriUri` only for associated publications, the stored discussion lookup with a
+  view check, rebuild, activity and erasure, and the same flows through the packaged `hanmoto`
+  CLI. With `HANMOTO_TEST_MORI_URL=http://127.0.0.1:8780`, the live Mori API normalized
+  `mori://shinzui/kikan`, returned unknown for an unregistered project and rejected a doc
+  reference. The En acceptance test passed against mori://shinzui/en at commit
+  `93b4bce3f59d8feb95b7e0d16fe6bab8ff40c0ec` with the updated schema, granting
+  `can_publish_into` on `project:fixture/kikan` to a direct and a team publisher. All 14 Cabal
+  suites, `just keiro-conformance`, `just openapi-check` and `just docs-check` passed.
 - [ ] M2. A least-privilege Mori indexer can page association facts with a change cursor and
   resolve a publication URI's current or pinned revision with distinct withdrawn, unknown and
   unavailable outcomes. A consumer contract fixture covers IR-74's resolver needs.
@@ -64,6 +82,13 @@ M3, consumers receive the versioned `hanmoto.v1` event family.
   [Plan 8](8-serve-authorized-publication-descriptors-and-resolve-discussion-passages.md)
   discussion routes return `reference_unavailable` in the packaged service. M1's association
   projection is the missing production lookup.
+
+- 2026-11-28. No project in the local Mori registry declares an alias, so the live check covers
+  canonical, unknown and non-project results. Alias convergence is covered by the fixture and
+  by decoding Mori's `alias_of` reply shape in `resolutionFromReply`.
+- 2026-11-28. The `openapi3` validator checks a value inside the nullable `anyOf` wrapper
+  against the wrapper itself, so populated nested association objects are validated as their
+  own components. See [FRIC-20](../friction-log/20-the-openapi3-validator-rejects-populated-nullable-object-properties.md).
 
 ## Decision Log
 
@@ -93,6 +118,26 @@ M3, consumers receive the versioned `hanmoto.v1` event family.
   project or slug of an associated publication, or dissociating it, requires `can_manage`. In
   the Kikan deployment Kikan-En owns the project object; this plan does not settle parent-role
   inheritance from projects.
+
+- 2026-11-28. Keep the project and slug out of the event stream. `PublicationAssociated` and
+  `PublicationDissociated` carry the actor and time; `hanmoto.publication_associations` holds the
+  canonical project and slug, is written in the event transaction, and is deleted on erasure.
+  `(project, slug)` is its primary key, and the commit claims the slug with `ON CONFLICT DO
+  NOTHING`, so a lost race rolls back as `slug_taken`. M2 must therefore keep its own change
+  record to report dissociation and erasure tombstones. See
+  [ADR 015](../adr/015-associate-publications-with-canonical-mori-projects.md).
+- 2026-11-28. The association command carries the association the caller was authorized
+  against and fails with `association_changed` if it moved, so an editor's first association
+  cannot silently become a move. The intent fingerprint omits that precondition so a retry after
+  success replays the receipt.
+- 2026-11-28. A combined publish associates after the revision commits, under an operation key
+  derived from the publish key, and reports a failure as `associationFailure` with that key. The
+  CLI prints the result and exits 1. Repeating the publish with its key, or `PUT /association`
+  with the reported key, completes it.
+- 2026-11-28. Accept slugs of lowercase ASCII letters and digits joined by single hyphens, up to
+  96 characters. IR-74 does not yet fix a slug grammar, and this is a subset of any segment Mori
+  can render. A standalone deployment without `HANMOTO_MORI_URL` publishes normally and answers
+  association requests with `reference_unavailable`.
 
 ## Outcomes & Retrospective
 

@@ -34,6 +34,8 @@ harnessAssertions =
     ("golden round-trip: PublicationArchived", roundTrips sampleEventPublicationArchived),
     ("golden round-trip: PublicationRestored", roundTrips sampleEventPublicationRestored),
     ("golden round-trip: PublicationErased", roundTrips sampleEventPublicationErased),
+    ("golden round-trip: PublicationAssociated", roundTrips sampleEventPublicationAssociated),
+    ("golden round-trip: PublicationDissociated", roundTrips sampleEventPublicationDissociated),
     ("accepts Create from PublicationAbsent", acceptCreate)
   ]
     ++ mappedConformanceAssertions
@@ -86,6 +88,12 @@ sampleEventPublicationRestored = PublicationRestored (PublicationRestoredData "s
 
 sampleEventPublicationErased :: PublicationEvent
 sampleEventPublicationErased = PublicationErased (PublicationErasedData "sample-actor" sampleTime)
+
+sampleEventPublicationAssociated :: PublicationEvent
+sampleEventPublicationAssociated = PublicationAssociated (PublicationAssociatedData "sample-actor" sampleTime)
+
+sampleEventPublicationDissociated :: PublicationEvent
+sampleEventPublicationDissociated = PublicationDissociated (PublicationDissociatedData "sample-actor" sampleTime)
 
 acceptCreate :: Bool
 acceptCreate =

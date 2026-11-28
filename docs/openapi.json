@@ -65,6 +65,16 @@
               }
             ]
           },
+          "project": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "reason": {
             "anyOf": [
               {
@@ -144,6 +154,16 @@
               }
             ]
           },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "title": {
             "anyOf": [
               {
@@ -179,7 +199,9 @@
           "share_created",
           "share_revoked",
           "erased",
-          "view_granted"
+          "view_granted",
+          "associated",
+          "dissociated"
         ],
         "type": "string"
       },
@@ -276,6 +298,80 @@
           "Viewer"
         ],
         "type": "string"
+      },
+      "AssociationFailure": {
+        "properties": {
+          "operationKey": {
+            "type": "string"
+          },
+          "problem": {
+            "$ref": "#/components/schemas/Problem"
+          }
+        },
+        "required": [
+          "problem",
+          "operationKey"
+        ],
+        "type": "object"
+      },
+      "AssociationRequest": {
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "slug"
+        ],
+        "type": "object"
+      },
+      "AssociationResult": {
+        "properties": {
+          "association": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssociationView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "changed": {
+            "type": "boolean"
+          },
+          "publication": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "publication",
+          "changed"
+        ],
+        "type": "object"
+      },
+      "AssociationView": {
+        "properties": {
+          "moriUri": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "slug",
+          "moriUri"
+        ],
+        "type": "object"
       },
       "Connection_ActivityEntry": {
         "properties": {
@@ -1148,6 +1244,16 @@
       },
       "PublicationSummary": {
         "properties": {
+          "association": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssociationView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "createdAt": {
             "$ref": "#/components/schemas/UTCTime"
           },
@@ -1212,6 +1318,16 @@
       },
       "PublishRequest": {
         "properties": {
+          "association": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssociationRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "expectedCurrent": {
             "anyOf": [
               {
@@ -1247,6 +1363,26 @@
       },
       "PublishResult": {
         "properties": {
+          "association": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssociationView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "associationFailure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssociationFailure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "changed": {
             "type": "boolean"
           },
@@ -2994,7 +3130,9 @@
                   "share_created",
                   "share_revoked",
                   "erased",
-                  "view_granted"
+                  "view_granted",
+                  "associated",
+                  "dissociated"
                 ],
                 "type": "string"
               },
@@ -3145,6 +3283,279 @@
               }
             },
             "description": "Invalid request or `Idempotency-Key` or `X-En-Biscuit` or `Authorization`"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Permission required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`publication` or Publication or revision unavailable"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Publication limit exceeded"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal fault"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Dependency unavailable"
+          }
+        },
+        "security": [
+          {
+            "shomeiBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/publications/{publication}/association": {
+      "delete": {
+        "operationId": "dissociatePublication",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "publication",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-En-Biscuit",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssociationResult"
+                }
+              },
+              "application/json;charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssociationResult"
+                }
+              }
+            },
+            "description": "Publication dissociated from its Mori project"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or `Idempotency-Key` or `X-En-Biscuit` or `Authorization`"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Permission required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`publication` or Publication or revision unavailable"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Publication limit exceeded"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal fault"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Dependency unavailable"
+          }
+        },
+        "security": [
+          {
+            "shomeiBearer": []
+          }
+        ]
+      },
+      "put": {
+        "operationId": "associatePublication",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "publication",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-En-Biscuit",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json;charset=utf-8": {
+              "schema": {
+                "$ref": "#/components/schemas/AssociationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssociationResult"
+                }
+              },
+              "application/json;charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssociationResult"
+                }
+              }
+            },
+            "description": "Publication associated with a Mori project"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or `body` or `Idempotency-Key` or `X-En-Biscuit` or `Authorization`"
           },
           "401": {
             "content": {

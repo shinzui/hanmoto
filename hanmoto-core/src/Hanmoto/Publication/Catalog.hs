@@ -23,7 +23,7 @@ import Data.Text qualified as Text
 import Data.Time (UTCTime)
 import Effectful (Eff, (:>))
 import Hanmoto.Publication.Identity (PublicationId, RevisionId, parseRevisionId, revisionIdText)
-import Hanmoto.Publication.Revision (RevisionRecord (..))
+import Hanmoto.Publication.Revision (ProjectAssociation (..), RevisionRecord (..))
 import Hasql.Decoders qualified as Dec
 import Hasql.DynamicStatements.Snippet (Snippet)
 import Hasql.DynamicStatements.Snippet qualified as Snippet
@@ -44,7 +44,8 @@ data CatalogRow = CatalogRow
     createdAt :: !UTCTime,
     updatedAt :: !UTCTime,
     current :: !(Maybe (RevisionId, Int64)),
-    revisionCount :: !Int64
+    revisionCount :: !Int64,
+    association :: !(Maybe ProjectAssociation)
   }
 
 data CatalogFilter = CatalogFilter
@@ -119,9 +120,11 @@ catalogBase :: Snippet
 catalogBase =
   """
   SELECT c.publication_id, c.title, m.details->>'description', c.status, c.owner,
-    c.created_at, c.updated_at, c.current_revision, c.current_sequence, c.revision_count
+    c.created_at, c.updated_at, c.current_revision, c.current_sequence, c.revision_count,
+    a.project, a.slug
   FROM hanmoto.publication_catalog c
   LEFT JOIN hanmoto.publication_metadata m USING (publication_id)
+  LEFT JOIN hanmoto.publication_associations a USING (publication_id)
   """
 
 catalogSort :: SortSpec CatalogRow
@@ -139,6 +142,7 @@ catalogDecoder =
     <*> column Dec.timestamptz
     <*> (liftA2 (,) <$> optional revisionId <*> optional Dec.int8)
     <*> column Dec.int8
+    <*> (liftA2 ProjectAssociation <$> optional Dec.text <*> optional Dec.text)
 
 listRevisions :: (Store :> es) => PublicationId -> Bool -> PageRequest -> Either CursorError (Eff es (Connection RevisionRow))
 listRevisions publication includeWithdrawn page =

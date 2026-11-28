@@ -71,7 +71,9 @@ data ActivityEntry = ActivityEntry
     share :: !(Maybe Text),
     audience :: !(Maybe ShareAudience),
     expiresAt :: !(Maybe UTCTime),
-    roleChanges :: !(Maybe [RoleChangeView])
+    roleChanges :: !(Maybe [RoleChangeView]),
+    project :: !(Maybe Text),
+    slug :: !(Maybe Text)
   }
   deriving stock (Eq, Show, Generic)
 

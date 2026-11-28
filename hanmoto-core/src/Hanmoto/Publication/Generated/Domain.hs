@@ -88,6 +88,18 @@ data EraseData = EraseData
   }
   deriving stock (Generic, Eq, Show)
 
+data AssociateData = AssociateData
+  { actor :: !Text,
+    timestamp :: !UTCTime
+  }
+  deriving stock (Generic, Eq, Show)
+
+data DissociateData = DissociateData
+  { actor :: !Text,
+    timestamp :: !UTCTime
+  }
+  deriving stock (Generic, Eq, Show)
+
 data PublicationCommand
   = Create !CreateData
   | Retitle !RetitleData
@@ -99,6 +111,8 @@ data PublicationCommand
   | Archive !ArchiveData
   | Restore !RestoreData
   | Erase !EraseData
+  | Associate !AssociateData
+  | Dissociate !DissociateData
   deriving stock (Generic, Eq, Show)
 
 data PublicationCreatedData = PublicationCreatedData
@@ -174,6 +188,18 @@ data PublicationErasedData = PublicationErasedData
   }
   deriving stock (Generic, Eq, Show)
 
+data PublicationAssociatedData = PublicationAssociatedData
+  { actor :: !Text,
+    timestamp :: !UTCTime
+  }
+  deriving stock (Generic, Eq, Show)
+
+data PublicationDissociatedData = PublicationDissociatedData
+  { actor :: !Text,
+    timestamp :: !UTCTime
+  }
+  deriving stock (Generic, Eq, Show)
+
 data PublicationEvent
   = PublicationCreated !PublicationCreatedData
   | PublicationRetitled !PublicationRetitledData
@@ -185,6 +211,8 @@ data PublicationEvent
   | PublicationArchived !PublicationArchivedData
   | PublicationRestored !PublicationRestoredData
   | PublicationErased !PublicationErasedData
+  | PublicationAssociated !PublicationAssociatedData
+  | PublicationDissociated !PublicationDissociatedData
   deriving stock (Generic, Eq, Show)
 
 type PublicationRegs =

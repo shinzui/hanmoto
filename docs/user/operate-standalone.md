@@ -13,7 +13,7 @@ generated:
 
 ## Prepare identity and storage
 
-Use a Shomei build with session-kind introspection from `mori://shinzui/shomei/okf/improvement-requests/concepts/IR-1` and load the [publication schema](../../config/publication.en) in a private En instance. Give the API a confidential Shomei introspection credential and an En credential that can read and write relationships. Provision each person as a `person` with their Shomei `user_…` ID. Provision each agent as an `agent` with ID `agent:user_…`, using the verified backing user ID. Set `member` on `publication_policy:hanmoto` and grant `creator` to principals who may start new publications. Give a publishing agent one `responsible_person` relationship to an active person.
+Use a Shomei build with session-kind introspection from `mori://shinzui/shomei/okf/improvement-requests/concepts/IR-1` and load the [publication schema](../../config/publication.en) in a private En instance. Give the API a confidential Shomei introspection credential and an En credential that can read and write relationships. Provision each person as a `person` with their Shomei `user_…` ID. Provision each agent as an `agent` with ID `agent:user_…`, using the verified backing user ID. Set `member` on `publication_policy:hanmoto` and grant `creator` to principals who may start new publications. Give a publishing agent one `responsible_person` relationship to an active person. To let a principal associate publications with a Mori project, grant `publisher` on the `project` object whose ID is the canonical namespace and name, such as `project:shinzui/kikan` for `mori://shinzui/kikan`. Load the updated schema before deploying a build that checks `can_publish_into`.
 
 Set `DATABASE_URL` and apply migrations before enabling management traffic.
 
@@ -24,7 +24,7 @@ hanmoto-migrate verify
 
 ## Configure the API and gateway
 
-Use `--deployment-contract-json` on `hanmoto-server` and `hanmoto-gateway` to obtain each executable's environment contract. Set `HANMOTO_MANAGEMENT_ENABLED=true` on the API. Set the Shomei origin, introspection client credentials, expected issuer and audience, and agent scope through the `HANMOTO_SHOMEI_*` settings. Set `HANMOTO_EN_URL` and `HANMOTO_EN_KEY` for En.
+Use `--deployment-contract-json` on `hanmoto-server` and `hanmoto-gateway` to obtain each executable's environment contract. Set `HANMOTO_MANAGEMENT_ENABLED=true` on the API. Set the Shomei origin, introspection client credentials, expected issuer and audience, and agent scope through the `HANMOTO_SHOMEI_*` settings. Set `HANMOTO_EN_URL` and `HANMOTO_EN_KEY` for En. Set `HANMOTO_MORI_URL`, and `HANMOTO_MORI_TOKEN` when the Mori API requires a bearer token, to let callers associate publications with Mori projects. Without them, publishing works and association requests fail with `reference_unavailable`.
 
 | Storage | API | Gateway |
 | --- | --- | --- |

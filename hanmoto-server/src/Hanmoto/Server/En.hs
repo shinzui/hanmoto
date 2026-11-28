@@ -7,6 +7,7 @@ import Data.Aeson.Types (Pair, Parser, parseEither)
 import Data.ByteString (ByteString)
 import Data.ByteString.Char8 qualified as Bytes
 import Data.KindID qualified as KindID
+import Data.Maybe (fromMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -266,6 +267,7 @@ resourceRef = \case
   NewPublication _ -> policyRef
   ExistingPublication publication -> objectRef "publication" (KindID.toText publication)
   DeploymentPolicy -> policyRef
+  Project project -> objectRef "project" (projectObjectId project)
   where
     policyRef = objectRef "publication_policy" "hanmoto"
 
@@ -320,6 +322,12 @@ permissionName = \case
   Erase -> "can_erase"
   ShareInternal -> "can_share_internal"
   ShareExternal -> "can_share_external"
+  PublishInto -> "can_publish_into"
+
+-- | En identifies a project by its canonical namespace and name, such as
+-- @shinzui/kikan@ for @mori://shinzui/kikan@. En accepts any nonempty ID.
+projectObjectId :: Text -> Text
+projectObjectId project = fromMaybe project (Text.stripPrefix "mori://" project)
 
 directPermission :: Permission -> Maybe Text
 directPermission = \case

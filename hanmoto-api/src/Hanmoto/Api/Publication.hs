@@ -14,6 +14,10 @@ module Hanmoto.Api.Publication
     UploadResult (..),
     PublishRequest (..),
     PublishResult (..),
+    AssociationRequest (..),
+    AssociationView (..),
+    AssociationResult (..),
+    AssociationFailure (..),
     CurrentPrecondition (..),
     MoveCurrent (..),
     LabelRevision (..),
@@ -61,7 +65,7 @@ import GHC.Generics (Generic)
 import Hanmoto.Api.Page (Paged)
 import Hanmoto.Api.Publication.Access
 import Hanmoto.Api.Publication.Activity
-import Hanmoto.Api.Result (Outcome, ProblemJson, Responses)
+import Hanmoto.Api.Result (Outcome, Problem, ProblemJson, Responses)
 import Relay.Pagination.Servant (RelayPage)
 import Servant.API (Capture, Capture', Header, JSON, Lenient, MimeRender (..), MimeUnrender (..), NamedRoutes, NoFraming, OctetStream, Optional, QueryParam, QueryParam', QueryParams, ReqBody, ReqBody', Required, SourceIO, StdMethod (..), StreamBody, Strict, (:-), (:>))
 import Servant.API.MultiVerb (MultiVerb)
@@ -117,7 +121,9 @@ data PublicationRoutes mode = PublicationRoutes
     transfer :: mode :- "owner" :> Retriable (ReqBody '[JSON] TransferOwnership :> Reply 'PUT "Publication owner transferred" MutationResult),
     archive :: mode :- "archive" :> Retriable (Reply 'POST "Publication archived" MutationResult),
     restore :: mode :- "restore" :> Retriable (Reply 'POST "Publication restored" MutationResult),
-    erase :: mode :- Retriable (Reply 'DELETE "Publication erased" MutationResult)
+    erase :: mode :- Retriable (Reply 'DELETE "Publication erased" MutationResult),
+    associate :: mode :- "association" :> Retriable (ReqBody '[JSON] AssociationRequest :> Reply 'PUT "Publication associated with a Mori project" AssociationResult),
+    dissociate :: mode :- "association" :> Retriable (Reply 'DELETE "Publication dissociated from its Mori project" AssociationResult)
   }
   deriving stock (Generic)
 
@@ -310,7 +316,44 @@ data PublishRequest = PublishRequest
   { uploadId :: !Text,
     message :: !(Maybe Text),
     expectedCurrent :: !(Maybe CurrentPrecondition),
-    setCurrent :: !Bool
+    setCurrent :: !Bool,
+    -- | Associate after a successful publish. A failed association leaves the
+    -- revision published and is reported in the result.
+    association :: !(Maybe AssociationRequest)
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+-- | Any Mori project reference, such as an alias; Hanmoto stores the canonical one.
+data AssociationRequest = AssociationRequest
+  { project :: !Text,
+    slug :: !Text
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+data AssociationView = AssociationView
+  { project :: !Text,
+    slug :: !Text,
+    -- | The unpinned publication URI. It identifies the publication and grants no access.
+    moriUri :: !Text
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+data AssociationResult = AssociationResult
+  { publication :: !Text,
+    association :: !(Maybe AssociationView),
+    changed :: !Bool
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+-- | The publish succeeded and the association did not. Retry with PUT
+-- association and this operation key, or repeat the publish with its own key.
+data AssociationFailure = AssociationFailure
+  { problem :: !Problem,
+    operationKey :: !Text
   }
   deriving stock (Eq, Show, Generic)
   deriving anyclass (FromJSON, ToJSON, ToSchema)
@@ -323,8 +366,11 @@ data PublishResult = PublishResult
     viewerUrl :: !Text,
     current :: !(Maybe Text),
     changed :: !Bool,
+    -- | The URI pinned to this revision, present only for an associated publication.
     moriUri :: !(Maybe Text),
-    externalFollowCount :: !Int64
+    externalFollowCount :: !Int64,
+    association :: !(Maybe AssociationView),
+    associationFailure :: !(Maybe AssociationFailure)
   }
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON, ToSchema)
@@ -341,6 +387,8 @@ instance FromJSON PublishResult where
       <*> value .: "changed"
       <*> value .:? "moriUri"
       <*> value .:? "externalFollowCount" .!= 0
+      <*> value .:? "association"
+      <*> value .:? "associationFailure"
 
 data MoveCurrent = MoveCurrent
   { revision :: !Text,
@@ -403,7 +451,8 @@ data PublicationSummary = PublicationSummary
     createdAt :: !UTCTime,
     updatedAt :: !UTCTime,
     current :: !(Maybe CurrentRevisionSummary),
-    revisionCount :: !Int64
+    revisionCount :: !Int64,
+    association :: !(Maybe AssociationView)
   }
   deriving stock (Eq, Show, Generic)
   deriving anyclass (FromJSON, ToJSON, ToSchema)

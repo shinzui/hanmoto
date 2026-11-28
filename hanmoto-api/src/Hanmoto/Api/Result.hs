@@ -37,6 +37,11 @@ module Hanmoto.Api.Result
     fileNotDeclared,
     entryText,
     metadata,
+    project,
+    slug,
+    projectUnknown,
+    slugTaken,
+    associationChanged,
     bodyParseError,
     badRequest,
     invalidCredentials,
@@ -226,6 +231,9 @@ problemCatalog =
     fileNotDeclared,
     entryText,
     metadata,
+    project,
+    slug,
+    projectUnknown,
     bodyParseError,
     badRequest,
     invalidCredentials,
@@ -236,6 +244,8 @@ problemCatalog =
     referenceUnresolved,
     revisionUnavailable,
     notFound,
+    slugTaken,
+    associationChanged,
     revisionWithdrawn,
     revisionDigestMismatch,
     selectorRevisionMismatch,
@@ -286,6 +296,16 @@ uploadMissing = ProblemSpec "upload_missing" 400 "Invalid request" False
 fileNotDeclared = ProblemSpec "file_not_declared" 400 "Invalid request" False
 entryText = ProblemSpec "entry_text" 400 "Invalid request" False
 metadata = ProblemSpec "metadata" 400 "Invalid request" False
+
+-- | A project must be a Mori project URI, and a slug lowercase words joined by hyphens.
+project, slug, projectUnknown :: ProblemSpec
+project = ProblemSpec "project" 400 "Invalid request" False
+slug = ProblemSpec "slug" 400 "Invalid request" False
+projectUnknown = ProblemSpec "project_unknown" 400 "Invalid request" False
+
+slugTaken, associationChanged :: ProblemSpec
+slugTaken = ProblemSpec "slug_taken" 409 "Conflict" False
+associationChanged = ProblemSpec "association_changed" 409 "Conflict" False
 
 bodyParseError, badRequest :: ProblemSpec
 bodyParseError = ProblemSpec "body_parse_error" 400 "Bad request" False

@@ -28,6 +28,7 @@ import Hanmoto.Publication.Store (submitPublication)
 import Hanmoto.Server.App (mkAppWithManagement)
 import Hanmoto.Server.Authority qualified as Auth
 import Hanmoto.Server.Management (AssociationLookup (..), Management (..))
+import Hanmoto.Server.Mori (unavailableMori)
 import Hasql.Connection.Settings qualified as Settings
 import Hasql.Decoders qualified as Dec
 import Hasql.Encoders qualified as Enc
@@ -74,7 +75,7 @@ main =
                   Auth.check = \_ _ _ -> pure (Right ()),
                   Auth.lookup = \_ _ -> pure (Right (Set.fromList ids))
                 }
-            settings = Management authority publisher runStore "https://shell.test" Nothing Nothing Nothing (const (pure AssociationUnavailable)) []
+            settings = Management authority publisher runStore "https://shell.test" Nothing Nothing Nothing (const (pure AssociationUnavailable)) [] unavailableMori
         must (runStore (submitPublication history (CommandActor "fixture" Nothing) key (CreatePublication "fixture" (PublicationMetadata "History" Nothing)))) >>= either (assertFailure . show) (const (pure ()))
         must (runStore (runTransaction (Tx.statement (toJSON catalogValues) seedCatalog)))
         revisions <- replicateM 105 (KindID.genKindID @"rev")

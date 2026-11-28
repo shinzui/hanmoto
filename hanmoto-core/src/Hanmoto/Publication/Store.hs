@@ -9,6 +9,7 @@ module Hanmoto.Publication.Store
     readPublication,
     claimPublicationProvisioning,
     readRevisionMetadata,
+    readAssociation,
     resolveRevision,
     RevisionSelector (..),
     rebuildPublicationProjection,
@@ -71,7 +72,10 @@ data Snapshot = Snapshot
   { version :: !Int64,
     state :: !(Maybe PublicationState),
     receipt :: !(Maybe (Text, PublicationResult)),
-    label :: !(Maybe Text)
+    label :: !(Maybe Text),
+    association :: !(Maybe ProjectAssociation),
+    -- | The publication holding the requested project and slug, if any.
+    slugHolder :: !(Maybe Text)
   }
 
 data PendingWrite = PendingWrite
@@ -122,10 +126,7 @@ submitPublicationAudited administrative publication actor key mutation onCommit 
     publicationKey = KindID.toText publication
     target = entityStream publicationCategory publicationKey
     fingerprint = intentFingerprint actor mutation
-    labelName = case mutation of
-      SetRevisionLabel name _ -> name
-      _ -> ""
-    request = requestValue publication actor key labelName
+    request = requestValue publication actor key mutation
 
     attempt _ _ 0 = pure (Left ConcurrentWrite)
     attempt now labelCandidate remaining = do
@@ -175,18 +176,24 @@ submitPublicationAudited administrative publication actor key mutation onCommit 
               pure (Keiro.RollbackSqlTransaction Nothing)
           | [(event, _)] <- events,
             Just projection <- projectEvent latest.state event -> do
-              writeProjection publicationKey committedVersion projection
-              writePrivateData publicationKey mutation event
-              let activity = Activity.eventActivity publicationKey committedVersion (Just mutation) projection event
-              void (Activity.recordActivity activity {Activity.administrative = administrative})
-              Catalog.writeCatalog publicationKey
-              updateRevisionCatalog publicationKey event projection
-              advanceReferences publicationKey event
-              onCommit pending.result
-              writeReceipt publicationKey actor key fingerprint pending.result
-              pure (Keiro.CommitSqlTransaction (Just (Right pending.result)))
+              claimed <- claimAssociation publicationKey mutation event
+              if not claimed
+                then pure (Keiro.RollbackSqlTransaction (Just (Left SlugTaken)))
+                else commitEvent committedVersion event projection
           | otherwise ->
               pure (Keiro.RollbackSqlTransaction (Just (Left PublicationStreamFailure)))
+      where
+        commitEvent committedVersion event projection = do
+          writeProjection publicationKey committedVersion projection
+          writePrivateData publicationKey mutation event
+          let activity = Activity.eventActivity publicationKey committedVersion (Just mutation) projection event
+          void (Activity.recordActivity activity {Activity.administrative = administrative})
+          Catalog.writeCatalog publicationKey
+          updateRevisionCatalog publicationKey event projection
+          advanceReferences publicationKey event
+          onCommit pending.result
+          writeReceipt publicationKey actor key fingerprint pending.result
+          pure (Keiro.CommitSqlTransaction (Just (Right pending.result)))
 
 lookupPublicationReceipt ::
   (Store :> es) =>
@@ -196,17 +203,26 @@ lookupPublicationReceipt ::
   PublicationMutation ->
   Eff es (Maybe (Either PublicationFailure PublicationResult))
 lookupPublicationReceipt publication actor key mutation = do
-  snapshot <- runTransaction (readSnapshot (requestValue publication actor key ""))
+  snapshot <- runTransaction (readSnapshot (requestValue publication actor key mutation))
   pure (replayReceipt (intentFingerprint actor mutation) <$> snapshot.receipt)
 
-requestValue :: PublicationId -> CommandActor -> OperationKey -> Text -> Value
-requestValue publication actor key label =
+requestValue :: PublicationId -> CommandActor -> OperationKey -> PublicationMutation -> Value
+requestValue publication actor key mutation =
   object
     [ "publication" .= KindID.toText publication,
       "actor" .= actor.principal,
       "operation" .= operationKeyText key,
-      "label" .= label
+      "label" .= label,
+      "project" .= fmap (.project) requested,
+      "slug" .= fmap (.slug) requested
     ]
+  where
+    label = case mutation of
+      SetRevisionLabel name _ -> name
+      _ -> ""
+    requested = case mutation of
+      AssociateProject _ association -> Just association
+      _ -> Nothing
 
 replayReceipt :: Text -> (Text, PublicationResult) -> Either PublicationFailure PublicationResult
 replayReceipt fingerprint (previous, result)
@@ -229,6 +245,10 @@ intentFingerprint actor mutation =
       ArchivePublication -> verb "archive" ()
       RestorePublication -> verb "restore" ()
       ErasePublication -> verb "erase" ()
+      -- The authorized prior association is a precondition, not intent, so
+      -- a retry after success replays the same receipt.
+      AssociateProject _ association -> verb "associate" association
+      DissociateProject _ -> verb "dissociate" ()
     verb name details = object ["command" .= (name :: Text), "details" .= details]
 
 decide ::
@@ -321,6 +341,18 @@ decide actor now newLabel snapshot mutation = case (snapshot.state, mutation) of
             ArchivePublication -> active >> accept (Domain.Archive (Domain.ArchiveData actor.principal now)) result
             RestorePublication -> archived >> accept (Domain.Restore (Domain.RestoreData actor.principal now)) result
             ErasePublication -> accept (Domain.Erase (Domain.EraseData actor.principal now)) emptyResult
+            AssociateProject expected requested
+              | snapshot.association == Just requested -> unchanged result
+              | otherwise -> do
+                  active
+                  unless (snapshot.association == expected) (Left (AssociationChanged snapshot.association))
+                  unless (isNothing snapshot.slugHolder) (Left SlugTaken)
+                  accept (Domain.Associate (Domain.AssociateData actor.principal now)) result
+            DissociateProject expected
+              | isNothing snapshot.association -> unchanged result
+              | otherwise -> do
+                  unless (snapshot.association == expected) (Left (AssociationChanged snapshot.association))
+                  accept (Domain.Dissociate (Domain.DissociateData actor.principal now)) result
 
     validTitle details = not (Text.null (Text.strip details.title))
 
@@ -336,12 +368,15 @@ readSnapshot request =
   Tx.statement request $
     jsonStatement
       """
-      SELECT coalesce(h.stream_version, 0), h.state, r.intent_digest, r.result, l.label_id
-      FROM jsonb_to_record($1) AS request(publication text, actor text, operation text, label text)
+      SELECT coalesce(h.stream_version, 0), h.state, r.intent_digest, r.result, l.label_id,
+             a.project, a.slug, holder.publication_id
+      FROM jsonb_to_record($1) AS request(publication text, actor text, operation text, label text, project text, slug text)
       LEFT JOIN hanmoto.publication_state h ON h.publication_id = request.publication
       LEFT JOIN hanmoto.publication_receipts r
         ON (r.publication_id, r.actor, r.operation_key) = (request.publication, request.actor, request.operation)
       LEFT JOIN hanmoto.label_names l ON (l.publication_id, l.label_name) = (request.publication, request.label)
+      LEFT JOIN hanmoto.publication_associations a ON a.publication_id = request.publication
+      LEFT JOIN hanmoto.publication_associations holder ON (holder.project, holder.slug) = (request.project, request.slug)
       """
       ( Dec.singleRow $
           Snapshot
@@ -349,7 +384,33 @@ readSnapshot request =
             <*> nullableJsonColumn
             <*> ((\digest result -> (,) <$> digest <*> result) <$> Dec.column (Dec.nullable Dec.text) <*> nullableJsonColumn)
             <*> Dec.column (Dec.nullable Dec.text)
+            <*> (liftA2 ProjectAssociation <$> Dec.column (Dec.nullable Dec.text) <*> Dec.column (Dec.nullable Dec.text))
+            <*> Dec.column (Dec.nullable Dec.text)
       )
+
+-- | Claim the requested slug inside the event transaction. The primary key
+-- decides a race: a concurrent claim waits, then finds the slug taken.
+claimAssociation :: Text -> PublicationMutation -> Domain.PublicationEvent -> Tx.Transaction Bool
+claimAssociation publication mutation event = case (mutation, event) of
+  (AssociateProject _ requested, Domain.PublicationAssociated fields) -> do
+    deletePublicationRows publication "DELETE FROM hanmoto.publication_associations WHERE publication_id = $1"
+    claimed <-
+      Tx.statement
+        (object ["publication" .= publication, "project" .= requested.project, "slug" .= requested.slug, "at" .= fields.timestamp])
+        $ jsonStatement
+          """
+          INSERT INTO hanmoto.publication_associations (project, slug, publication_id, associated_at)
+          SELECT project, slug, publication, at
+          FROM jsonb_to_record($1) AS request(project text, slug text, publication text, at timestamptz)
+          ON CONFLICT (project, slug) DO NOTHING
+          RETURNING true
+          """
+          (Dec.rowMaybe (Dec.column (Dec.nonNullable Dec.bool)))
+    pure (claimed == Just True)
+  (DissociateProject _, Domain.PublicationDissociated _) -> do
+    deletePublicationRows publication "DELETE FROM hanmoto.publication_associations WHERE publication_id = $1"
+    pure True
+  _ -> pure True
 
 lockAndRead :: Text -> Value -> Tx.Transaction Snapshot
 lockAndRead publication request = do
@@ -421,6 +482,7 @@ writePrivateData publication mutation event = case mutation of
     deletePublicationRows publication "DELETE FROM hanmoto.publication_metadata WHERE publication_id = $1"
     deletePublicationRows publication "DELETE FROM hanmoto.revision_metadata WHERE publication_id = $1"
     deletePublicationRows publication "DELETE FROM hanmoto.label_names WHERE publication_id = $1"
+    deletePublicationRows publication "DELETE FROM hanmoto.publication_associations WHERE publication_id = $1"
     deletePublicationRows publication "DELETE FROM hanmoto.publication_receipts WHERE publication_id = $1"
     deletePublicationRows publication "DELETE FROM hanmoto.publication_provisioning WHERE publication_id = $1"
     deletePublicationRows publication "DELETE FROM hanmoto.publication_role_intents WHERE publication_id = $1"
@@ -611,6 +673,14 @@ readRevisionMetadata publication revision =
         WHERE (m.publication_id, m.revision_id) = (request.publication, request.revision)
         """
         (Dec.rowMaybe ((,) <$> jsonColumn <*> Dec.column (Dec.nullable Dec.text)))
+
+readAssociation :: (Store :> es) => PublicationId -> Eff es (Maybe ProjectAssociation)
+readAssociation publication =
+  runTransaction $
+    Tx.statement (KindID.toText publication) $
+      textStatement
+        "SELECT project, slug FROM hanmoto.publication_associations WHERE publication_id = $1"
+        (Dec.rowMaybe (ProjectAssociation <$> Dec.column (Dec.nonNullable Dec.text) <*> Dec.column (Dec.nonNullable Dec.text)))
 
 data RevisionSelector = Current | ById !RevisionId | BySequence !RevisionSequence | ByLabel !Text
   deriving stock (Eq, Show)

@@ -2,6 +2,9 @@
 
 ## 2026-11-28
 
+* **Addition**: FRIC-20 records detour tooling friction with https://hackage.haskell.org/package/openapi3: The openapi3 validator rejects populated nullable object properties
+
+
 * **Update**: FRIC-19 resolved: The same source snapshot progressed across five concurrent builds.
 
 

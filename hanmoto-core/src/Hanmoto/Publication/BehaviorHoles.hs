@@ -49,6 +49,8 @@ example = \case
   "Archive" -> (Archive (ArchiveData actor timestamp), PublicationArchived (PublicationArchivedData actor timestamp))
   "Restore" -> (Restore (RestoreData actor timestamp), PublicationRestored (PublicationRestoredData actor timestamp))
   "Erase" -> (Erase (EraseData actor timestamp), PublicationErased (PublicationErasedData actor timestamp))
+  "Associate" -> (Associate (AssociateData actor timestamp), PublicationAssociated (PublicationAssociatedData actor timestamp))
+  "Dissociate" -> (Dissociate (DissociateData actor timestamp), PublicationDissociated (PublicationDissociatedData actor timestamp))
   unexpected -> error ("Add a conformance fixture for " <> show unexpected)
   where
     timestamp = UTCTime (fromGregorian 2026 11 25) 0

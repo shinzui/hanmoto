@@ -169,6 +169,18 @@ behaviorRequirements =
         target = Nothing,
         eventKinds = []
       },
+    -- PublicationActive x Associate: live transition
+    BehaviorRequirement
+      { key = BehaviorKey "behavior-v1-1820642c20e5aff8",
+        kind = LiveTransition,
+        evidence = GeneratedAuthoritative,
+        guardCoverage = GuardTotal,
+        source = PublicationActive,
+        commandName = "Associate",
+        expectedEdge = (Just (K.EdgeRef PublicationActive 7)),
+        target = Just PublicationActive,
+        eventKinds = ["PublicationAssociated"]
+      },
     -- PublicationErasedState x SetLabel: required rejection
     BehaviorRequirement
       { key = BehaviorKey "behavior-v1-1f50a7b43dea5372",
@@ -225,6 +237,18 @@ behaviorRequirements =
         guardCoverage = GuardNotApplicable,
         source = PublicationArchivedState,
         commandName = "Archive",
+        expectedEdge = Nothing,
+        target = Nothing,
+        eventKinds = []
+      },
+    -- PublicationAbsent x Dissociate: required rejection
+    BehaviorRequirement
+      { key = BehaviorKey "behavior-v1-34718dbe963b395e",
+        kind = RequiredRejection,
+        evidence = GeneratedAuthoritative,
+        guardCoverage = GuardNotApplicable,
+        source = PublicationAbsent,
+        commandName = "Dissociate",
         expectedEdge = Nothing,
         target = Nothing,
         eventKinds = []
@@ -300,6 +324,30 @@ behaviorRequirements =
         expectedEdge = (Just (K.EdgeRef PublicationActive 1)),
         target = Just PublicationActive,
         eventKinds = ["PublicationOwnershipTransferred"]
+      },
+    -- PublicationAbsent x Associate: required rejection
+    BehaviorRequirement
+      { key = BehaviorKey "behavior-v1-63cb392a5535f77a",
+        kind = RequiredRejection,
+        evidence = GeneratedAuthoritative,
+        guardCoverage = GuardNotApplicable,
+        source = PublicationAbsent,
+        commandName = "Associate",
+        expectedEdge = Nothing,
+        target = Nothing,
+        eventKinds = []
+      },
+    -- PublicationArchivedState x Associate: required rejection
+    BehaviorRequirement
+      { key = BehaviorKey "behavior-v1-649ef32fbf795a36",
+        kind = RequiredRejection,
+        evidence = GeneratedAuthoritative,
+        guardCoverage = GuardNotApplicable,
+        source = PublicationArchivedState,
+        commandName = "Associate",
+        expectedEdge = Nothing,
+        target = Nothing,
+        eventKinds = []
       },
     -- PublicationAbsent x Withdraw: required rejection
     BehaviorRequirement
@@ -385,6 +433,18 @@ behaviorRequirements =
         target = Nothing,
         eventKinds = []
       },
+    -- PublicationErasedState x Dissociate: required rejection
+    BehaviorRequirement
+      { key = BehaviorKey "behavior-v1-7a10afdbfc7db73a",
+        kind = RequiredRejection,
+        evidence = GeneratedAuthoritative,
+        guardCoverage = GuardNotApplicable,
+        source = PublicationErasedState,
+        commandName = "Dissociate",
+        expectedEdge = Nothing,
+        target = Nothing,
+        eventKinds = []
+      },
     -- PublicationArchivedState x Erase: live transition
     BehaviorRequirement
       { key = BehaviorKey "behavior-v1-7dfce23e8d30b444",
@@ -393,7 +453,7 @@ behaviorRequirements =
         guardCoverage = GuardTotal,
         source = PublicationArchivedState,
         commandName = "Erase",
-        expectedEdge = (Just (K.EdgeRef PublicationArchivedState 4)),
+        expectedEdge = (Just (K.EdgeRef PublicationArchivedState 5)),
         target = Just PublicationErasedState,
         eventKinds = ["PublicationErased"]
       },
@@ -408,6 +468,18 @@ behaviorRequirements =
         expectedEdge = Nothing,
         target = Nothing,
         eventKinds = []
+      },
+    -- PublicationArchivedState x Dissociate: live transition
+    BehaviorRequirement
+      { key = BehaviorKey "behavior-v1-85781ed9eabcb4a4",
+        kind = LiveTransition,
+        evidence = GeneratedAuthoritative,
+        guardCoverage = GuardTotal,
+        source = PublicationArchivedState,
+        commandName = "Dissociate",
+        expectedEdge = (Just (K.EdgeRef PublicationArchivedState 4)),
+        target = Just PublicationArchivedState,
+        eventKinds = ["PublicationDissociated"]
       },
     -- PublicationErasedState x Retitle: required rejection
     BehaviorRequirement
@@ -444,6 +516,30 @@ behaviorRequirements =
         expectedEdge = (Just (K.EdgeRef PublicationActive 4)),
         target = Just PublicationActive,
         eventKinds = ["RevisionLabelled"]
+      },
+    -- PublicationActive x Dissociate: live transition
+    BehaviorRequirement
+      { key = BehaviorKey "behavior-v1-ae262db7dfcfd38a",
+        kind = LiveTransition,
+        evidence = GeneratedAuthoritative,
+        guardCoverage = GuardTotal,
+        source = PublicationActive,
+        commandName = "Dissociate",
+        expectedEdge = (Just (K.EdgeRef PublicationActive 8)),
+        target = Just PublicationActive,
+        eventKinds = ["PublicationDissociated"]
+      },
+    -- PublicationErasedState x Associate: required rejection
+    BehaviorRequirement
+      { key = BehaviorKey "behavior-v1-aec8dd2152c72646",
+        kind = RequiredRejection,
+        evidence = GeneratedAuthoritative,
+        guardCoverage = GuardNotApplicable,
+        source = PublicationErasedState,
+        commandName = "Associate",
+        expectedEdge = Nothing,
+        target = Nothing,
+        eventKinds = []
       },
     -- PublicationArchivedState x Withdraw: live transition
     BehaviorRequirement
@@ -561,7 +657,7 @@ behaviorRequirements =
         guardCoverage = GuardTotal,
         source = PublicationActive,
         commandName = "Erase",
-        expectedEdge = (Just (K.EdgeRef PublicationActive 7)),
+        expectedEdge = (Just (K.EdgeRef PublicationActive 9)),
         target = Just PublicationErasedState,
         eventKinds = ["PublicationErased"]
       },
@@ -783,6 +879,8 @@ commandKind command = case command of
   Archive _ -> "Archive"
   Restore _ -> "Restore"
   Erase _ -> "Erase"
+  Associate _ -> "Associate"
+  Dissociate _ -> "Dissociate"
 
 eventKind :: PublicationEvent -> Text
 eventKind event = case Codec.eventType publicationCodec event of Codec.EventType tag -> tag

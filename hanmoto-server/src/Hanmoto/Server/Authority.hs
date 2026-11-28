@@ -58,10 +58,13 @@ data PrincipalKind = Person | Agent !(Maybe Subject)
 data Eligibility = ActiveOnly | AnyLifecycle
   deriving stock (Eq, Show)
 
-data Permission = Create | Administer | View | ViewHistory | Publish | Manage | Own | Erase | ShareInternal | ShareExternal
+-- | 'PublishInto' applies to a 'Project' and lets the caller associate a
+-- publication with it. The other permissions apply to publications or the policy.
+data Permission = Create | Administer | View | ViewHistory | Publish | Manage | Own | Erase | ShareInternal | ShareExternal | PublishInto
   deriving stock (Eq, Ord, Show)
 
-data Resource = NewPublication !PublicationId | ExistingPublication !PublicationId | DeploymentPolicy
+-- | A 'Project' carries the canonical Mori project identity, such as @mori://shinzui/kikan@.
+data Resource = NewPublication !PublicationId | ExistingPublication !PublicationId | DeploymentPolicy | Project !Text
   deriving stock (Eq, Show)
 
 data ForwardedProof = InScope | OutsideScope

@@ -104,6 +104,10 @@ management-test:
 
 cli-publish-test: management-test
 
+# Plan 6 M1: project association, slug uniqueness, Mori outage and discussion lookup.
+association-test:
+    cabal test hanmoto-server:hanmoto-server-association
+
 share-test:
     #!/usr/bin/env bash
     set -euo pipefail

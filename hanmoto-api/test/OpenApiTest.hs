@@ -52,7 +52,7 @@ main =
           mapM_ checkProblemSpec Problems.problemCatalog,
         testCase "encoded DTOs validate against the published schemas" $ do
           let time = read "2026-11-27 12:00:00 UTC" :: UTCTime
-              view = Publication.PublicationSummary "pub_test" "Example" Nothing "active" Nothing time time Nothing 0
+              view = Publication.PublicationSummary "pub_test" "Example" Nothing "active" Nothing time time Nothing 0 Nothing
           validate "Problem" (Problems.problem Problems.badRequest "Example")
           validate "PublicationSummary" view
           validate "PublicationDetail" (Publication.PublicationDetail view ["view"])
@@ -61,7 +61,15 @@ main =
           validate "LabelView" (Publication.LabelView "latest" "rev_test" 1)
           validate "SessionView" (SessionView "person" "person" Nothing ["create_publication"])
           validate "MutationResult" (Publication.MutationResult "pub_test" Nothing Nothing True False)
-          validate "PublishResult" (Publication.PublishResult "pub_test" "rev_test" 1 "digest" "https://view.test" Nothing True Nothing 0)
+          validate "PublishResult" (Publication.PublishResult "pub_test" "rev_test" 1 "digest" "https://view.test" Nothing True Nothing 0 Nothing Nothing)
+          -- The openapi3 validator checks a value inside a nullable anyOf against
+          -- the wrapper, so nested association objects are validated on their own.
+          let association = Publication.AssociationView "mori://shinzui/kikan" "explainer" "mori://shinzui/kikan/publications/explainer"
+          validate "AssociationView" association
+          validate "AssociationRequest" (Publication.AssociationRequest "mori://shinzui/kikan-alias" "explainer")
+          validate "AssociationFailure" (Publication.AssociationFailure (Problems.problem Problems.referenceUnavailable "Could not reach Mori") "association:abc")
+          validate "AssociationResult" (Publication.AssociationResult "pub_test" Nothing True)
+          validate "PublishResult" (Publication.PublishResult "pub_test" "rev_test" 1 "digest" "https://view.test" Nothing True (Just "mori://shinzui/kikan/publications/explainer/revisions/1") 0 Nothing Nothing)
           validate "RevisionView" (Publication.RevisionView "rev_test" 1 "digest" "person:test" Nothing time Nothing Nothing "https://view.test")
           validate "ShareCreated" (Publication.ShareCreated "share_test" Nothing time)
           validate "ViewGrant" (Publication.ViewGrant "https://view.test" time)
@@ -205,6 +213,7 @@ servedPaths =
     "/v1/publications/{publication}",
     "/v1/publications/{publication}/activity",
     "/v1/publications/{publication}/archive",
+    "/v1/publications/{publication}/association",
     "/v1/publications/{publication}/current",
     "/v1/publications/{publication}/discussion-source",
     "/v1/publications/{publication}/discussion-source/resolve-passage",

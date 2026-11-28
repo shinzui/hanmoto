@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-11-28
+* **Documentation**: Back standalone discussion sources with the stored Mori project association.
+
 ## 2026-11-27
 * **Documentation**: Catalog browser management and inherited deployment administration with standalone workflow evidence.
 

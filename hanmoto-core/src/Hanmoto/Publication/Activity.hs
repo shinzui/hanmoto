@@ -28,7 +28,7 @@ import Effectful (Eff, (:>))
 import Hanmoto.Publication.EventFields (AgentSession (..), ReplacementRevision (..))
 import Hanmoto.Publication.Generated.Domain qualified as Domain
 import Hanmoto.Publication.Identity (PublicationId, revisionIdText)
-import Hanmoto.Publication.Revision (PublicationMetadata (title), PublicationMutation (..), PublicationState (revisions), RevisionRecord (sequence))
+import Hanmoto.Publication.Revision (ProjectAssociation (..), PublicationMetadata (title), PublicationMutation (..), PublicationState (revisions), RevisionRecord (sequence))
 import Hasql.Decoders qualified as Dec
 import Hasql.DynamicStatements.Snippet qualified as Snippet
 import Hasql.Encoders qualified as Enc
@@ -54,6 +54,8 @@ data ActivityKind
   | ShareRevoked
   | Erased
   | ViewGranted
+  | Associated
+  | Dissociated
   deriving stock (Eq, Show, Bounded, Enum)
 
 kindText :: ActivityKind -> Text
@@ -72,6 +74,8 @@ kindText = \case
   ShareRevoked -> "share_revoked"
   Erased -> "erased"
   ViewGranted -> "view_granted"
+  Associated -> "associated"
+  Dissociated -> "dissociated"
 
 parseKind :: Text -> Maybe ActivityKind
 parseKind name = find ((== name) . kindText) [minBound .. maxBound]
@@ -188,7 +192,16 @@ eventActivity publication version mutation state = \case
     (base OwnerTransferred fields.actor fields.timestamp) {details = object ["owner" .= fields.owner]}
   Domain.PublicationErased fields ->
     base Erased fields.actor fields.timestamp
+  Domain.PublicationAssociated fields ->
+    (base Associated fields.actor fields.timestamp)
+      { details = object (concat [associationDetails value | Just (AssociateProject _ value) <- [mutation]])
+      }
+  Domain.PublicationDissociated fields ->
+    (base Dissociated fields.actor fields.timestamp)
+      { details = object (concat [associationDetails value | Just (DissociateProject (Just value)) <- [mutation]])
+      }
   where
+    associationDetails value = ["project" .= value.project, "slug" .= value.slug]
     source = "event:" <> Text.pack (show version)
     base kind actor timestamp = ActivityRecord publication source timestamp kind actor Nothing Nothing Nothing False (object [])
     withRevision kind actor timestamp revision =

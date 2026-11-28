@@ -30,7 +30,8 @@ import Hanmoto.Publication.Storage.SignedUpload (iamSignBlob, signStagedPut)
 import Hanmoto.Server.Authority (Authority (linkPolicies), AuthorityFailure (..))
 import Hanmoto.Server.BrowserSession (BrowserConfig (..), BrowserKey, BrowserSession, browserKey, newBrowserSession, pruneBrowserSessions)
 import Hanmoto.Server.En (bindStandaloneEn)
-import Hanmoto.Server.Management (AssociationLookup (..), DatabaseEffects, Management (..), ShareConfig (..), ViewGrantConfig (..))
+import Hanmoto.Server.Management (DatabaseEffects, Management (..), ShareConfig (..), ViewGrantConfig (..), storedAssociation)
+import Hanmoto.Server.Mori (bindMori, unavailableMori)
 import Hanmoto.Server.PolicyLinks qualified as PolicyLinks
 import Hanmoto.Server.Shomei (ShomeiPolicy (..), authenticateShomei)
 import Hasql.Connection.Settings qualified as Settings
@@ -68,7 +69,9 @@ data StandaloneConfig = StandaloneConfig
     shareDefault :: !Int,
     shareMax :: !Int,
     allowedOrigins :: ![Text],
-    browser :: !(Maybe (Text, Text, BrowserKey))
+    browser :: !(Maybe (Text, Text, BrowserKey)),
+    moriUrl :: !(Maybe Text),
+    moriToken :: !(Maybe Text)
   }
 
 data StorageBackend = Local | Cloud | Platform
@@ -115,6 +118,8 @@ standaloneConfig =
             <*> required (secret "browser-client-secret" "Confidential Shomei browser client secret")
             <*> required (secretSetting (managementKey "browser-session-key") "Browser session encryption key" (parsedDecoder "base64 AES-256 key" browserKey))
         )
+      <*> optional (privateOrigin "mori-url" "Mori API origin for project normalization; associations fail without it")
+      <*> optional (secret "mori-token" "Bearer token for the Mori API")
   where
     enabled =
       withDefault
@@ -208,7 +213,9 @@ hanmotoBindings =
       ("BROWSER_ENABLED", "browser-enabled"),
       ("BROWSER_CLIENT_ID", "browser-client-id"),
       ("BROWSER_CLIENT_SECRET", "browser-client-secret"),
-      ("BROWSER_SESSION_KEY", "browser-session-key")
+      ("BROWSER_SESSION_KEY", "browser-session-key"),
+      ("MORI_URL", "mori-url"),
+      ("MORI_TOKEN", "mori-token")
     ]
 
 managementKey :: Text -> Key
@@ -264,13 +271,18 @@ withStandalone connection config action = do
         runDatabase = runEff . runKirokuStoreWith store . runErrorNoCallStack . runStoreResource
         authority = bindStandaloneEn manager en authenticate (persistDelegation runDatabase config.shomeiPolicy.issuer)
         grants = ViewGrantConfig signer config.contentDomain 600 getCurrentTime
-    -- The project association projection will supply this lookup.
+    mori <- case config.moriUrl of
+      Nothing -> pure unavailableMori
+      Just url -> do
+        endpoint <- Http.parseRequest (Text.unpack url)
+        let headers = [(hAuthorization, "Bearer " <> encodeUtf8 token) | Just token <- [config.moriToken]]
+        pure (bindMori manager endpoint {Http.requestHeaders = headers})
     let reconcile =
           PolicyLinks.reconcilePolicyLinks
             (runDatabase PolicyLinks.unlinked)
             authority.linkPolicies
             (runDatabase . runTransaction . mapM_ PolicyLinks.markLinked)
-    let management = Management authority publisher runDatabase config.viewerBase upload (Just grants) shares (const (pure AssociationUnavailable)) config.allowedOrigins
+    let management = Management authority publisher runDatabase config.viewerBase upload (Just grants) shares (storedAssociation runDatabase) config.allowedOrigins mori
     browser <- traverse (\(identifier, clientSecret, key) -> newBrowserSession (BrowserConfig config.viewerBase config.shomeiPolicy.issuer identifier clientSecret key) manager database authenticate) config.browser
     withAsync reconcile $ \_ ->
       case browser of

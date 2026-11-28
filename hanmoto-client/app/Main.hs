@@ -11,7 +11,7 @@ import Data.ByteString qualified as Bytes
 import Data.ByteString.Lazy.Char8 qualified as Lazy
 import Data.KindID qualified as KindID
 import Data.Map.Strict qualified as Map
-import Data.Maybe (catMaybes, fromMaybe)
+import Data.Maybe (catMaybes, fromMaybe, isNothing)
 import Data.Set qualified as Set
 import Data.String (fromString)
 import Data.Text (Text)
@@ -48,6 +48,8 @@ data Command
   | SetCurrent !Text !Text !(Maybe Text)
   | CreateShare !Text !(Maybe Text) !ShareDraft
   | RevokeShare !Text !Text
+  | Associate !Text !(Maybe Text) !AssociationRequest
+  | Dissociate !Text !(Maybe Text)
 
 data PublishOptions = PublishOptions
   { path :: !FilePath,
@@ -55,7 +57,9 @@ data PublishOptions = PublishOptions
     title :: !(Maybe Text),
     message :: !(Maybe Text),
     expected :: !(Maybe Text),
-    setCurrent :: !Bool
+    setCurrent :: !Bool,
+    association :: !(Maybe AssociationRequest),
+    operation :: !(Maybe Text)
   }
 
 data Configuration = Configuration !Text !Text !(Maybe Text)
@@ -91,7 +95,7 @@ execute connection@(ClientConnection _ _ token) = \case
   Publish options -> do
     bundle <- liftIO (readBundle options.path) >>= either (throwError . Local) pure
     expected <- parseExpected options.expected
-    key <- Just <$> newOperation
+    key <- Just <$> maybe newOperation pure options.operation
     publication <- case options.publication of
       Just supplied -> validatePublication supplied
       Nothing -> do
@@ -114,8 +118,10 @@ execute connection@(ClientConnection _ _ token) = \case
         Nothing -> do
           _ <- call connection (api.upload prepared.uploadId digest token Nothing key (streamAsset asset))
           pure ()
-    result <- call connection (api.publish token Nothing key (PublishRequest prepared.uploadId options.message expected options.setCurrent))
+    result <- call connection (api.publish token Nothing key (PublishRequest prepared.uploadId options.message expected options.setCurrent options.association))
     printJson result
+    -- The revision is published; a failed association is still a failed command.
+    unless (isNothing result.associationFailure) (liftIO exitFailure)
   Revisions publication label -> do
     api <- publicationClient <$> validatePublication publication
     case label of
@@ -136,6 +142,14 @@ execute connection@(ClientConnection _ _ token) = \case
     api <- publicationClient <$> validatePublication publication
     _ <- either (const (throwError (Local "Invalid share identity"))) pure (KindID.parseText @"share" share)
     call connection (api.revokeShare share token Nothing) >>= printJson
+  Associate publication operation request -> do
+    api <- publicationClient <$> validatePublication publication
+    key <- maybe newOperation pure operation
+    call connection (api.associate token Nothing (Just key) request) >>= printJson
+  Dissociate publication operation -> do
+    api <- publicationClient <$> validatePublication publication
+    key <- maybe newOperation pure operation
+    call connection (api.dissociate token Nothing (Just key)) >>= printJson
 
 newOperation :: Run Text
 newOperation = KindID.toText <$> liftIO (KindID.genKindID @"op")
@@ -263,6 +277,8 @@ parser =
           <> Options.command "revisions" (Options.info (revisions <**> Options.helper) (Options.progDesc "Read revision history or a label"))
           <> Options.command "current" (Options.info (current <**> Options.helper) (Options.progDesc "Move the current revision"))
           <> Options.command "share" (Options.info (sharing <**> Options.helper) (Options.progDesc "Create or revoke a guest link"))
+          <> Options.command "associate" (Options.info (associate <**> Options.helper) (Options.progDesc "Associate a publication with a Mori project and slug"))
+          <> Options.command "dissociate" (Options.info (dissociate <**> Options.helper) (Options.progDesc "Remove a publication's Mori project association"))
       )
   where
     endpoint = namedOption "--endpoint" endpointKey (Options.long "endpoint" <> Options.metavar "URL" <> Options.help "Override HANMOTO_ENDPOINT")
@@ -287,6 +303,8 @@ parser =
                 <*> Options.optional (Options.option Options.auto (Options.long "expires-in" <> Options.metavar "SECONDS"))
             )
     revokeShare = RevokeShare <$> publicationOption <*> Options.strArgument (Options.metavar "SHARE")
+    associate = Associate <$> publicationOption <*> Options.optional operationOption <*> associationOptions
+    dissociate = Dissociate <$> publicationOption <*> Options.optional operationOption
 
 publishOptions :: Options.Parser PublishOptions
 publishOptions =
@@ -297,6 +315,18 @@ publishOptions =
     <*> Options.optional (textOption "message" "MESSAGE")
     <*> Options.optional expectedOption
     <*> (not <$> Options.switch (Options.long "no-set-current" <> Options.help "Leave the current revision in place"))
+    <*> Options.optional associationOptions
+    <*> Options.optional operationOption
+
+-- | Both flags or neither. The project may be an alias; Hanmoto stores the canonical one.
+associationOptions :: Options.Parser AssociationRequest
+associationOptions =
+  AssociationRequest
+    <$> Options.strOption (Options.long "project" <> Options.metavar "MORI_PROJECT" <> Options.help "Mori project URI, such as mori://namespace/project")
+    <*> Options.strOption (Options.long "slug" <> Options.metavar "SLUG" <> Options.help "Lowercase words joined by hyphens, unique within the project")
+
+operationOption :: Options.Parser Text
+operationOption = textOption "operation-key" "KEY"
 
 publicationOption :: Options.Parser Text
 publicationOption = textOption "publication" "PUBLICATION"
