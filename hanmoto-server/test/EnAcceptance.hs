@@ -54,6 +54,7 @@ exerciseEn url key = do
           tuple (ref "team" "readers") "member" (subject "agent" "operator"),
           tuple (ref "project" "fixture/kikan") "publisher" (subject "agent" "operator"),
           tuple (ref "publication_policy" "hanmoto") "indexer" (subject "agent" "mori-indexer"),
+          tuple (ref "publication_policy" "hanmoto") "event_reader" (subject "agent" "event-reader"),
           tuple (ref "project" "fixture/kikan") "publisher" (object ["kind" .= ("set" :: Text), "objectType" .= ("team" :: Text), "objectId" .= ("readers" :: Text), "relation" .= ("member" :: Text)])
         ]
           <> [tuple (ref "publication" (KindID.toText pub)) "viewer" (subject "person" "reader") | pub <- otherPublications]
@@ -86,6 +87,11 @@ exerciseEn url key = do
   authority.check agent Auth.Index Auth.DeploymentPolicy >>= (@?= Left Auth.Denied)
   authority.check (user administrator) Auth.Index Auth.DeploymentPolicy >>= (@?= Left Auth.Denied)
   authority.check moriIndexer Auth.Create create >>= (@?= Left Auth.Denied)
+  let eventReader = Auth.Principal (Auth.AgentSubject "event-reader") (Auth.Agent Nothing) (Just "reader-session")
+  authority.check eventReader Auth.ReadEvents Auth.DeploymentPolicy >>= (@?= Right ())
+  authority.check moriIndexer Auth.ReadEvents Auth.DeploymentPolicy >>= (@?= Left Auth.Denied)
+  authority.check (user administrator) Auth.ReadEvents Auth.DeploymentPolicy >>= (@?= Left Auth.Denied)
+  authority.check eventReader Auth.Index Auth.DeploymentPolicy >>= (@?= Left Auth.Denied)
   authority.changeRelations publication "initialize" ownerWrites >>= (@?= Right ())
   authority.changeRelations publication "initialize" ownerWrites >>= (@?= Right ())
   let administratorPermissions = [Auth.View, Auth.ViewHistory, Auth.Manage, Auth.Erase, Auth.ShareInternal, Auth.ShareExternal]

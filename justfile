@@ -113,6 +113,10 @@ association-test:
 mori-feed-test:
     cabal test hanmoto-server:hanmoto-server-mori-feed
 
+# Plan 6 M3: the hanmoto.v1 facts over HTTP, and no outbox rows without a Kafka worker.
+events-feed-test:
+    cabal test hanmoto-server:hanmoto-server-events-feed
+
 # Plan 6 M3: deliver hanmoto.v1 facts through the outbox worker to a Kafka-compatible
 # broker. Defaults to the shared machine-wide Redpanda; each run uses its own topic prefix.
 # Set HANMOTO_ACCEPT_FIXTURES=1 to rewrite tests/fixtures/hanmoto-v1/share-link-facts.json.

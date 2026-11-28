@@ -96,7 +96,16 @@ M3, consumers receive the versioned `hanmoto.v1` event family.
   [the producer fixture](../../tests/fixtures/hanmoto-v1/share-link-facts.json). The
   Nix-built `hanmoto-worker` links librdkafka 2.15.0, started under Shibuya supervision against
   a migrated database and drained on interrupt. All 16 Cabal suites passed in the Kafka-enabled
-  shell. Open: consumer-owned mapping evidence from Kawa under
+  shell. Later on 2026-11-28 the facts moved to a commit-ordered `hanmoto.public_facts` log that
+  `GET /v1/events` serves to an `event_reader` principal, and the worker relays the log into the
+  outbox. `just events-feed-test` showed no outbox row without a worker, the eight facts of a
+  scenario in commit order across two-entry pages, an identical replay, resumption after the end
+  cursor, the type filter, erasure leaving only `PublicationErased`, denial for the owner and
+  the indexer, no confidential text, and retention stopping at the relay checkpoint. The Kafka
+  test then relayed five facts into an empty outbox, and the HTTP feed listed the same message
+  IDs and payloads as the deduplicated Kafka deliveries. En at commit
+  `93b4bce3f59d8feb95b7e0d16fe6bab8ff40c0ec` granted `can_read_events` only to the event reader.
+  Open: consumer-owned mapping evidence from Kawa under
   mori://shinzui/kawa/okf/improvement-requests/concepts/IR-7 (proposed), the Kizashi trigger
   agreement, and the deployed Nagare broker and worker, which belong to
   [Plan 7](7-deploy-hanmoto-and-prove-the-publication-use-cases.md).
@@ -194,6 +203,14 @@ M3, consumers receive the versioned `hanmoto.v1` event family.
   erasable or credential value. Use the shared machine Redpanda with unique topic prefixes for
   tests rather than a private cluster. See
   [ADR 017](../adr/017-publish-hanmoto-v1-facts-through-the-outbox-to-kafka.md).
+
+- 2026-11-28. Make the fact log the single record and Kafka an optional relay, rather than gating
+  the in-transaction outbox enqueue with an API setting. The relay copies one fact per
+  transaction from a checkpoint, so Keiro's per-key claim, which orders by transaction start and
+  then outbox ID, keeps per-publication order. Without the worker nothing writes the outbox, and
+  no setting can enable enqueue without a worker. `GET /v1/events` serves the log under a new
+  `event_reader` relation. See
+  [ADR 018](../adr/018-serve-facts-from-a-commit-ordered-log-and-relay-them-to-kafka.md).
 
 ## Outcomes & Retrospective
 

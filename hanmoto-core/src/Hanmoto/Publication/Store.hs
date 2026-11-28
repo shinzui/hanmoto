@@ -54,7 +54,6 @@ import Hasql.Transaction qualified as Tx
 import Keiki.Core qualified as Keiki
 import Keiro.Codec (decodeRecorded)
 import Keiro.Command qualified as Keiro
-import Keiro.Outbox (ProducerEnqueueOutcome (ProducerIdentityConflict))
 import Keiro.Stream (entityStream, streamName)
 import Kiroku.Store.Effect (Store)
 import Kiroku.Store.Effect.Resource (KirokuStoreResource)
@@ -181,12 +180,11 @@ submitPublicationAudited administrative publication actor key mutation onCommit 
             Just projection <- projectEvent latest.state event -> do
               before <- Association.readAssociationTx publicationKey
               claimed <- claimAssociation publicationKey mutation event
-              published <- traverse (Integration.enqueuePublicationFact recorded) (Integration.publicationFact publicationKey actor mutation before event projection)
-              case (claimed, published) of
-                (False, _) -> pure (Keiro.RollbackSqlTransaction (Just (Left SlugTaken)))
-                -- A changed mapping for a replayed event is producer drift, not a duplicate.
-                (_, Just (ProducerIdentityConflict _ _)) -> pure (Keiro.RollbackSqlTransaction (Just (Left PublicationStreamFailure)))
-                _ -> commitEvent committedVersion event projection (Association.associationChanges before mutation event latest.state projection)
+              if not claimed
+                then pure (Keiro.RollbackSqlTransaction (Just (Left SlugTaken)))
+                else do
+                  mapM_ (Integration.appendFactTx (Integration.publicationFactIdentity recorded)) (Integration.publicationFact publicationKey actor mutation before event projection)
+                  commitEvent committedVersion event projection (Association.associationChanges before mutation event latest.state projection)
           | otherwise ->
               pure (Keiro.RollbackSqlTransaction (Just (Left PublicationStreamFailure)))
       where

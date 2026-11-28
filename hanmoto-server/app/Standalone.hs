@@ -10,15 +10,18 @@ module Standalone
 where
 
 import Control.Applicative ((<|>))
+import Control.Concurrent (threadDelay)
 import Control.Concurrent.Async (withAsync)
+import Control.Monad (forM_, forever)
 import Data.Aeson (object, (.=))
 import Data.ByteString qualified as Bytes
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
-import Data.Time (getCurrentTime)
+import Data.Time (addUTCTime, getCurrentTime)
 import Effectful (Eff, runEff)
 import Effectful.Error.Static (runErrorNoCallStack)
+import Hanmoto.Integration.Events qualified as Integration
 import Hanmoto.Publication.Grant qualified as Grant
 import Hanmoto.Publication.KeySet qualified as KeySet
 import Hanmoto.Publication.Manifest (ManifestFile (..), defaultManifestLimits, sizeBytes)
@@ -71,7 +74,8 @@ data StandaloneConfig = StandaloneConfig
     allowedOrigins :: ![Text],
     browser :: !(Maybe (Text, Text, BrowserKey)),
     moriUrl :: !(Maybe Text),
-    moriToken :: !(Maybe Text)
+    moriToken :: !(Maybe Text),
+    eventRetentionDays :: !(Maybe Int)
   }
 
 data StorageBackend = Local | Cloud | Platform
@@ -120,7 +124,11 @@ standaloneConfig =
         )
       <*> optional (privateOrigin "mori-url" "Mori API origin for project normalization; associations fail without it")
       <*> optional (secret "mori-token" "Bearer token for the Mori API")
+      <*> optional (publicShowSetting (managementKey "events-retention-days") "Days to keep hanmoto.v1 facts; unset keeps them" (parsedDecoder "positive days" retentionDays))
   where
+    retentionDays value = case readMaybe (Text.unpack value) of
+      Just days | days > 0 && days <= 36_500 -> Right days
+      _ -> Left "Expected an integer from 1 to 36500"
     enabled =
       withDefault
         (publicShowSetting (managementKey "enabled") "Enable standalone management" boolDecoder)
@@ -215,7 +223,8 @@ hanmotoBindings =
       ("BROWSER_CLIENT_SECRET", "browser-client-secret"),
       ("BROWSER_SESSION_KEY", "browser-session-key"),
       ("MORI_URL", "mori-url"),
-      ("MORI_TOKEN", "mori-token")
+      ("MORI_TOKEN", "mori-token"),
+      ("EVENTS_RETENTION_DAYS", "events-retention-days")
     ]
 
 managementKey :: Text -> Key
@@ -284,10 +293,16 @@ withStandalone connection config action = do
             (runDatabase . runTransaction . mapM_ PolicyLinks.markLinked)
     let management = Management authority publisher runDatabase config.viewerBase upload (Just grants) shares (storedAssociation runDatabase) config.allowedOrigins mori
     browser <- traverse (\(identifier, clientSecret, key) -> newBrowserSession (BrowserConfig config.viewerBase config.shomeiPolicy.issuer identifier clientSecret key) manager database authenticate) config.browser
+    -- Facts the Kafka relay has not copied are never pruned.
+    let pruneFacts = forM_ config.eventRetentionDays $ \days -> forever $ do
+          now <- getCurrentTime
+          _ <- runDatabase (runTransaction (Integration.pruneFactsTx (addUTCTime (negate (fromIntegral days * 86_400)) now)))
+          threadDelay 3_600_000_000
     withAsync reconcile $ \_ ->
-      case browser of
-        Nothing -> action Nothing management
-        Just _ -> withAsync (pruneBrowserSessions management) $ \_ -> action browser management
+      withAsync pruneFacts $ \_ ->
+        case browser of
+          Nothing -> action Nothing management
+          Just _ -> withAsync (pruneBrowserSessions management) $ \_ -> action browser management
   where
     credential = urlEncode True . encodeUtf8
 

@@ -143,7 +143,7 @@ record administrative kind (ShareFact sequenceNumber share publication actor ins
     Activity.recordActivity $
       Activity.ActivityRecord publication ("share:" <> Text.pack (show sequenceNumber)) instant activityKind actor Nothing revision Nothing administrative $
         object ["share" .= share, "audience" .= audience, "expiresAt" .= expiry]
-  Integration.enqueueShareFact kind share (Integration.shareFact kind share publication actor instant revision audience expiry)
+  Integration.appendFactTx (Integration.shareFactIdentity kind share) (Integration.shareFact kind share publication actor instant revision audience expiry)
   where
     activityKind = case kind of
       Integration.ShareCreatedFact -> Activity.ShareCreated

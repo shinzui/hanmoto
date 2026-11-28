@@ -15,10 +15,12 @@ object publication_policy {
   relation creator: person, agent, team#member
   relation administrator: person, team#administrator_member
   relation indexer: person, agent
+  relation event_reader: person, agent
   permission can_access = member | team
   permission can_create = creator
   permission can_administer = administrator
   permission can_index = indexer
+  permission can_read_events = event_reader
 }
 
 object publication {

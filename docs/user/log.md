@@ -8,6 +8,8 @@
 
 * **Documentation**: Describe the hanmoto.v1 publication events and how to run the outbox worker.
 
+* **Documentation**: Document the HTTP event feed, the event_reader relation, fact retention, and Kafka as an optional relay.
+
 ## 2026-11-27
 
 * **Documentation**: Document the allowed browser origins for standalone and Nagare deployments.

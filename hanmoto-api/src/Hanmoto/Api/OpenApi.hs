@@ -137,7 +137,8 @@ operationIds =
     ((Put, "/v1/publications/{publication}/association"), "associatePublication"),
     ((Delete, "/v1/publications/{publication}/association"), "dissociatePublication"),
     ((Get, "/v1/associations"), "listAssociationChanges"),
-    ((Get, "/v1/associations/resolve"), "resolveAssociation")
+    ((Get, "/v1/associations/resolve"), "resolveAssociation"),
+    ((Get, "/v1/events"), "listPublicationEvents")
   ]
 
 instance ToParamSchema PublicationStatusFilter where

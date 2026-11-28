@@ -96,6 +96,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                       Auth.Administer -> []
                       Auth.PublishInto -> []
                       Auth.Index -> []
+                      Auth.ReadEvents -> []
                 pure (any (\(subject, role) -> subject `elem` subjects && role `elem` accepted) (Map.findWithDefault [] publication allRoles))
               isAdmin principal = principal.subject == Auth.PersonSubject "administrator"
               effectiveRole principal permission target = do

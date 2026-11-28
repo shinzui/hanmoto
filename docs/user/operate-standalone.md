@@ -45,7 +45,9 @@ the same variable through `HANMOTO_NAGARE_UI_ORIGINS`.
 
 ## Publish integration events
 
-Run `hanmoto-worker` beside the API to publish the integration outbox. Set `DATABASE_URL` to the API's database and `HANMOTO_KAFKA_BROKERS` to a comma-separated list of Kafka-compatible brokers, such as a Nagare Redpanda broker. `HANMOTO_EVENTS_TOPIC_PREFIX` defaults to empty, which publishes to `hanmoto.publications.v1`. Use `--deployment-contract-json` for the full contract. While the worker is stopped, facts wait in `keiro.keiro_outbox`. Rows that fail 10 times are kept as `dead` for review with the Keiro operations console.
+Integrations read facts from `GET /v1/events` without any broker. Grant their principal `event_reader` on `publication_policy:hanmoto` and nothing else. Facts are kept until you set `HANMOTO_EVENTS_RETENTION_DAYS` on the API, which then deletes older facts every hour, except facts the Kafka worker has not yet relayed.
+
+To also publish to Kafka, run `hanmoto-worker` beside the API. It relays facts into the integration outbox and publishes them; without it, nothing is written to the outbox. Set `DATABASE_URL` to the API's database and `HANMOTO_KAFKA_BROKERS` to a comma-separated list of Kafka-compatible brokers, such as a Nagare Redpanda broker. `HANMOTO_EVENTS_TOPIC_PREFIX` defaults to empty, which publishes to `hanmoto.publications.v1`. Use `--deployment-contract-json` for the full contract. While the worker is stopped, facts wait in the fact log and resume from the worker's checkpoint. Rows that fail 10 times are kept as `dead` for review with the Keiro operations console.
 
 ## Deployment administrators
 

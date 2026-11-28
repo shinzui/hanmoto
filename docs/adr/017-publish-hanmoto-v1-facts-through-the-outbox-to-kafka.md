@@ -1,6 +1,8 @@
 # ADR 017. Publish hanmoto.v1 facts through the outbox to Kafka
 
-Status accepted, 2026-11-28.
+Status accepted, 2026-11-28. The enqueue path is superseded by
+[ADR 018](018-serve-facts-from-a-commit-ordered-log-and-relay-them-to-kafka.md).
+The contract, identities, redaction and publishing remain.
 
 ## Context
 

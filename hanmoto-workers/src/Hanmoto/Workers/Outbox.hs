@@ -1,12 +1,13 @@
 {-# LANGUAGE BlockArguments #-}
 {-# LANGUAGE OverloadedLabels #-}
 
--- | Publish the integration outbox to Kafka under Shibuya supervision.
+-- | Relay the fact log to Kafka under Shibuya supervision.
 --
--- Facts are enqueued by the transactions that commit them (see
--- "Hanmoto.Integration.Events"). This worker claims outbox rows, sends them to a
+-- Facts are appended to @hanmoto.public_facts@ by the transactions that commit
+-- them (see "Hanmoto.Integration.Events"). This worker copies them into Keiro's
+-- outbox from its relay checkpoint, then claims outbox rows, sends them to a
 -- Kafka-compatible broker such as Redpanda, and lets Keiro mark them sent,
--- retryable or dead. Delivery is at least once: a consumer deduplicates on the
+-- retryable or dead. Without this worker nothing writes the outbox. Delivery is at least once: a consumer deduplicates on the
 -- envelope's source and message ID, which stay the same on every retry.
 --
 -- The shape follows the Danwa publisher in mori://shinzui/danwa
@@ -21,6 +22,8 @@ module Hanmoto.Workers.Outbox
     withKafkaPublisher,
     withPublisherTransport,
     publishOnce,
+    relayFacts,
+    kafkaRelay,
     outboxProcessors,
   )
 where
@@ -39,6 +42,7 @@ import Data.Text qualified as Text
 import Data.Time (getCurrentTime)
 import Effectful (Eff, IOE, liftIO, (:>))
 import GHC.Clock (getMonotonicTimeNSec)
+import Hanmoto.Integration.Events qualified as Integration
 import Kafka.Producer
   ( BrokerAddress (..),
     DeliveryReport (..),
@@ -73,6 +77,7 @@ import Keiro.Outbox.Kafka qualified as Kafka
 import Kiroku.Store.Connection (KirokuStore)
 import Kiroku.Store.Effect (runStoreIO)
 import Kiroku.Store.Error (StoreError)
+import Kiroku.Store.Transaction (runTransaction)
 import Shibuya.Adapter (Adapter (..))
 import Shibuya.App (ProcessorId (..), QueueProcessor, mkProcessor)
 import Shibuya.Core.Ack (AckDecision (AckOk))
@@ -202,6 +207,23 @@ sendRows settings producer rows = do
   flushProducer producer
   sequence pending
 
+-- | The relay checkpoint name of the Kafka carrier.
+kafkaRelay :: Text
+kafkaRelay = "kafka"
+
+-- | Copy up to the given number of facts into the outbox, one per transaction,
+-- and report how many were copied.
+relayFacts :: Int -> KirokuStore -> IO (Either StoreError Int)
+relayFacts limit store = go 0
+  where
+    go copied
+      | copied >= limit = pure (Right copied)
+      | otherwise =
+          runStoreIO store (runTransaction (Integration.relayNextFactTx kafkaRelay)) >>= \case
+            Left failure -> pure (Left failure)
+            Right True -> go (copied + 1)
+            Right False -> pure (Right copied)
+
 -- | One claim-and-publish pass.
 publishOnce :: OutboxSettings -> IntegrationPublisher -> KirokuStore -> IO (Either StoreError OutboxPublishSummary)
 publishOnce settings publish store = runStoreIO store (publishClaimedOutbox (liftIO . publish) (publishOptions settings) Nothing)
@@ -215,7 +237,8 @@ outboxProcessors ::
   Eff es [(ProcessorId, QueueProcessor es)]
 outboxProcessors settings publish store =
   sequence
-    [ periodic "hanmoto-outbox-publisher" settings.publishIntervalSeconds (publishOnce settings publish store),
+    [ periodic "hanmoto-fact-relay" settings.publishIntervalSeconds (relayFacts 1_000 store),
+      periodic "hanmoto-outbox-publisher" settings.publishIntervalSeconds (publishOnce settings publish store),
       periodic
         "hanmoto-outbox-maintenance"
         settings.maintenanceIntervalSeconds

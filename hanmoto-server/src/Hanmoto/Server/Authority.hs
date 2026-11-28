@@ -60,9 +60,10 @@ data Eligibility = ActiveOnly | AnyLifecycle
 
 -- | 'PublishInto' applies to a 'Project' and lets the caller associate a
 -- publication with it. 'Index' applies to the 'DeploymentPolicy' and reads only
--- the association feed and resolver. The other permissions apply to
+-- the association feed and resolver; 'ReadEvents' applies to it and reads only
+-- the event feed. The other permissions apply to
 -- publications or the policy.
-data Permission = Create | Administer | View | ViewHistory | Publish | Manage | Own | Erase | ShareInternal | ShareExternal | PublishInto | Index
+data Permission = Create | Administer | View | ViewHistory | Publish | Manage | Own | Erase | ShareInternal | ShareExternal | PublishInto | Index | ReadEvents
   deriving stock (Eq, Ord, Show)
 
 -- | A 'Project' carries the canonical Mori project identity, such as @mori://shinzui/kikan@.

@@ -4,10 +4,12 @@ module AssociationFixture
     owner,
     outsider,
     indexer,
+    reader,
     agentToken,
     ownerToken,
     outsiderToken,
     indexerToken,
+    readerToken,
     fixtureAuthority,
     outcomeCode,
     assertProblem,
@@ -28,7 +30,7 @@ import Hanmoto.Server.Authority qualified as Auth
 import Relay.Pagination (Connection (..))
 import Test.Tasty.HUnit (assertFailure, (@?=))
 
-agent, owner, outsider, indexer :: Auth.Subject
+agent, owner, outsider, indexer, reader :: Auth.Subject
 agent = Auth.AgentSubject "agent"
 owner = Auth.PersonSubject "owner"
 outsider = Auth.PersonSubject "outsider"
@@ -36,11 +38,15 @@ outsider = Auth.PersonSubject "outsider"
 -- | A Mori service principal holding only the policy's indexer relation.
 indexer = Auth.AgentSubject "indexer"
 
-agentToken, ownerToken, outsiderToken, indexerToken :: Maybe Text
+-- | An integration principal holding only the policy's event_reader relation.
+reader = Auth.AgentSubject "reader"
+
+agentToken, ownerToken, outsiderToken, indexerToken, readerToken :: Maybe Text
 agentToken = Just "Bearer agent"
 ownerToken = Just "Bearer owner"
 outsiderToken = Just "Bearer outsider"
 indexerToken = Just "Bearer indexer"
+readerToken = Just "Bearer reader"
 
 fixtureAuthority :: IORef (Map.Map PublicationId [(Auth.Subject, Auth.Relation)]) -> IORef (Map.Map Text (Set.Set Auth.Subject)) -> Auth.Authority
 fixtureAuthority roles publishers =
@@ -50,6 +56,7 @@ fixtureAuthority roles publishers =
         "owner" -> pure (Right (Auth.Principal owner Auth.Person Nothing))
         "outsider" -> pure (Right (Auth.Principal outsider Auth.Person Nothing))
         "indexer" -> pure (Right (Auth.Principal indexer (Auth.Agent Nothing) (Just "indexer-session")))
+        "reader" -> pure (Right (Auth.Principal reader (Auth.Agent Nothing) (Just "reader-session")))
         _ -> pure (Left Auth.InvalidCredentials),
       Auth.verifyProof = \_ _ _ -> pure (Left Auth.InvalidCredentials),
       Auth.check = \principal permission resource -> do
@@ -72,7 +79,8 @@ fixtureAuthority roles publishers =
       Auth.NewPublication _ -> pure (permission == Auth.Create)
       Auth.DeploymentPolicy
         | permission == Auth.Index -> pure (principal.subject == indexer)
-        | otherwise -> pure (permission == Auth.Create && principal.subject /= indexer)
+        | permission == Auth.ReadEvents -> pure (principal.subject == reader)
+        | otherwise -> pure (permission == Auth.Create && principal.subject `notElem` [indexer, reader])
       Auth.Project project -> do
         allowed <- Map.findWithDefault Set.empty project <$> readIORef publishers
         pure (permission == Auth.PublishInto && Set.member principal.subject allowed)

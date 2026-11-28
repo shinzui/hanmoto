@@ -324,6 +324,7 @@ permissionName = \case
   ShareExternal -> "can_share_external"
   PublishInto -> "can_publish_into"
   Index -> "can_index"
+  ReadEvents -> "can_read_events"
 
 -- | En identifies a project by its canonical namespace and name, such as
 -- @shinzui/kikan@ for @mori://shinzui/kikan@. En accepts any nonempty ID.

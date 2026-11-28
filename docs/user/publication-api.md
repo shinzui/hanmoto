@@ -57,9 +57,13 @@ A project index such as Mori reads associations through two routes that need `ca
 
 ## Publication events
 
-Hanmoto publishes the `hanmoto.v1` facts to the Kafka topic `hanmoto.publications.v1`, keyed by publication ID. Each message carries Keiro's `keiro-*` headers. The event type is in `keiro-event-type`, and the stable message identity in `keiro-source` and `keiro-message-id`. The JSON payload holds `publication`, `actor`, `occurredAt`, an optional `agentSession`, and the fact's identities: revision ID and sequence, manifest digest, label ID, share ID with audience, pin and expiry, or project and slug. Payloads never include titles, descriptions, notes, label names, withdrawal reasons, authored content, view grants or guest tokens; read those from the API with your own authority.
+Hanmoto records the `hanmoto.v1` facts in commit order and offers them over HTTP and, when you run `hanmoto-worker`, over Kafka. Both carry the same message IDs and payloads.
 
-Delivery is at least once. Deduplicate on the source and message ID, and rely on the key for per-publication order. Delete derived data when `PublicationErased` arrives. The [share-fact fixture](../../tests/fixtures/hanmoto-v1/share-link-facts.json) shows the served share payloads. [Event check](../../hanmoto-server/test/PublicationEventsTest.hs) · [ADR 017](../adr/017-publish-hanmoto-v1-facts-through-the-outbox-to-kafka.md)
+`GET /v1/events` pages the facts with Relay `first` and `after`. Keep the last `endCursor` and pass it as `after` to receive only later facts. Repeat `type` to keep only some event types; an unknown type is rejected. Each entry holds `messageId`, `source`, `eventType`, `schemaVersion`, `publication`, `occurredAt` and the `payload`. The route needs `can_read_events`, granted by the `event_reader` relation on `publication_policy:hanmoto`, which grants nothing on any publication. Erasure removes a publication's earlier facts and leaves its `PublicationErased` fact.
+
+On Kafka, the worker publishes to the topic `hanmoto.publications.v1`, keyed by publication ID. Each message carries Keiro's `keiro-*` headers. The event type is in `keiro-event-type`, and the stable message identity in `keiro-source` and `keiro-message-id`. The JSON payload holds `publication`, `actor`, `occurredAt`, an optional `agentSession`, and the fact's identities: revision ID and sequence, manifest digest, label ID, share ID with audience, pin and expiry, or project and slug. Payloads never include titles, descriptions, notes, label names, withdrawal reasons, authored content, view grants or guest tokens; read those from the API with your own authority.
+
+Kafka delivery is at least once. Deduplicate on the source and message ID, and rely on the key for per-publication order. Delete derived data when `PublicationErased` arrives. The [share-fact fixture](../../tests/fixtures/hanmoto-v1/share-link-facts.json) shows the served share payloads. [Event check](../../hanmoto-server/test/PublicationEventsTest.hs) · [ADR 017](../adr/017-publish-hanmoto-v1-facts-through-the-outbox-to-kafka.md)
 
 ## Discussion sources
 

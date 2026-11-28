@@ -2,6 +2,7 @@ module Hanmoto.Server.App (serviceServer, mkApp, mkAppWithManagement, mkAppWithB
 
 import Hanmoto.Administration.Handler (administrationServer)
 import Hanmoto.Api (ServiceApi (..))
+import Hanmoto.Events.Handler (eventServer)
 import Hanmoto.Indexing.Handler (indexingServer)
 import Hanmoto.Server.BrowserSession (BrowserSession, browserRoutes, memberPage)
 import Hanmoto.Server.Cors (managementCors)
@@ -26,7 +27,8 @@ serveRoutes settings liveCheck readyCheck =
       management = managementServer settings,
       session = sessionServer settings,
       administration = administrationServer settings,
-      indexing = indexingServer settings
+      indexing = indexingServer settings,
+      events = eventServer settings
     }
 
 -- Checks and production policy are supplied by the caller.
