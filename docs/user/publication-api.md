@@ -47,6 +47,14 @@ uploads, pagination, idempotency, and handling errors.
 
 Publication details and catalog entries include `association` with the project, slug and unpinned `moriUri`. `PublishResult.moriUri` pins the published revision. Association and dissociation appear in `/activity` as `associated` and `dissociated`.
 
+## Association feed for project indexes
+
+A project index such as Mori reads associations through two routes that need `can_index` on `publication_policy:hanmoto`, granted by the `indexer` relation. That relation grants nothing on any publication: no view grants, history, titles or changes. Deployment administrators do not hold it.
+
+`GET /v1/associations` pages immutable association changes in commit order with Relay `first` and `after`. Keep the last `endCursor` and pass it as `after` to receive only later changes. Apply entries in order, keyed by publication. Each entry holds the publication, `state` (`associated`, `dissociated` or `erased`), project, slug, unpinned `moriUri`, lifecycle, current revision and sequence, the grant-free current `viewerUrl`, and `recordedAt`. A new entry follows an association change and, for an associated publication, any change to its current revision or lifecycle. A dissociated entry names the association it removes. Erasure deletes a publication's earlier entries and leaves one `erased` entry with no project or slug.
+
+`GET /v1/associations/resolve?project=…&slug=…` resolves the current revision, and `&revision=n` pins a sequence number. The `status` is `resolved` with the revision, sequence, lifecycle and grant-free pinned `viewerUrl`; `withdrawn` for a withdrawn pin, never falling back to current; or `unknown` for no association, no such revision or no current revision. Storage outages are `503` problems. Pass the canonical project; aliases are not resolved here. Resolution never says whether a reader may view the publication. The [consumer fixture](../../tests/fixtures/mori-association-feed/v1.json) holds the served shapes. [Feed check](../../hanmoto-server/test/MoriFeedTest.hs)
+
 ## Discussion sources
 
 The discussion-source routes are relative to `/v1/publications/{publication}`. Each requires an authorized reader and a `canonicalRef` query parameter that matches the trusted publication association.

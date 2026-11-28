@@ -4,6 +4,8 @@
 
 * **Documentation**: Describe Mori project associations in the API reference, publishing guide and standalone runbook.
 
+* **Documentation**: Document the association feed, resolver and indexer relation for project indexes.
+
 ## 2026-11-27
 
 * **Documentation**: Document the allowed browser origins for standalone and Nagare deployments.

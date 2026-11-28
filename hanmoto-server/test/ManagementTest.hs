@@ -94,6 +94,8 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                       Auth.ShareExternal -> [Auth.Owner, Auth.Manager]
                       Auth.Create -> []
                       Auth.Administer -> []
+                      Auth.PublishInto -> []
+                      Auth.Index -> []
                 pure (any (\(subject, role) -> subject `elem` subjects && role `elem` accepted) (Map.findWithDefault [] publication allRoles))
               isAdmin principal = principal.subject == Auth.PersonSubject "administrator"
               effectiveRole principal permission target = do
@@ -117,6 +119,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                         else case resource of
                           Auth.NewPublication _ -> pure (Right ())
                           Auth.DeploymentPolicy -> pure (if permission == Auth.Administer && isAdmin principal then Right () else Left Auth.Denied)
+                          Auth.Project _ -> pure (Left Auth.Denied)
                           Auth.ExistingPublication publication -> do
                             allowed <- effectiveRole principal permission publication
                             pure (if allowed then Right () else Left Auth.Denied),
@@ -130,6 +133,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                               ( \(p, r) -> case r of
                                   Auth.NewPublication _ -> pure (p == Auth.Create)
                                   Auth.DeploymentPolicy -> pure (p == Auth.Create || (p == Auth.Administer && isAdmin principal))
+                                  Auth.Project _ -> pure False
                                   Auth.ExistingPublication target -> effectiveRole principal p target
                               )
                               pairs,

@@ -135,7 +135,9 @@ operationIds =
     ((Post, "/v1/publications/{publication}/archive"), "archivePublication"),
     ((Post, "/v1/publications/{publication}/restore"), "restorePublication"),
     ((Put, "/v1/publications/{publication}/association"), "associatePublication"),
-    ((Delete, "/v1/publications/{publication}/association"), "dissociatePublication")
+    ((Delete, "/v1/publications/{publication}/association"), "dissociatePublication"),
+    ((Get, "/v1/associations"), "listAssociationChanges"),
+    ((Get, "/v1/associations/resolve"), "resolveAssociation")
   ]
 
 instance ToParamSchema PublicationStatusFilter where

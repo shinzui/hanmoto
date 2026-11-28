@@ -68,6 +68,7 @@ library
 
   other-modules:
     Hanmoto.Administration.Handler
+    Hanmoto.Indexing.Handler
     Hanmoto.Server.BrowserSessionStore
     Hanmoto.Server.GuestShell
     Hanmoto.Server.MemberUi
@@ -230,6 +231,7 @@ test-suite hanmoto-server-association
   type: exitcode-stdio-1.0
   hs-source-dirs: test
   main-is: AssociationTest.hs
+  other-modules: AssociationFixture
   ghc-options: -threaded
 
   if !flag(management-test)
@@ -255,6 +257,43 @@ test-suite hanmoto-server-association
     kiroku-store ==0.12.0.0,
     mmzk-typeid ==0.7.1.2,
     process >=1.6 && <1.7,
+    relay-pagination ^>=0.1.1.2 || ^>=0.2.0.0,
+    relay-pagination-servant ^>=0.1.1.2 || ^>=0.2.0.0,
+    servant >=0.20.2 && <0.21,
+    servant-client >=0.20.2 && <0.21,
+    servant-health >=0.1.0.0 && <0.2,
+    tasty >=1.4 && <1.6,
+    tasty-hunit >=0.10 && <0.11,
+    temporary ==1.3,
+    text >=2.1 && <2.2,
+    warp >=3.4 && <3.5,
+
+test-suite hanmoto-server-mori-feed
+  import: warnings, shared
+  type: exitcode-stdio-1.0
+  hs-source-dirs: test
+  main-is: MoriFeedTest.hs
+  other-modules: AssociationFixture
+  ghc-options: -threaded
+
+  if !flag(management-test)
+    buildable: False
+  build-depends:
+    aeson >=2.2 && <2.4,
+    aeson-pretty >=0.8 && <0.9,
+    base >=4.21 && <4.22,
+    bytestring >=0.12 && <0.13,
+    containers >=0.7 && <0.8,
+    hanmoto-api ==0.1.0.0,
+    hanmoto-client ==0.1.0.0,
+    hanmoto-core ==0.1.0.0,
+    hanmoto-core:publication-storage,
+    hanmoto-migrations:test-support,
+    hanmoto-server ==0.1.0.0,
+    hasql >=1.10 && <1.11,
+    http-client >=0.7 && <0.8,
+    keiro-test-support ==0.22.0.0,
+    mmzk-typeid ==0.7.1.2,
     relay-pagination ^>=0.1.1.2 || ^>=0.2.0.0,
     relay-pagination-servant ^>=0.1.1.2 || ^>=0.2.0.0,
     servant >=0.20.2 && <0.21,

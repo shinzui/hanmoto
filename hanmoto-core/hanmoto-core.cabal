@@ -43,6 +43,7 @@ library
     Hanmoto.Generated.Conformance
     Hanmoto.Prelude
     Hanmoto.Publication.Activity
+    Hanmoto.Publication.Association
     Hanmoto.Publication.Catalog
     Hanmoto.Publication.Grant
     Hanmoto.Publication.Identity

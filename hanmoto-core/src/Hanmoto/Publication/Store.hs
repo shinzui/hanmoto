@@ -36,6 +36,7 @@ import Effectful (Eff, IOE, liftIO, (:>))
 import Effectful.Error.Static (Error)
 import Hanmoto.Generated.Nominals (labelIdText, parseLabelId)
 import Hanmoto.Publication.Activity qualified as Activity
+import Hanmoto.Publication.Association qualified as Association
 import Hanmoto.Publication.Catalog qualified as Catalog
 import Hanmoto.Publication.EventFields
 import Hanmoto.Publication.Generated.Codec (publicationCodec)
@@ -176,14 +177,15 @@ submitPublicationAudited administrative publication actor key mutation onCommit 
               pure (Keiro.RollbackSqlTransaction Nothing)
           | [(event, _)] <- events,
             Just projection <- projectEvent latest.state event -> do
+              before <- Association.readAssociationTx publicationKey
               claimed <- claimAssociation publicationKey mutation event
               if not claimed
                 then pure (Keiro.RollbackSqlTransaction (Just (Left SlugTaken)))
-                else commitEvent committedVersion event projection
+                else commitEvent committedVersion event projection (Association.associationChanges before mutation event latest.state projection)
           | otherwise ->
               pure (Keiro.RollbackSqlTransaction (Just (Left PublicationStreamFailure)))
       where
-        commitEvent committedVersion event projection = do
+        commitEvent committedVersion event projection indexed = do
           writeProjection publicationKey committedVersion projection
           writePrivateData publicationKey mutation event
           let activity = Activity.eventActivity publicationKey committedVersion (Just mutation) projection event
@@ -191,6 +193,7 @@ submitPublicationAudited administrative publication actor key mutation onCommit 
           Catalog.writeCatalog publicationKey
           updateRevisionCatalog publicationKey event projection
           advanceReferences publicationKey event
+          Association.recordAssociationChanges publicationKey projection.lastChangedAt indexed
           onCommit pending.result
           writeReceipt publicationKey actor key fingerprint pending.result
           pure (Keiro.CommitSqlTransaction (Just (Right pending.result)))

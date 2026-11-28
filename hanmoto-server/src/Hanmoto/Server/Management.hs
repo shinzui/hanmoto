@@ -18,6 +18,8 @@ module Hanmoto.Server.Management
     publicationSummary,
     parseFilter,
     readPage,
+    viewerUrlFor,
+    failed,
   )
 where
 
@@ -1227,6 +1229,10 @@ failureProblem failure = case failureResponse failure :: Outcome () of
   InternalFault value -> value
   Unavailable value -> value
   Success () -> Problems.problem Problems.internalError "The association step returned no problem"
+
+-- | A request problem with its public code.
+failed :: ProblemSpec -> Text -> Failure
+failed = Failed
 
 dependencyDown :: ProblemSpec -> Text -> Failure
 dependencyDown spec dependency = Failed spec ("Could not reach " <> dependency)

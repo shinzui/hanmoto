@@ -46,9 +46,10 @@ An agent can associate the explainer it publishes as an editor without being
 able to move or remove an existing association. Aliases share one slug space.
 Hanmoto renders `moriUri` itself and never asks Mori to resolve a publication.
 
-Projection rebuild leaves associations in place. A future public event or Mori
-feed must read project and slug from the table, and it must be able to report
-erased associations, because the stream will not hold them.
+Projection rebuild leaves associations in place. Consumers of project and slug
+read them from the application schema, because the stream does not hold them.
+[ADR 016](016-feed-project-indexes-from-a-commit-ordered-association-log.md)
+records them for Mori with erasure tombstones.
 
 In the Kikan deployment Kikan-En owns the `project` object. Whether project
 roles grant publication roles is not decided here.

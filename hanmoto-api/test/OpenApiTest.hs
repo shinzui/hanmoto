@@ -12,6 +12,7 @@ import Data.Time (UTCTime)
 import Hanmoto.Api.OpenApi (openApi)
 import Hanmoto.Api.Publication qualified as Publication
 import Hanmoto.Api.Result qualified as Problems
+import Hanmoto.Indexing.Api qualified as Indexing
 import Hanmoto.Session.Api (SessionView (..))
 import Test.Tasty (defaultMain, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
@@ -69,6 +70,9 @@ main =
           validate "AssociationRequest" (Publication.AssociationRequest "mori://shinzui/kikan-alias" "explainer")
           validate "AssociationFailure" (Publication.AssociationFailure (Problems.problem Problems.referenceUnavailable "Could not reach Mori") "association:abc")
           validate "AssociationResult" (Publication.AssociationResult "pub_test" Nothing True)
+          validate "AssociationEntry" (Indexing.AssociationEntry "pub_test" Indexing.Associated (Just "mori://shinzui/kikan") (Just "explainer") (Just "mori://shinzui/kikan/publications/explainer") "active" (Just "rev_test") (Just 1) (Just "https://view.test/publications/pub_test") time)
+          validate "AssociationEntry" (Indexing.AssociationEntry "pub_test" Indexing.Erased Nothing Nothing Nothing "erased" Nothing Nothing Nothing time)
+          validate "AssociationResolution" (Indexing.AssociationResolution Indexing.Withdrawn (Just "pub_test") (Just "rev_test") (Just 1) (Just False) (Just "active") Nothing)
           validate "PublishResult" (Publication.PublishResult "pub_test" "rev_test" 1 "digest" "https://view.test" Nothing True (Just "mori://shinzui/kikan/publications/explainer/revisions/1") 0 Nothing Nothing)
           validate "RevisionView" (Publication.RevisionView "rev_test" 1 "digest" "person:test" Nothing time Nothing Nothing "https://view.test")
           validate "ShareCreated" (Publication.ShareCreated "share_test" Nothing time)
@@ -131,7 +135,7 @@ nonProblemErrorOperations :: [Value]
 nonProblemErrorOperations = ["getLiveness", "getReadiness"]
 
 pageOperations :: [Value]
-pageOperations = ["listPublications", "listRevisions", "listPublicationRoles", "listPublicationShares", "listPublicationLabels", "listPublicationActivity", "listAdministrativePublications", "listAdministrators"]
+pageOperations = ["listPublications", "listRevisions", "listPublicationRoles", "listPublicationShares", "listPublicationLabels", "listPublicationActivity", "listAdministrativePublications", "listAdministrators", "listAssociationChanges"]
 
 checkErrorMedia :: (Key, Value) -> IO ()
 checkErrorMedia (path, operation) = do
@@ -209,6 +213,8 @@ servedPaths =
     "/health/ready",
     "/v1/admin/administrators",
     "/v1/admin/publications",
+    "/v1/associations",
+    "/v1/associations/resolve",
     "/v1/publications",
     "/v1/publications/{publication}",
     "/v1/publications/{publication}/activity",

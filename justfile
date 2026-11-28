@@ -108,6 +108,11 @@ cli-publish-test: management-test
 association-test:
     cabal test hanmoto-server:hanmoto-server-association
 
+# Plan 6 M2: the indexer feed, resolver and Mori consumer fixture.
+# Set HANMOTO_ACCEPT_FIXTURES=1 to rewrite tests/fixtures/mori-association-feed/v1.json.
+mori-feed-test:
+    cabal test hanmoto-server:hanmoto-server-mori-feed
+
 share-test:
     #!/usr/bin/env bash
     set -euo pipefail

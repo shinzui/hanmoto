@@ -65,9 +65,23 @@ M3, consumers receive the versioned `hanmoto.v1` event family.
   `93b4bce3f59d8feb95b7e0d16fe6bab8ff40c0ec` with the updated schema, granting
   `can_publish_into` on `project:fixture/kikan` to a direct and a team publisher. All 14 Cabal
   suites, `just keiro-conformance`, `just openapi-check` and `just docs-check` passed.
-- [ ] M2. A least-privilege Mori indexer can page association facts with a change cursor and
+- [x] M2. A least-privilege Mori indexer can page association facts with a change cursor and
   resolve a publication URI's current or pinned revision with distinct withdrawn, unknown and
   unavailable outcomes. A consumer contract fixture covers IR-74's resolver needs.
+  Completed 2026-11-28. `just mori-feed-test` passed on real PostgreSQL. An `indexer` principal
+  walked five entries in pages of two, replayed them identically, resumed from its end cursor to
+  only a later association, and saw a revision move, a dissociation tombstone and an erasure
+  tombstone without project or slug. A withdrawal of a non-current revision added no entry.
+  Resolution returned current, a pinned current revision, `withdrawn` for the withdrawn first
+  revision while the second was current, and `unknown` for a missing pin, a dissociated slug and
+  an erased publication. The indexer was denied detail, view grants, history, retitle,
+  association, dissociation and shares, and saw an empty catalog. The owner was denied the
+  feed and resolver. The served responses matched
+  [the consumer fixture](../../tests/fixtures/mori-association-feed/v1.json). The En
+  acceptance test passed against mori://shinzui/en at commit
+  `93b4bce3f59d8feb95b7e0d16fe6bab8ff40c0ec`: `can_index` held for the indexer and not for an
+  agent publisher or a deployment administrator. All 15 Cabal suites and `just openapi-check`
+  passed.
 - [ ] M3. A restartable worker delivers the versioned public event family with consumer
   deduplication evidence and bounded payloads.
 
@@ -134,6 +148,14 @@ M3, consumers receive the versioned `hanmoto.v1` event family.
   derived from the publish key, and reports a failure as `associationFailure` with that key. The
   CLI prints the result and exits 1. Repeating the publish with its key, or `PUT /association`
   with the reported key, completes it.
+- 2026-11-28. Serve the feed from an append-only `hanmoto.association_changes` record written in
+  each event transaction, not from the current association table, so tombstones and current
+  revision changes are visible and replay is stable. Inserts take a transaction advisory lock,
+  so identity positions follow commit order and a resumed reader cannot skip a late commit.
+  Erasure deletes the publication's earlier entries and leaves one tombstone without project or
+  slug. Resolution answers 200 with a `resolved`, `withdrawn` or `unknown` status, and storage
+  failures remain 503 problems. See
+  [ADR 016](../adr/016-feed-project-indexes-from-a-commit-ordered-association-log.md).
 - 2026-11-28. Accept slugs of lowercase ASCII letters and digits joined by single hyphens, up to
   96 characters. IR-74 does not yet fix a slug grammar, and this is a subset of any segment Mori
   can render. A standalone deployment without `HANMOTO_MORI_URL` publishes normally and answers

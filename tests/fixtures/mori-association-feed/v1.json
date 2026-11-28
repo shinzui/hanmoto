@@ -1,0 +1,89 @@
+{
+  "feed": [
+    {
+      "currentRevision": "<revision:report-1>",
+      "currentSequence": 1,
+      "lifecycle": "active",
+      "moriUri": "mori://fixture/kikan/publications/report",
+      "project": "mori://fixture/kikan",
+      "publication": "<publication:report>",
+      "recordedAt": "<time>",
+      "slug": "report",
+      "state": "associated",
+      "viewerUrl": "https://shell.fixture/publications/<publication:report>"
+    },
+    {
+      "currentRevision": "<revision:report-2>",
+      "currentSequence": 2,
+      "lifecycle": "active",
+      "moriUri": "mori://fixture/kikan/publications/report",
+      "project": "mori://fixture/kikan",
+      "publication": "<publication:report>",
+      "recordedAt": "<time>",
+      "slug": "report",
+      "state": "associated",
+      "viewerUrl": "https://shell.fixture/publications/<publication:report>"
+    },
+    {
+      "currentRevision": "<revision:brief-1>",
+      "currentSequence": 1,
+      "lifecycle": "active",
+      "moriUri": "mori://fixture/kikan/publications/brief",
+      "project": "mori://fixture/kikan",
+      "publication": "<publication:brief>",
+      "recordedAt": "<time>",
+      "slug": "brief",
+      "state": "associated",
+      "viewerUrl": "https://shell.fixture/publications/<publication:brief>"
+    },
+    {
+      "currentRevision": "<revision:brief-1>",
+      "currentSequence": 1,
+      "lifecycle": "active",
+      "moriUri": "mori://fixture/kikan/publications/brief",
+      "project": "mori://fixture/kikan",
+      "publication": "<publication:brief>",
+      "recordedAt": "<time>",
+      "slug": "brief",
+      "state": "dissociated",
+      "viewerUrl": "https://shell.fixture/publications/<publication:brief>"
+    },
+    {
+      "lifecycle": "erased",
+      "publication": "<publication:draft>",
+      "recordedAt": "<time>",
+      "state": "erased"
+    }
+  ],
+  "resolve": {
+    "current": {
+      "current": true,
+      "lifecycle": "active",
+      "publication": "<publication:report>",
+      "revision": "<revision:report-2>",
+      "sequence": 2,
+      "status": "resolved",
+      "viewerUrl": "https://shell.fixture/publications/<publication:report>/revisions/<revision:report-2>"
+    },
+    "pinned": {
+      "current": true,
+      "lifecycle": "active",
+      "publication": "<publication:report>",
+      "revision": "<revision:report-2>",
+      "sequence": 2,
+      "status": "resolved",
+      "viewerUrl": "https://shell.fixture/publications/<publication:report>/revisions/<revision:report-2>"
+    },
+    "unknown": {
+      "status": "unknown"
+    },
+    "withdrawnPin": {
+      "current": false,
+      "lifecycle": "active",
+      "publication": "<publication:report>",
+      "revision": "<revision:report-1>",
+      "sequence": 1,
+      "status": "withdrawn"
+    }
+  }
+}
