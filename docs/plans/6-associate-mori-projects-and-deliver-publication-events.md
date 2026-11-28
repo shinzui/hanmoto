@@ -11,6 +11,12 @@ provenance:
     model: "gpt-6.2-astra"
     harness: "codex-cli"
     at: 2026-11-24T19:07:19Z
+  revisions:
+    - model: "claude-opus-5-5"
+      harness: "claude-code"
+      at: 2026-11-28T05:39:21Z
+      mode: "update"
+      note: "Drop Kikan gate; add Mori feed and resolver milestone; renumber events to M3"
 ---
 
 # Associate Mori projects and deliver publication events
@@ -23,34 +29,186 @@ Record friction met while implementing in the friction-log bundle as it occurs (
 
 ## Purpose / Big Picture
 
-A publication can acquire a portable project reference, and authorized downstream consumers can observe publication facts. Publishing an unassociated page continues during a Mori outage. See §§8 and 11 of the [initial specification](../initial-spec.md).
+A publication can be associated with a Mori project and get a portable reference such as
+`mori://shinzui/kikan/publications/cross-team-initiatives/revisions/3`. Mori can keep its own
+index of those associations current and resolve the reference without asking Hanmoto for
+viewing authority. Authorized downstream consumers can observe publication facts. Publishing
+an unassociated page continues during a Mori outage. See §§8 and 11 of the
+[initial specification](../initial-spec.md).
+
+After M1, `hanmoto publish ./report --project mori://shinzui/kikan --slug cross-team-initiatives`
+prints a `moriUri`, and the discussion-source routes stop answering `reference_unavailable`
+for associated publications. After M2, a Mori indexer principal can page every association and
+resolve any pinned revision to a revision ID, a withdrawn result or an unknown result. After
+M3, consumers receive the versioned `hanmoto.v1` event family.
 
 ## Progress
 
-- [ ] M1. Association, dissociation and CLI project flags use authorized canonical project identities and preserve publishing during a Mori outage.
-- [ ] M2. A restartable worker delivers the versioned public event family with consumer deduplication evidence and bounded payloads.
+- [ ] M1. Association, dissociation and CLI project flags use canonical project identities from
+  Mori, enforce one slug per project under concurrency, preserve publishing during a Mori
+  outage, populate `moriUri`, and back the production discussion association lookup.
+- [ ] M2. A least-privilege Mori indexer can page association facts with a change cursor and
+  resolve a publication URI's current or pinned revision with distinct withdrawn, unknown and
+  unavailable outcomes. A consumer contract fixture covers IR-74's resolver needs.
+- [ ] M3. A restartable worker delivers the versioned public event family with consumer
+  deduplication evidence and bounded payloads.
 
 ## Surprises & Discoveries
 
+- 2026-11-27. Mori already answers `GET /v1/refs/resolve` for a project URI with the canonical
+  project identity and an `aliasOf` field (`mori-api/src/Mori/Modules/Refs/Dto.hs` in
+  `mori://shinzui/mori`). Association can normalize project aliases through that route today.
+  It does not need to wait for the `publications` kind.
+- 2026-11-27. The standalone server passes `const (pure AssociationUnavailable)` as
+  `publicationAssociation` in `hanmoto-server/app/Standalone.hs`. This is why
+  [Plan 8](8-serve-authorized-publication-descriptors-and-resolve-discussion-passages.md)
+  discussion routes return `reference_unavailable` in the packaged service. M1's association
+  projection is the missing production lookup.
+
 ## Decision Log
+
+- 2026-11-27. Start this plan when the standalone management binding from Plan 4 is complete,
+  without waiting for the Kikan binding. Association is optional and must survive a Mori outage.
+  The Kikan work (forwarded En proofs, Meibo owner lookup, member viewer) concerns identity and
+  directory, not projects. The MasterPlan previously held this plan for "the complete
+  management binding, including Kikan", which had no technical basis.
+- 2026-11-27. Feed Mori first through a pull API over the PostgreSQL association projection
+  (M2). Add `hanmoto.v1` association events in M3 as a second carrier. The publication catalog
+  and Relay paging already exist ([ADR 011](../adr/011-page-listings-over-a-postgresql-catalog-intersected-with-en-lookup.md)),
+  and IR-74 lets Mori choose either source. This keeps Mori's work unblocked by the
+  outbox and transport decision.
+- 2026-11-27. Give Mori an `indexer` relation on `publication_policy:hanmoto` with a
+  `can_index` permission. It grants only the association feed and revision resolution. It does
+  not grant view, history, manage or share. The existing administrator catalog cannot serve
+  this purpose because `administrator` inherits manage, erase and share authority
+  ([ADR 010](../adr/010-administer-publications-through-an-inherited-en-policy-relation.md)).
+- 2026-11-27. The association feed carries identity facts only: publication ID, canonical
+  project, slug, association state, lifecycle status, current revision ID and sequence, and the
+  grant-free viewer URL. It omits title, description, owner and share facts. Mori does not
+  need them to resolve a reference, and omitting them keeps erasure simple.
+- 2026-11-27. Authorize association with `can_publish` on the publication and
+  `can_publish_into` on a new standalone En `project` object. An agent publishes as an editor,
+  so requiring `can_manage` would stop an agent from associating its own explainer, which is
+  the primary use case in `mori://shinzui/kikan/okf/use-cases/concepts/UC-42`. Changing the
+  project or slug of an associated publication, or dissociating it, requires `can_manage`. In
+  the Kikan deployment Kikan-En owns the project object; this plan does not settle parent-role
+  inheritance from projects.
 
 ## Outcomes & Retrospective
 
 ## Context and Orientation
 
-Begin once [docs/plans/4-authorize-management-commands-and-ship-the-publishing-cli.md](4-authorize-management-commands-and-ship-the-publishing-cli.md) delivers the management contract and CLI. Mori owns alias normalization, the publications grammar and its resolver. The owner request is mori://shinzui/mori/okf/improvement-requests/concepts/IR-74. A project reference describes an identity and carries no viewing authority. Hanmoto owns publication state and a project-to-slug projection. An outbox stores messages durably with their source transaction for asynchronous delivery. Consult mori://shinzui/keiro-runtime-patterns/okf/adrs/concepts/ADR-2, mori://shinzui/keiro-runtime-patterns/okf/adrs/concepts/ADR-3, mori://shinzui/keiro-runtime-patterns/docs/messaging-integration-events and mori://shinzui/keiro-runtime-patterns/docs/messaging-outbox. No local ADR existed at creation.
+Plan 4 ([docs/plans/4-authorize-management-commands-and-ship-the-publishing-cli.md](4-authorize-management-commands-and-ship-the-publishing-cli.md))
+delivered the standalone management contract and CLI, which this plan extends. A *project
+reference* describes an identity and carries no viewing authority. An *association* links one
+publication to one canonical Mori project identity, such as `mori://shinzui/kikan`, and a slug
+unique within that project. A *canonical* identity is the one Mori reports after following
+aliases. An *outbox* stores messages durably with their source transaction for asynchronous
+delivery.
+
+### What each side owns
+
+Hanmoto owns association state, its projection, the slug uniqueness rule, authorization to
+associate, and the facts Mori reads. Mori owns project identity, alias normalization, the
+`publications` URI grammar, its resolver, its own association index, and CLI output. The owner
+request is `mori://shinzui/mori/okf/improvement-requests/concepts/IR-74`. As of 2026-11-27 it is
+`proposed`, and no Mori plan schedules it. Its grammar prerequisite,
+`mori://shinzui/mori/masterplans/21-support-mori-uris-for-extension-entities`, is complete.
+
+What Mori needs from Hanmoto, mapped to IR-74's acceptance criteria:
+
+| Need | IR-74 | Delivered in |
+| --- | --- | --- |
+| Association facts for every associated publication: ID, canonical project, slug, state, lifecycle | AC-2 | M1 projection, M2 feed |
+| A way to keep the index current after association, dissociation, slug change and erasure | AC-2 | M2 change cursor, M3 events |
+| The grant-free viewer URL for current and for a pinned revision | AC-3 | M2 |
+| Pinned revision resolution with an explicit withdrawn result, never a substitute revision | AC-6 | M2 |
+| Unknown and unavailable kept distinct | AC-6 | M2 |
+| A credential with read access to these facts and nothing more | AC-2, AC-3 | M2 `indexer` relation |
+
+What Hanmoto needs from Mori: alias normalization (IR-74 AC-4), which `GET /v1/refs/resolve`
+already provides for project URIs, and the `publications` grammar that Hanmoto follows when
+it renders `moriUri`. Hanmoto renders the URI string itself; it never calls Mori to read a
+reference.
+
+Out of scope: unassociated publications keep opaque `pub_…` TypeIDs, and a C1 reference scheme
+for them is a Kikan contract decision. Listing publications in `mori registry show` belongs to
+Mori. Project-parent role inheritance, Kikan-En adoption, and Danwa thread creation are tracked
+elsewhere.
+
+### Files
+
+The publication aggregate and generated domain live under `hanmoto-core/src/Hanmoto/Publication/`.
+The catalog is `hanmoto-core/src/Hanmoto/Publication/Catalog.hs`. Management routes are in
+`hanmoto-api/src/Hanmoto/Api/Publication.hs`, with `PublishResult.moriUri` already declared;
+`hanmoto-server/src/Hanmoto/Server/Management.hs` currently sets it to `Nothing`. The trusted
+discussion lookup is `Management.publicationAssociation`, returning `AssociationLookup`
+(`AssociationUnavailable`, `AssociationMissing`, `Associated canonical`). The En schema is
+`config/publication.en`, and the En adapter is `hanmoto-server/src/Hanmoto/Server/En.hs`.
+Policy-link reconciliation is `hanmoto-server/src/Hanmoto/Server/PolicyLinks.hs`. Migrations
+are under `hanmoto-migrations/migrations/application/`. The CLI is `hanmoto-client/app/Main.hs`.
+
+Consult mori://shinzui/keiro-runtime-patterns/okf/adrs/concepts/ADR-2,
+mori://shinzui/keiro-runtime-patterns/okf/adrs/concepts/ADR-3,
+mori://shinzui/keiro-runtime-patterns/docs/messaging-integration-events and
+mori://shinzui/keiro-runtime-patterns/docs/messaging-outbox for M3. Local ADRs that apply:
+[ADR 003](../adr/003-commit-revision-facts-and-receipts-together.md) for committing projections
+with events, [ADR 010](../adr/010-administer-publications-through-an-inherited-en-policy-relation.md)
+for policy relations, [ADR 011](../adr/011-page-listings-over-a-postgresql-catalog-intersected-with-en-lookup.md)
+for paging, and [ADR 013](../adr/013-project-erasable-publication-activity-with-source-facts.md)
+for erasable activity.
 
 ## Plan of Work
 
-M1. Add associate and dissociate commands to the Publication workspace member, with a canonical project identity plus a unique slug per project enforced durably under concurrency. Resolve aliases through Mori, require authority over the publication and to publish into that project, record actor and source provenance, then update the projection. Never fetch source content from a repository. Extend the typed publish result and CLI --project and --slug. When combined publishing and association encounter a Mori outage, preserve the standalone publish result and report the failed association explicitly, with a retryable association operation. A caller can also publish with neither flag. Return opaque TypeIDs for standalone pages. Produce current and pinned references only through the agreed owner grammar. Supply a lookup or event feed for the Mori resolver using stable identity, viewer URL and explicit withdrawn state.
+M1. Add associate and dissociate commands to the Publication workspace member. Store a
+canonical project identity and a slug, and enforce one slug per project durably under
+concurrency with a unique index in the association projection. Behind a `MoriProjects` port,
+normalize the caller's project reference through Mori's `GET /v1/refs/resolve`. Treat an
+`aliasOf` result as its canonical identity, a not-found result as an unknown project, and a
+transport failure as unavailable. Provide a fixture adapter for tests. Add an `object project`
+with a `publisher` relation and a `can_publish_into` permission to `config/publication.en`,
+deriving the En object ID from the canonical identity. Confirm that En's object-ID grammar
+accepts the chosen encoding. Apply the authorization rules from the Decision Log and record the
+actor and source provenance. Write the projection, the catalog fields and the activity entry
+in the event's transaction. Erasure removes the association. Extend `PublishResult` and the CLI
+with `--project` and `--slug`. When a combined publish and association meets a Mori outage,
+return the successful publish with an explicit association failure and a retryable operation
+key. Populate `moriUri` only for associated publications, following the IR-74 grammar. Replace
+the standalone `publicationAssociation` stub with a lookup over the projection.
 
-M2. Define the versioned hanmoto.v1 encodings, redaction rules and Activity Envelope mapping in hanmoto-core/src/Hanmoto/Integration with consumer fixtures. Cover the proposed §11 public facts for creation, retitle, association/dissociation, publish, current, label, withdrawal, share creation/revocation, archive/restore and erase. Keep role audit separate. Add outbox migrations and a Shibuya-supervised publisher in hanmoto-workers. Bind an outbox record to one committed change or consume the durable local commit feed with a transactionally advanced checkpoint. Preserve per-publication order, event identity and retry state. Protect downstream access to titles and share activity. Agree authorized mappings with mori://shinzui/kawa for publication activity and the sharing/follow triggers with mori://shinzui/kizashi. Views and grants are outside the public domain-event stream.
+M2. Add `can_index` to `publication_policy` and an `indexer` relation accepting `agent` and
+`person`. Serve `GET /v1/associations`, which pages association facts in
+recorded-change order with an opaque cursor that resumes after the last change seen. Return
+dissociated and erased entries as tombstones so the index can remove them. Serve
+`GET /v1/associations/resolve?project=…&slug=…[&revision=n]`, which returns the publication
+ID, the concrete revision ID and sequence, and the grant-free viewer URL. It returns `withdrawn`
+for a withdrawn pin without falling back to current, `unknown` for no matching association or
+revision, and a 503 problem when storage is unavailable. Both routes require `can_index` and
+return no title, description, owner or share facts. Publish a JSON consumer fixture for Mori's
+IR-74 tests and refresh the OpenAPI document and typed client.
 
-Use mori://shinzui/keiro-runtime-patterns/okf/adrs/concepts/ADR-3 to select the actual cross-context transport at its owner boundary. Where Kafka is the agreed carrier, use the module’s supported broker tooling for local tests and provision the deployed carrier in the final environment. PGMQ is available for internal jobs when its failure semantics are needed. Record the concrete carrier and retry/DLQ behavior before integrating external consumers.
+M3. Define the versioned hanmoto.v1 encodings, redaction rules and Activity Envelope mapping in
+hanmoto-core/src/Hanmoto/Integration with consumer fixtures. Cover the proposed §11 public facts
+for creation, retitle, association/dissociation, publish, current, label, withdrawal, share
+creation/revocation, archive/restore and erase. Keep role audit separate. Add outbox migrations
+and a Shibuya-supervised publisher in hanmoto-workers. Bind an outbox record to one committed
+change or consume the durable local commit feed with a transactionally advanced checkpoint.
+Preserve per-publication order, event identity and retry state. Protect downstream access to
+titles and share activity. Agree authorized mappings with mori://shinzui/kawa for publication
+activity and the sharing/follow triggers with mori://shinzui/kizashi. Views and grants are
+outside the public domain-event stream. Mori may switch from polling the M2 feed to consuming
+association events; the M2 routes stay supported.
+
+Use mori://shinzui/keiro-runtime-patterns/okf/adrs/concepts/ADR-3 to select the actual
+cross-context transport at its owner boundary. Where Kafka is the agreed carrier, use the
+module's supported broker tooling for local tests and provision the deployed carrier in the
+final environment. PGMQ is available for internal jobs when its failure semantics are needed.
+Record the concrete carrier and retry/DLQ behavior before integrating external consumers.
 
 ## Concrete Steps
 
-From the root in nix develop, implement two runnable checks against real PostgreSQL and a contract-compatible resolver/consumer fixture, then refresh public schemas.
+From the root in nix develop, implement runnable checks against real PostgreSQL, a real En,
+and a contract-compatible Mori resolver fixture, then refresh public schemas.
 
 ```bash
 just keiro-check
@@ -58,19 +216,70 @@ just keiro-scaffold
 just keiro-conformance
 just keiro-diff
 just association-test
+just mori-feed-test
 just publication-events-test
 just openapi
 just openapi-check
 ```
 
+`association-test`, `mori-feed-test` and `publication-events-test` are new recipes this plan
+adds to the `justfile`.
+
 ## Validation and Acceptance
 
-Test two aliases converging on one canonical project, a colliding slug, dissociation and a denied association. During Mori outage a standalone publish succeeds and an explicit association fails visibly. A successful resolution still requires a view check. Replay a publish with its original operation key, interrupt event delivery after consumer receipt and restart the worker. The consumer recognizes the same event ID, and a subsequent current change appears in order. Publish share creation and revocation through the actual share command and assert the public consumer receives both attributable facts. Verify event payloads and logs contain no authored bytes, canonical text, grant or guest token. Exercise at least one downstream mapping with consumer-owned contract evidence. Real current/pinned resolution and deployed activity evidence are gated on owner delivery.
+M1. Two aliases converge on one canonical project, a colliding slug is refused, and two
+concurrent associations of one slug produce one winner. An agent with `can_publish` and
+`can_publish_into` associates its publication. An editor's attempt to move or dissociate it is
+denied, and a manager's succeeds. During a Mori outage a standalone publish succeeds, and an
+explicit association fails visibly, then succeeds on retry with the same operation key.
+`moriUri` appears only for associated publications. The discussion-source routes accept the
+associated canonical reference and still answer `reference_mismatch` or `reference_missing`
+for others, and successful resolution still requires a view check.
+
+M2. A principal with only `indexer` pages associations across two pages, resumes from its
+cursor after a new association, and sees dissociation and erasure as tombstones. The same
+principal is denied view grants, history, the catalog's titles and every mutation. Resolution
+returns the current revision, a pinned revision, `withdrawn` for a pin withdrawn while
+current points elsewhere, and `unknown` for an unassociated slug. The consumer fixture matches
+the served responses.
+
+M3. Replay a publish with its original operation key, interrupt event delivery after consumer
+receipt and restart the worker. The consumer recognizes the same event ID, and a subsequent
+current change appears in order. Publish share creation and revocation through the actual share
+command and assert the public consumer receives both attributable facts. Verify event payloads
+and logs contain no authored bytes, canonical text, grant or guest token. Exercise at least one
+downstream mapping with consumer-owned contract evidence.
+
+Real Mori resolution of a `publications` URI and deployed activity evidence are gated on
+IR-74 delivery and the Kawa mapping respectively.
 
 ## Idempotence and Recovery
 
-Retry association separately after a partial result. Persist outbox checkpoints and use stable event IDs at consumers to replay previously delivered messages safely. Use test namespaces for broker topics/queues. Record owner incompatibilities against the canonical requests and leave the affected integration gate open.
+Retry association separately after a partial result. The M2 cursor is resumable, and replaying
+from an older cursor returns the same facts in the same order. Persist outbox checkpoints and
+use stable event IDs at consumers to replay previously delivered messages safely. Use test
+namespaces for broker topics and queues. Load the updated En schema before deploying a build
+that checks `can_publish_into` or `can_index`. Record owner incompatibilities against the
+canonical requests and leave the affected integration gate open.
 
 ## Interfaces and Dependencies
 
-The whole child [docs/plans/4-authorize-management-commands-and-ship-the-publishing-cli.md](4-authorize-management-commands-and-ship-the-publishing-cli.md) is the hard prerequisite to start. The share event proof in M2 additionally requires [docs/plans/5-serve-isolated-revisions-and-revocable-guest-links.md](5-serve-isolated-revisions-and-revocable-guest-links.md) M2. Extend typed routes, CLI options and the aggregate through their existing owners. Register the worker under hanmoto-workers and the migration under hanmoto-migrations. mori://shinzui/mori/masterplans/21-support-mori-uris-for-extension-entities describes the table-driven reference grammar. Its filename and frontmatter were verified in the producer checkout on 2026-11-24 and the local Mori registry did not resolve the handle. mori://shinzui/kikan/docs/cross-cutting-contracts owns shared reference and activity contracts. Stable identities and digest-based provenance also support future discussion without adding a comment service.
+Plan 4 is the hard prerequisite to start. The share event proof in M3 additionally requires
+[docs/plans/5-serve-isolated-revisions-and-revocable-guest-links.md](5-serve-isolated-revisions-and-revocable-guest-links.md) M2,
+which is complete. No Kikan deliverable is a prerequisite. Extend typed routes, CLI options and
+the aggregate through their existing owners. Register the worker under hanmoto-workers and the
+migrations under hanmoto-migrations.
+
+Mori interfaces: `GET /v1/refs/resolve` for project normalization (available now), and
+`mori://shinzui/mori/okf/improvement-requests/concepts/IR-74` for the `publications` kind,
+Mori's index and its resolver (proposed, unscheduled).
+mori://shinzui/mori/masterplans/21-support-mori-uris-for-extension-entities provides the
+table-driven grammar IR-74 builds on. mori://shinzui/kikan/docs/cross-cutting-contracts owns
+shared reference and activity contracts. Stable identities and digest-based provenance also
+support future discussion without adding a comment service.
+
+Revision note, 2026-11-27: Removed the Kikan prerequisite. Split association (M1) from a new
+Mori-facing feed and resolver (M2), and renumbered event delivery to M3. Recorded what Mori
+needs from Hanmoto against IR-74's criteria, the indexer relation, the feed's field limits,
+and the association authorization rule. M1 now also replaces the standalone discussion lookup
+stub.
