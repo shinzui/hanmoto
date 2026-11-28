@@ -11,6 +11,26 @@ generated:
 
 # Build a publication management interface
 
+## Use the Labs browser interface
+
+Open **Publications** from the Labs portal when it is available, or go to
+the Hanmoto viewer host and sign in with Labs. Search for publications you can
+open. A publication’s detail page links to its latest revision and any
+labelled revisions. Editors can open additional revisions from history.
+
+With publishing permission, choose **New publication** or **Publish a revision**.
+Select an HTML file or a folder containing a top-level `index.html` and its
+relative assets. If a publish is interrupted, reselect the same files to
+resume the pending upload. If the latest revision changed, review it before
+confirming another publish.
+
+With sharing permission, choose **Share** on publication details. **Latest
+revision** follows new releases, while **This revision** copies a pinned link.
+A member link uses the recipient’s own access. A guest link allows anyone
+holding it to open the selected revision until expiry. Copy its URL when you
+create it and use **Active links** to revoke it. A denied member can ask the
+sender to check their Viewer role.
+
 ## Sign in and discover capabilities
 
 Use Shomei's browser sign-in flow to obtain an access token. Send it as
