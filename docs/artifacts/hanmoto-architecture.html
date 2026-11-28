@@ -1,0 +1,937 @@
+<title>Hanmoto Architecture</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=Shippori+Mincho:wght@500;700;800&display=swap">
+<style>
+/* Layout: a print-shop proof sheet. One reading column, wide diagram plates set on a cool washi ground,
+   Prussian-blue ink for what ships, ochre dashed strokes for what waits on another owner. */
+:root {
+  --paper: #F1F3F5;
+  --panel: #FAFBFC;
+  --ink: #17202C;
+  --muted: #586274;
+  --line: #CCD3DD;
+  --line-strong: #8A95A7;
+  --ai: #1E4F91;
+  --ai-soft: #E0E8F4;
+  --ochre: #93610E;
+  --ochre-soft: #F5EBD7;
+  --beni: #B4372B;
+  --on-beni: #FFF6F1;
+  --display: "Shippori Mincho", "Hiragino Mincho ProN", "Yu Mincho", Georgia, serif;
+  --sans: "IBM Plex Sans", "Hiragino Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #0F131A; --panel: #151B24; --ink: #E3E8EF; --muted: #9AA4B5;
+    --line: #2B3442; --line-strong: #5D6A7E; --ai: #88AFE6; --ai-soft: #1A2A43;
+    --ochre: #DDA94A; --ochre-soft: #2D2514; --beni: #D9604F; --on-beni: #1A0E0B;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #0F131A; --panel: #151B24; --ink: #E3E8EF; --muted: #9AA4B5;
+  --line: #2B3442; --line-strong: #5D6A7E; --ai: #88AFE6; --ai-soft: #1A2A43;
+  --ochre: #DDA94A; --ochre-soft: #2D2514; --beni: #D9604F; --on-beni: #1A0E0B;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 16px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+.wrap {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 0 4rem;
+}
+a { color: var(--ai); text-underline-offset: 3px; }
+a:focus-visible { outline: 2px solid var(--ai); outline-offset: 2px; border-radius: 2px; }
+code, .mono { font-family: var(--mono); font-size: 0.86em; }
+p code, li code, td code { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 0 0.3em; white-space: nowrap; }
+.prose { max-width: 68ch; }
+.prose p { margin: 0 0 1rem; }
+
+/* ---------- Hero ---------- */
+.hero { padding-block: 3.5rem 2.5rem; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2rem; align-items: start; border-bottom: 1px solid var(--line); }
+.hero h1 { font-family: var(--display); font-weight: 800; font-size: clamp(2.6rem, 6vw, 4.4rem); line-height: 1.02; margin: 0 0 0.25rem; letter-spacing: -0.01em; }
+.hero h1 .kanji { font-weight: 700; color: var(--ai); margin-left: 0.2em; font-size: 0.82em; }
+.hero .uri { font-family: var(--mono); font-size: 0.85rem; color: var(--muted); margin: 0 0 1.4rem; }
+.hero .lede { font-size: 1.2rem; line-height: 1.55; max-width: 60ch; margin: 0 0 1.5rem; text-wrap: pretty; }
+.seal {
+  width: 92px; height: 92px; background: var(--beni); color: var(--on-beni);
+  display: grid; place-items: center; border-radius: 6px; transform: rotate(-4deg);
+  font-family: var(--display); font-weight: 800; font-size: 2.3rem; line-height: 1;
+  writing-mode: vertical-rl; letter-spacing: 0.05em; box-shadow: inset 0 0 0 4px var(--beni), inset 0 0 0 6px var(--on-beni);
+}
+.legend { display: flex; flex-wrap: wrap; gap: 0.6rem 1.4rem; font-size: 0.88rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 0.5rem; }
+.sw { width: 28px; height: 14px; border-radius: 3px; display: inline-block; }
+.sw.ship { background: var(--ai-soft); border: 1.5px solid var(--ai); }
+.sw.pend { background: var(--ochre-soft); border: 1.5px dashed var(--ochre); }
+
+.nav { display: flex; flex-wrap: wrap; gap: 0.35rem 1.1rem; padding-block: 1rem; border-bottom: 1px solid var(--line); font-size: 0.9rem; }
+.nav a { color: var(--muted); text-decoration: none; }
+.nav a:hover { color: var(--ai); text-decoration: underline; }
+
+/* ---------- Name mapping ---------- */
+.name-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); margin-top: 1.25rem; }
+.name-grid > div { padding: 0.85rem 1rem; border-bottom: 1px solid var(--line); min-width: 0; }
+.name-grid > div:nth-child(odd) { border-right: 1px solid var(--line); color: var(--muted); font-style: italic; }
+.name-grid > div:nth-last-child(-n+2) { border-bottom: 0; }
+.name-grid .h { font-style: normal !important; font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); font-weight: 600; background: var(--paper); }
+
+/* ---------- Sections ---------- */
+section { padding-block: 3rem 0.5rem; }
+.eyebrow { display: flex; align-items: baseline; gap: 0.6rem; font-size: 0.75rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 600; margin-bottom: 0.4rem; }
+.eyebrow .k { font-family: var(--display); font-size: 1.15rem; letter-spacing: 0; text-transform: none; color: var(--ai); font-weight: 700; }
+h2 { font-family: var(--display); font-weight: 700; font-size: clamp(1.6rem, 3.2vw, 2.15rem); line-height: 1.2; margin: 0 0 1rem; text-wrap: balance; }
+h3 { font-size: 1.02rem; font-weight: 600; margin: 1.6rem 0 0.5rem; }
+
+/* ---------- Figures ---------- */
+figure { margin: 1.5rem 0 1.75rem; }
+.plate { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1.1rem; overflow-x: auto; }
+.plate svg { display: block; width: 100%; height: auto; min-width: 720px; }
+.plate.narrow svg { min-width: 600px; }
+figcaption { font-size: 0.9rem; color: var(--muted); margin-top: 0.6rem; max-width: 76ch; }
+figcaption b { color: var(--ink); font-weight: 600; }
+
+svg.dg { color: var(--ink); font-family: var(--sans); }
+.dg .box { fill: var(--panel); stroke: var(--line-strong); stroke-width: 1.25; }
+.dg .fill { fill: var(--paper); stroke: var(--line-strong); stroke-width: 1.25; }
+.dg .ai { fill: var(--ai-soft); stroke: var(--ai); stroke-width: 1.6; }
+.dg .grp { fill: none; stroke: var(--ai); stroke-width: 1.25; }
+.dg .grp-n { fill: none; stroke: var(--line-strong); stroke-width: 1.25; }
+.dg .pend { fill: var(--ochre-soft); stroke: var(--ochre); stroke-width: 1.4; stroke-dasharray: 6 4; }
+.dg .dead { fill: var(--paper); stroke: var(--line-strong); stroke-width: 1.25; stroke-dasharray: 3 3; }
+.dg .band { fill: var(--paper); stroke: var(--line-strong); stroke-width: 1.25; }
+.dg .t { fill: var(--ink); font-size: 13.5px; font-weight: 600; }
+.dg .tl { fill: var(--ink); font-size: 15px; font-weight: 600; }
+.dg .s { fill: var(--muted); font-size: 11.5px; }
+.dg .m { fill: var(--muted); font-family: var(--mono); font-size: 11px; }
+.dg .mi { fill: var(--ink); font-family: var(--mono); font-size: 11px; }
+.dg .ta { fill: var(--ai); }
+.dg .to { fill: var(--ochre); }
+.dg .tb { fill: var(--beni); }
+.dg .lbl { fill: var(--muted); font-size: 11px; paint-order: stroke; stroke: var(--panel); stroke-width: 5px; stroke-linejoin: round; }
+.dg .lbl-a { fill: var(--ai); font-size: 11px; font-weight: 500; paint-order: stroke; stroke: var(--panel); stroke-width: 5px; stroke-linejoin: round; }
+.dg .lbl-o { fill: var(--ochre); font-size: 11px; font-weight: 500; paint-order: stroke; stroke: var(--panel); stroke-width: 5px; stroke-linejoin: round; }
+.dg .lbl-m { fill: var(--muted); font-family: var(--mono); font-size: 10.5px; paint-order: stroke; stroke: var(--panel); stroke-width: 5px; stroke-linejoin: round; }
+.dg .ln { fill: none; stroke: var(--ink); stroke-width: 1.3; }
+.dg .ln-a { fill: none; stroke: var(--ai); stroke-width: 1.8; }
+.dg .ln-o { fill: none; stroke: var(--ochre); stroke-width: 1.4; stroke-dasharray: 6 4; }
+.dg .ln-r { fill: none; stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 4 3; }
+.dg .ln-b { fill: none; stroke: var(--beni); stroke-width: 1.4; stroke-dasharray: 4 3; }
+.dg .life { stroke: var(--line-strong); stroke-width: 1; stroke-dasharray: 3 4; }
+.dg .spine { stroke: var(--line-strong); stroke-width: 1.5; }
+.dg .x { stroke: var(--beni); stroke-width: 2.4; stroke-linecap: round; }
+.mk { fill: var(--ink); }
+.mk-a { fill: var(--ai); }
+.mk-o { fill: var(--ochre); }
+.mk-r { fill: var(--muted); }
+.mk-b { fill: var(--beni); }
+
+/* ---------- Cards, tables ---------- */
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 1rem; margin: 1.25rem 0; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 1rem 1.1rem; min-width: 0; }
+.card.pend { background: var(--ochre-soft); border: 1.5px dashed var(--ochre); }
+.card h4 { margin: 0 0 0.35rem; font-size: 0.98rem; font-weight: 600; }
+.card p { margin: 0; font-size: 0.93rem; color: var(--muted); }
+.card ul { margin: 0.25rem 0 0; padding-left: 1.1rem; font-size: 0.93rem; }
+.card li { margin: 0.2rem 0; }
+
+.tablewrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); margin: 1.25rem 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
+th, td { text-align: left; padding: 0.6rem 0.85rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+thead th { font-size: 0.72rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); font-weight: 600; background: var(--paper); white-space: nowrap; }
+tbody tr:last-child td { border-bottom: 0; }
+td.c { text-align: center; font-variant-numeric: tabular-nums; }
+.yes { color: var(--ai); font-weight: 600; }
+.no { color: var(--line-strong); }
+.inh { color: var(--ochre); font-weight: 600; }
+tr.inherit td { background: var(--ochre-soft); }
+
+.pill { display: inline-block; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.04em; padding: 0.1rem 0.5rem; border-radius: 999px; white-space: nowrap; vertical-align: 0.1em; }
+.pill.ship { color: var(--ai); background: var(--ai-soft); border: 1px solid var(--ai); }
+.pill.pend { color: var(--ochre); background: var(--ochre-soft); border: 1px dashed var(--ochre); }
+
+pre { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 0.9rem 1rem; overflow-x: auto; font-family: var(--mono); font-size: 0.82rem; line-height: 1.55; margin: 1rem 0; }
+pre .c { color: var(--muted); }
+
+.outcomes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 0.75rem; margin: 1rem 0 1.5rem; }
+.outcome { border: 1px solid var(--line); border-radius: 8px; padding: 0.75rem 0.9rem; background: var(--panel); min-width: 0; }
+.outcome code { display: inline-block; font-weight: 500; color: var(--ai); margin-bottom: 0.2rem; background: none; border: 0; padding: 0; }
+.outcome p { margin: 0; font-size: 0.88rem; color: var(--muted); }
+
+.events { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 1rem 0; }
+.events code { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 0.15rem 0.45rem; font-size: 0.8rem; }
+
+.caps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 0.75rem; margin: 1.25rem 0; }
+.cap { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 0.8rem 0.95rem; display: grid; grid-template-rows: auto 1fr; gap: 0.3rem; min-width: 0; }
+.cap .id { font-family: var(--mono); font-size: 0.75rem; color: var(--ai); display: flex; justify-content: space-between; gap: 0.5rem; }
+.cap h4 { margin: 0; font-size: 0.93rem; font-weight: 600; line-height: 1.35; }
+.waits { list-style: none; padding: 0; margin: 1rem 0; display: grid; gap: 0.6rem; }
+.waits li { display: grid; grid-template-columns: minmax(0, 15rem) minmax(0, 1fr); gap: 0.4rem 1rem; padding: 0.7rem 0.9rem; border: 1.5px dashed var(--ochre); background: var(--ochre-soft); border-radius: 8px; font-size: 0.9rem; }
+.waits li b { font-weight: 600; }
+.waits li code { white-space: normal; word-break: break-all; background: none; border: 0; padding: 0; color: var(--ochre); }
+
+footer { margin-top: 3.5rem; padding-top: 1.25rem; border-top: 1px solid var(--line); font-size: 0.85rem; color: var(--muted); }
+
+@media (max-width: 640px) {
+  .hero { grid-template-columns: minmax(0, 1fr); padding-block: 2.25rem 2rem; }
+  .seal { width: 64px; height: 64px; font-size: 1.6rem; order: -1; }
+  .name-grid { grid-template-columns: minmax(0, 1fr); }
+  .name-grid > div:nth-child(odd) { border-right: 0; border-bottom: 1px dashed var(--line); }
+  .name-grid > div:nth-last-child(2) { border-bottom: 1px dashed var(--line); }
+  .name-grid .h:nth-child(2) { display: none; }
+  .waits li { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+html { scroll-behavior: smooth; }
+</style>
+
+<!-- Shared arrowheads, referenced by every diagram on the page -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="ah-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-a" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="ah-o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-o" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="ah-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-r" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="ah-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-b" d="M0,0 L10,5 L0,10 z"/></marker>
+  </defs>
+</svg>
+
+<div class="wrap">
+
+<header class="hero">
+  <div>
+    <h1>Hanmoto<span class="kanji">版元</span></h1>
+    <p class="uri">mori://shinzui/hanmoto · publication service for mori://shinzui/kikan</p>
+    <p class="lede">Hanmoto publishes the HTML that agents and people write: architecture explainers, presentations, briefings. Every page gets a stable identity, immutable revisions, permissions decided by En, and revocable links for guests outside the organization.</p>
+    <div class="legend" aria-label="Diagram legend">
+      <span><i class="sw ship"></i>Shipped in the standalone service</span>
+      <span><i class="sw pend"></i>Designed, waiting on another owner</span>
+    </div>
+  </div>
+  <div class="seal" aria-hidden="true">版元</div>
+</header>
+
+<nav class="nav" aria-label="Sections">
+  <a href="#map">System map</a>
+  <a href="#revisions">Revisions</a>
+  <a href="#publish">Publishing</a>
+  <a href="#serving">Isolated serving</a>
+  <a href="#sharing">Guest links</a>
+  <a href="#access">Authorization</a>
+  <a href="#modes">Standalone and Kikan</a>
+  <a href="#mori">Mori</a>
+  <a href="#discussion">Discussion</a>
+  <a href="#events">Events</a>
+  <a href="#deploy">Nagare</a>
+  <a href="#status">Status</a>
+</nav>
+
+<section id="name" aria-labelledby="name-h">
+  <div class="eyebrow"><span class="k">版元</span>The name</div>
+  <h2 id="name-h">A publisher that keeps the blocks</h2>
+  <div class="prose">
+    <p>In the Edo period a hanmoto published woodblock prints. Artists drew the designs and carvers cut the blocks. The hanmoto kept the blocks, decided when to issue a new printing, and controlled who received copies. A reissue with changes was a new edition. It did not replace the old one.</p>
+  </div>
+  <div class="name-grid">
+    <div class="h">Edo-period hanmoto</div><div class="h">Hanmoto the service</div>
+    <div>Keeps the carved blocks and does not re-carve them for each printing</div><div>Stores every revision immutably, addressed by content digest</div>
+    <div>Issues editions while earlier editions still exist</div><div>Moves a <em>current</em> pointer between revisions; older revisions stay addressable</div>
+    <div>Decides who receives prints</div><div>Owns publication roles and guest share links, decided through En</div>
+    <div>Publishes the work of artists it does not employ</div><div>Publishes pages from agents and people; it never authors or judges content</div>
+  </div>
+</section>
+
+<!-- ====================================================== SYSTEM MAP -->
+<section id="map" aria-labelledby="map-h">
+  <div class="eyebrow"><span class="k">工房</span>System map</div>
+  <h2 id="map-h">One API, one gateway, one bucket</h2>
+  <div class="prose">
+    <p>The API service is the only component with authority. It verifies callers with Shomei, asks En for every decision, commits facts to the Keiro event store on PostgreSQL, and mints view grants. The content gateway is a separate workload with read access to the bucket and public verification keys. It has no database, no Shomei, and no En.</p>
+  </div>
+  <figure>
+    <div class="plate">
+      <svg class="dg" viewBox="0 0 920 590" role="img" aria-label="Callers reach the Hanmoto API, which calls Shomei, En and PostgreSQL. A rotating key set signs grants for the API and verifies them at the gateway. The gateway reads the bucket read-only and serves page frames.">
+        <!-- callers -->
+        <rect class="box" x="20" y="50" width="190" height="56" rx="6"/>
+        <text class="t" x="36" y="74">Agent</text><text class="s" x="36" y="93">hanmoto CLI · machine token</text>
+        <rect class="box" x="20" y="130" width="190" height="56" rx="6"/>
+        <text class="t" x="36" y="154">Management UI</text><text class="s" x="36" y="173">browser · allowed origin</text>
+        <rect class="box" x="20" y="210" width="190" height="56" rx="6"/>
+        <text class="t" x="36" y="234">Reader</text><text class="s" x="36" y="253">Hanmoto viewer shell</text>
+        <rect class="box" x="20" y="290" width="190" height="56" rx="6"/>
+        <text class="t" x="36" y="314">Guest</text><text class="s" x="36" y="333">share link, no account</text>
+        <rect class="ai" x="20" y="384" width="190" height="56" rx="6"/>
+        <text class="t" x="36" y="408">Page frame</text><text class="s" x="36" y="427">inside viewer or guest shell</text>
+
+        <!-- API group -->
+        <rect class="grp" x="280" y="14" width="340" height="346" rx="10"/>
+        <text class="tl ta" x="296" y="38">hanmoto</text><text class="s" x="366" y="38">API service</text>
+        <rect class="box" x="296" y="52" width="150" height="134" rx="6"/>
+        <text class="t" x="310" y="75">Management API</text>
+        <text class="m" x="310" y="94">/v1/…</text>
+        <text class="s" x="310" y="122">publish · history</text>
+        <text class="s" x="310" y="140">roles · shares · labels</text>
+        <text class="s" x="310" y="158">activity · admin</text>
+        <rect class="box" x="296" y="210" width="150" height="56" rx="6"/>
+        <text class="t" x="310" y="234">Viewer shell</text><text class="s" x="310" y="253">requests grants</text>
+        <rect class="box" x="296" y="290" width="150" height="56" rx="6"/>
+        <text class="t" x="310" y="314">Share host</text><text class="m" x="310" y="333">/s/{token}</text>
+
+        <rect class="fill" x="458" y="52" width="146" height="60" rx="6"/>
+        <text class="t" x="472" y="76">Publication</text><text class="s" x="472" y="96">Keiro aggregate</text>
+        <rect class="fill" x="458" y="126" width="146" height="60" rx="6"/>
+        <text class="t" x="472" y="150">Authority gate</text><text class="s" x="472" y="170">Shomei + En</text>
+        <rect class="fill" x="458" y="210" width="146" height="56" rx="6"/>
+        <text class="t" x="472" y="234">Grant signer</text><text class="s" x="472" y="253">Ed25519 · 10 min</text>
+        <rect class="fill" x="458" y="290" width="146" height="56" rx="6"/>
+        <text class="t" x="472" y="314">Share store</text><text class="s" x="472" y="333">token hashes only</text>
+
+        <!-- caller arrows -->
+        <line class="ln" x1="210" y1="78" x2="294" y2="78" marker-end="url(#ah)"/>
+        <text class="lbl" x="252" y="71" text-anchor="middle">bearer</text>
+        <line class="ln" x1="210" y1="158" x2="294" y2="158" marker-end="url(#ah)"/>
+        <text class="lbl" x="252" y="151" text-anchor="middle">bearer, CORS</text>
+        <line class="ln" x1="210" y1="238" x2="294" y2="238" marker-end="url(#ah)"/>
+        <text class="lbl" x="252" y="231" text-anchor="middle">token</text>
+        <line class="ln" x1="210" y1="318" x2="294" y2="318" marker-end="url(#ah)"/>
+        <text class="lbl" x="252" y="311" text-anchor="middle">redeem</text>
+
+        <!-- providers -->
+        <rect class="box" x="700" y="30" width="200" height="56" rx="6"/>
+        <text class="t" x="716" y="54">Shomei</text><text class="s" x="716" y="73">introspect access token</text>
+        <rect class="box" x="700" y="110" width="200" height="56" rx="6"/>
+        <text class="t" x="716" y="134">En</text><text class="s" x="716" y="153">check · lookup · write</text>
+        <rect class="box" x="700" y="190" width="200" height="96" rx="6"/>
+        <text class="t" x="716" y="214">PostgreSQL</text>
+        <text class="s" x="716" y="234">Kiroku event store</text>
+        <text class="s" x="716" y="252">projections · catalog</text>
+        <text class="s" x="716" y="270">receipts · activity</text>
+        <line class="ln" x1="620" y1="58" x2="698" y2="58" marker-end="url(#ah)"/>
+        <text class="lbl" x="659" y="51" text-anchor="middle">verify</text>
+        <line class="ln" x1="620" y1="138" x2="698" y2="138" marker-end="url(#ah)"/>
+        <text class="lbl" x="659" y="131" text-anchor="middle">authorize</text>
+        <line class="ln" x1="620" y1="238" x2="698" y2="238" marker-end="url(#ah)"/>
+        <text class="lbl" x="659" y="231" text-anchor="middle">commit</text>
+
+        <!-- key set -->
+        <rect class="box" x="296" y="394" width="224" height="48" rx="6"/>
+        <text class="t" x="312" y="414">View-grant key set</text><text class="s" x="312" y="432">Ed25519 · platform-rotated</text>
+        <line class="ln" x1="380" y1="394" x2="380" y2="363" marker-end="url(#ah)"/>
+        <text class="lbl" x="372" y="383" text-anchor="end">active key</text>
+        <line class="ln" x1="380" y1="442" x2="380" y2="474" marker-end="url(#ah)"/>
+        <text class="lbl" x="372" y="462" text-anchor="end">public keys</text>
+
+        <!-- gateway -->
+        <rect class="ai" x="296" y="476" width="224" height="98" rx="6"/>
+        <text class="t" x="312" y="499">hanmoto-gateway</text>
+        <text class="s" x="312" y="519">verify grant · no DB, no En</text>
+        <text class="s" x="312" y="537">manifest cache ≤ 30 s</text>
+        <text class="m" x="312" y="558">pub-key.content-domain</text>
+
+        <!-- frame to gateway -->
+        <path class="ln-a" d="M115 440 V524 H294" marker-end="url(#ah-a)"/>
+        <text class="lbl-m" x="205" y="516" text-anchor="middle">GET /~g/{grant}/…</text>
+
+        <!-- bucket -->
+        <rect class="box" x="640" y="476" width="260" height="98" rx="6"/>
+        <text class="t" x="656" y="499">Publication bucket</text>
+        <text class="m" x="656" y="520">blobs/sha256/&lt;hex&gt;</text>
+        <text class="m" x="656" y="538">manifests/&lt;pub&gt;/&lt;rev&gt;.json</text>
+        <text class="m" x="656" y="556">staging/&lt;upload&gt;/…</text>
+        <line class="ln" x1="520" y1="524" x2="638" y2="524" marker-end="url(#ah)"/>
+        <text class="lbl" x="579" y="517" text-anchor="middle">read only</text>
+        <path class="ln" d="M590 360 V454 H770 V474" marker-end="url(#ah)"/>
+        <text class="lbl" x="680" y="447" text-anchor="middle">read · write · sign URLs</text>
+      </svg>
+    </div>
+    <figcaption><b>The standalone deployment.</b> Three provider calls leave the API. The page frame talks only to the gateway, on a per-publication host under a separate content domain, carrying a grant the API signed.</figcaption>
+  </figure>
+
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>Package</th><th>What it holds</th></tr></thead>
+      <tbody>
+        <tr><td><code>hanmoto-core</code></td><td>Domain model: manifests, revisions, grants, key sets, catalog and activity. Storage port with filesystem and GCS adapters.</td></tr>
+        <tr><td><code>hanmoto-api</code></td><td>Servant contract for management, session and administration routes. Generates <code>docs/openapi.json</code>.</td></tr>
+        <tr><td><code>hanmoto-server</code></td><td>API server, Shomei and En adapters, viewer shell, share host, and the separate <code>hanmoto-gateway</code> executable.</td></tr>
+        <tr><td><code>hanmoto-client</code></td><td>Typed Haskell client and the <code>hanmoto</code> CLI that agents call.</td></tr>
+        <tr><td><code>hanmoto-migrations</code></td><td>One composed PostgreSQL migration plan for Keiro, Kiroku and Hanmoto tables.</td></tr>
+        <tr><td><code>hanmoto-workers</code></td><td>Worker registry. The outbox publisher for public events will live here.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ====================================================== REVISIONS -->
+<section id="revisions" aria-labelledby="rev-h">
+  <div class="eyebrow"><span class="k">版木</span>Revisions</div>
+  <h2 id="rev-h">Immutable revisions, a movable current pointer</h2>
+  <div class="prose">
+    <p>A <b>publication</b> (<code>pub_…</code>) is a stable identity with a title, an accountable owner, labels and a lifecycle. Each <b>revision</b> (<code>rev_…</code>, plus a sequence number from 1) is a manifest of files: relative paths, SHA-256 digests, sizes and media types. The canonical manifest's SHA-256 is the revision's content digest. A correction is always a new revision, and rollback moves the pointer without rewriting history.</p>
+  </div>
+  <figure>
+    <div class="plate">
+      <svg class="dg" viewBox="0 0 900 262" role="img" aria-label="Five revisions on a timeline. Current points at revision 4. A pinned guest link and a label point at revision 2. Revision 3 is withdrawn. Revision 5 was published without moving current. A follow-current link follows the current pointer.">
+        <line class="spine" x1="40" y1="130" x2="860" y2="130"/>
+        <!-- revisions -->
+        <rect class="box" x="55" y="102" width="110" height="56" rx="6"/>
+        <text class="t" x="110" y="126" text-anchor="middle">rev 1</text><text class="m" x="110" y="145" text-anchor="middle">sha256:a41c…</text>
+        <rect class="box" x="215" y="102" width="110" height="56" rx="6"/>
+        <text class="t" x="270" y="126" text-anchor="middle">rev 2</text><text class="m" x="270" y="145" text-anchor="middle">sha256:07be…</text>
+        <rect class="dead" x="375" y="102" width="110" height="56" rx="6"/>
+        <text class="t" x="430" y="126" text-anchor="middle" fill-opacity="0.55">rev 3</text><text class="s tb" x="430" y="145" text-anchor="middle">withdrawn</text>
+        <line class="x" x1="388" y1="110" x2="472" y2="150" stroke-opacity="0.5"/>
+        <rect class="ai" x="535" y="102" width="110" height="56" rx="6"/>
+        <text class="t" x="590" y="126" text-anchor="middle">rev 4</text><text class="m" x="590" y="145" text-anchor="middle">sha256:c9d2…</text>
+        <rect class="box" x="695" y="102" width="110" height="56" rx="6"/>
+        <text class="t" x="750" y="126" text-anchor="middle">rev 5</text><text class="m" x="750" y="145" text-anchor="middle">sha256:5e10…</text>
+
+        <!-- current pointer -->
+        <rect class="ai" x="545" y="28" width="90" height="28" rx="14"/>
+        <text class="t ta" x="590" y="47" text-anchor="middle">current</text>
+        <line class="ln-a" x1="590" y1="56" x2="590" y2="99" marker-end="url(#ah-a)"/>
+        <!-- follow current -->
+        <rect class="box" x="690" y="28" width="170" height="28" rx="14"/>
+        <text class="s" x="775" y="46" text-anchor="middle">guest link · follows current</text>
+        <line class="ln" x1="690" y1="42" x2="638" y2="42" marker-end="url(#ah)"/>
+        <!-- pinned link -->
+        <rect class="box" x="195" y="28" width="150" height="28" rx="14"/>
+        <text class="s" x="270" y="46" text-anchor="middle">guest link · pinned</text>
+        <line class="ln" x1="270" y1="56" x2="270" y2="99" marker-end="url(#ah)"/>
+
+        <!-- below -->
+        <rect class="fill" x="180" y="192" width="180" height="28" rx="4"/>
+        <text class="mi" x="270" y="210" text-anchor="middle">label presented-2026-11-20</text>
+        <line class="ln" x1="270" y1="192" x2="270" y2="161" marker-end="url(#ah)"/>
+        <text class="s" x="430" y="186" text-anchor="middle">manifest deleted,</text>
+        <text class="s" x="430" y="202" text-anchor="middle">unshared bytes freed</text>
+        <text class="s" x="750" y="186" text-anchor="middle">published with</text>
+        <text class="m" x="750" y="202" text-anchor="middle">--no-set-current</text>
+        <text class="s" x="590" y="186" text-anchor="middle">what current</text>
+        <text class="s" x="590" y="202" text-anchor="middle">readers see</text>
+        <text class="s" x="110" y="186" text-anchor="middle">still addressable</text>
+        <text class="s" x="110" y="202" text-anchor="middle">by id, sequence, label</text>
+        <text class="m" x="40" y="246">publish --expected-current rev_… fails with actualCurrent when another writer moved first</text>
+      </svg>
+    </div>
+    <figcaption><b>Five revisions of one publication.</b> Withdrawal removes a revision from serving, for example after an agent published a secret. Current can never point to a withdrawn revision. Re-publishing an identical manifest returns the current revision and appends nothing, so rerunning an agent creates no empty revisions.</figcaption>
+  </figure>
+
+  <h3>Publication lifecycle</h3>
+  <figure>
+    <div class="plate narrow">
+      <svg class="dg" viewBox="0 0 930 176" role="img" aria-label="A publication starts as a draft with no current revision, becomes active on first current revision, can be archived and restored, and can be erased from active or archived. Erasure is irreversible.">
+        <rect class="dead" x="20" y="50" width="170" height="60" rx="8"/>
+        <text class="t" x="105" y="75" text-anchor="middle">draft</text><text class="s" x="105" y="95" text-anchor="middle">no current revision</text>
+        <rect class="ai" x="260" y="50" width="170" height="60" rx="8"/>
+        <text class="t" x="345" y="75" text-anchor="middle">active</text><text class="s" x="345" y="95" text-anchor="middle">serves current</text>
+        <rect class="box" x="500" y="50" width="170" height="60" rx="8"/>
+        <text class="t" x="585" y="75" text-anchor="middle">archived</text><text class="s" x="585" y="95" text-anchor="middle">managers only, links stop</text>
+        <rect class="fill" x="740" y="50" width="170" height="60" rx="8" stroke-width="2"/>
+        <text class="t" x="825" y="75" text-anchor="middle">erased</text><text class="s" x="825" y="95" text-anchor="middle">tombstone: id + fact</text>
+
+        <line class="ln" x1="190" y1="80" x2="258" y2="80" marker-end="url(#ah)"/>
+        <text class="lbl" x="224" y="72" text-anchor="middle">publish</text>
+        <line class="ln" x1="430" y1="68" x2="498" y2="68" marker-end="url(#ah)"/>
+        <text class="lbl" x="464" y="61" text-anchor="middle">archive</text>
+        <line class="ln" x1="500" y1="94" x2="432" y2="94" marker-end="url(#ah)"/>
+        <text class="lbl" x="466" y="110" text-anchor="middle">restore</text>
+        <line class="ln" x1="670" y1="80" x2="738" y2="80" marker-end="url(#ah)"/>
+        <text class="lbl" x="704" y="72" text-anchor="middle">erase</text>
+        <path class="ln-b" d="M345 110 V150 H825 V113" marker-end="url(#ah-b)"/>
+        <text class="lbl" x="585" y="154" text-anchor="middle">erase · bytes and descriptive metadata deleted, cannot be undone</text>
+      </svg>
+    </div>
+  </figure>
+</section>
+
+<!-- ====================================================== PUBLISH -->
+<section id="publish" aria-labelledby="pub-h">
+  <div class="eyebrow"><span class="k">摺</span>Publishing</div>
+  <h2 id="pub-h">Two-phase upload, one commit</h2>
+  <div class="prose">
+    <p>Publishing never exposes half a revision. <code>prepare</code> tells the client which bytes the bucket is missing. The client uploads those to <code>staging/</code>. <code>publish</code> verifies each staged file's size and SHA-256, promotes it into <code>blobs/</code>, writes the manifest, and only then commits the event, the projection and the operation receipt in one PostgreSQL transaction.</p>
+  </div>
+  <figure>
+    <div class="plate">
+      <svg class="dg" viewBox="0 0 920 484" role="img" aria-label="Sequence: the CLI prepares a manifest, the API reports missing digests, the CLI uploads to staging, then publishes. The API verifies and promotes blobs, writes the manifest, then commits the RevisionPublished event, projection and receipt in PostgreSQL and returns identities and the viewer URL.">
+        <rect class="box" x="20" y="16" width="140" height="40" rx="6"/><text class="t" x="90" y="41" text-anchor="middle">hanmoto CLI</text>
+        <rect class="ai" x="260" y="16" width="140" height="40" rx="6"/><text class="t" x="330" y="41" text-anchor="middle">API</text>
+        <rect class="box" x="530" y="16" width="140" height="40" rx="6"/><text class="t" x="600" y="41" text-anchor="middle">Bucket</text>
+        <rect class="box" x="760" y="16" width="140" height="40" rx="6"/><text class="t" x="830" y="41" text-anchor="middle">PostgreSQL</text>
+        <line class="life" x1="90" y1="56" x2="90" y2="468"/>
+        <line class="life" x1="330" y1="56" x2="330" y2="468"/>
+        <line class="life" x1="600" y1="56" x2="600" y2="468"/>
+        <line class="life" x1="830" y1="56" x2="830" y2="468"/>
+
+        <line class="ln" x1="90" y1="95" x2="327" y2="95" marker-end="url(#ah)"/>
+        <text class="lbl" x="210" y="88" text-anchor="middle"><tspan font-weight="600">1</tspan>  prepare(manifest)</text>
+        <line class="ln" x1="330" y1="135" x2="597" y2="135" marker-end="url(#ah)"/>
+        <text class="lbl" x="465" y="128" text-anchor="middle">which digests are already held?</text>
+        <line class="ln-r" x1="330" y1="175" x2="93" y2="175" marker-end="url(#ah-r)"/>
+        <text class="lbl" x="210" y="168" text-anchor="middle">missing digests + upload targets</text>
+
+        <line class="ln" x1="90" y1="222" x2="597" y2="222" marker-end="url(#ah)"/>
+        <text class="lbl" x="345" y="215" text-anchor="middle"><tspan font-weight="600">2</tspan>  PUT staging/… with a V4 signed URL, or streamed through the API</text>
+
+        <line class="ln" x1="90" y1="270" x2="327" y2="270" marker-end="url(#ah)"/>
+        <text class="lbl" x="210" y="263" text-anchor="middle"><tspan font-weight="600">3</tspan>  publish(opKey, expectedCurrent)</text>
+        <line class="ln" x1="330" y1="310" x2="597" y2="310" marker-end="url(#ah)"/>
+        <text class="lbl" x="465" y="303" text-anchor="middle">verify size + SHA-256, promote to blobs/</text>
+        <line class="ln" x1="330" y1="350" x2="597" y2="350" marker-end="url(#ah)"/>
+        <text class="lbl" x="465" y="343" text-anchor="middle">write manifests/&lt;pub&gt;/&lt;rev&gt;.json</text>
+        <line class="ln-a" x1="330" y1="396" x2="826" y2="396" marker-end="url(#ah-a)"/>
+        <text class="lbl-a" x="580" y="389" text-anchor="middle">append RevisionPublished + projection + receipt, one transaction</text>
+        <line class="ln-r" x1="330" y1="442" x2="93" y2="442" marker-end="url(#ah-r)"/>
+        <text class="lbl" x="210" y="435" text-anchor="middle">pub · rev · seq · digest · viewer URL</text>
+      </svg>
+    </div>
+    <figcaption><b>A failure at any step before the commit leaves no event, no visible manifest and no revision.</b> The bucket's lifecycle rule deletes abandoned <code>staging/</code> uploads. Unreferenced blobs are collected by a sweep against the event-sourced reference set, never inline by a publish.</figcaption>
+  </figure>
+
+<pre><span class="c"># publish a directory with index.html, then stage a draft against the revision you expect</span>
+result=$(hanmoto publish ./report --title "Queue migration design")
+hanmoto publish ./report --publication "$pub" --expected-current "$rev" \
+  --no-set-current --message "Explain the rollback thresholds"
+hanmoto current set "$draft" --publication "$pub" --expected-current "$rev"
+hanmoto revisions --publication "$pub"</pre>
+</section>
+
+<!-- ====================================================== SERVING -->
+<section id="serving" aria-labelledby="srv-h">
+  <div class="eyebrow"><span class="k">刷</span>Isolated serving</div>
+  <h2 id="srv-h">Published HTML is untrusted active content</h2>
+  <div class="prose">
+    <p>An agent may have written any script into a page. Serving is arranged so that a page cannot reach an application session, another publication's storage, or the Hanmoto API with the viewer's authority. Each publication gets its own browser origin on a separate registrable domain. The view grant travels in the URL path, so relative links to the page's own assets carry it without cookies and without rewriting the authored HTML.</p>
+  </div>
+  <figure>
+    <div class="plate">
+      <svg class="dg" viewBox="0 0 920 402" role="img" aria-label="The viewer or share host on the application domain embeds a sandboxed iframe. The iframe loads from a per-publication content origin on a separate domain using a grant in the path. The content origin sends strict security headers. An expiry signal returns to the shell by postMessage. Page script never receives application or Shomei cookies.">
+        <rect class="grp-n" x="20" y="24" width="380" height="290" rx="10"/>
+        <text class="t" x="40" y="50">Viewer or share host</text>
+        <text class="m" x="40" y="68">hanmoto.example.org</text>
+        <rect class="fill" x="40" y="84" width="340" height="40" rx="6"/>
+        <text class="s" x="56" y="109">title · revision 4 · current · open full screen</text>
+        <rect class="ai" x="40" y="138" width="340" height="158" rx="6"/>
+        <text class="t" x="56" y="162">iframe</text>
+        <text class="mi" x="56" y="183">sandbox="allow-scripts"</text>
+        <text class="s" x="56" y="204">no same-origin, forms or top navigation</text>
+        <text class="s" x="56" y="224">frame restricted to the exact content origin</text>
+        <text class="s" x="56" y="244">relative assets inherit the grant</text>
+        <text class="s" x="56" y="264">shell keeps the reader's token in memory</text>
+
+        <rect class="grp" x="520" y="24" width="380" height="290" rx="10"/>
+        <text class="t" x="540" y="50">Content origin</text>
+        <text class="m ta" x="540" y="68">pub-&lt;key&gt;.content.example</text>
+        <text class="s" x="540" y="88">separate registrable domain, one host per publication</text>
+        <text class="mi" x="540" y="118">Content-Security-Policy</text>
+        <text class="m" x="552" y="136">frame-ancestors &lt;shell origins&gt;</text>
+        <text class="m" x="552" y="154">form-action 'none'; base-uri 'self'</text>
+        <text class="mi" x="540" y="178">Cross-Origin-Opener-Policy: same-origin</text>
+        <text class="mi" x="540" y="198">Cross-Origin-Resource-Policy: same-site</text>
+        <text class="mi" x="540" y="218">Referrer-Policy: no-referrer</text>
+        <text class="mi" x="540" y="238">X-Content-Type-Options: nosniff</text>
+        <text class="mi" x="540" y="258">Permissions-Policy: camera=(), …</text>
+        <text class="mi" x="540" y="278">Cache-Control: private, immutable</text>
+
+        <line class="ln-a" x1="380" y1="190" x2="518" y2="190" marker-end="url(#ah-a)"/>
+        <text class="lbl-m" x="450" y="182" text-anchor="middle">/~g/{grant}/path</text>
+        <line class="ln-r" x1="520" y1="250" x2="383" y2="250" marker-end="url(#ah-r)"/>
+        <text class="lbl" x="450" y="243" text-anchor="middle">expiry signal</text>
+        <text class="lbl" x="450" y="266" text-anchor="middle">→ reauthorize</text>
+
+        <rect class="box" x="20" y="340" width="360" height="48" rx="6"/>
+        <text class="t" x="36" y="360">Application and Shomei cookies</text>
+        <text class="s" x="36" y="378">never sent to the content domain</text>
+        <path class="ln-b" d="M600 314 V364 H384" marker-end="url(#ah-b)"/>
+        <text class="lbl" x="560" y="356" text-anchor="middle">page script</text>
+        <line class="x" x1="462" y1="356" x2="478" y2="372"/><line class="x" x1="478" y1="356" x2="462" y2="372"/>
+      </svg>
+    </div>
+    <figcaption><b>Isolation does not depend on the frame.</b> "Open full screen" navigates to the content origin directly and the same headers and origin boundary still apply. A grant binds one publication, one concrete revision, a subject, the exact HTTPS content origin, an expiry and a key ID. The default lifetime is ten minutes, so revocation reaches open pages within one grant lifetime.</figcaption>
+  </figure>
+
+  <div class="cols">
+    <div class="card"><h4>What the gateway does per request</h4><p>Verifies the grant signature against the active and previous keys, checks expiry and host, resolves the revision's manifest (cached for at most 30 seconds), and streams only files the manifest declares. It never lists the bucket.</p></div>
+    <div class="card"><h4>Why the grant is in the path</h4><p>No cookies reach the content domain and the authored HTML stays byte-for-byte as published. <code>no-referrer</code> keeps the grant from leaking to third parties, and access logs redact it.</p></div>
+  </div>
+</section>
+
+<!-- ====================================================== SHARING -->
+<section id="sharing" aria-labelledby="sh-h">
+  <div class="eyebrow"><span class="k">配</span>Guest links</div>
+  <h2 id="sh-h">Revocable links for readers with no account</h2>
+  <div class="prose">
+    <p>A manager creates a link pinned to one revision (the default) or explicitly following current. The token is 256 random bits, shown once. Hanmoto stores only its SHA-256 hash. Expiry is required: 7 days by default and 90 days at most. Reusing <code>--operation-key</code> recovers the share ID when the original response was lost, so a link can always be revoked.</p>
+  </div>
+  <figure>
+    <div class="plate">
+      <svg class="dg" viewBox="0 0 980 236" role="img" aria-label="A guest opens a share URL. Hanmoto hashes the token, checks the link, publication, revision and En redeem permission, then mints a grant whose subject is the share link and renders the guest shell. Any failed check returns the same answer as an unknown token.">
+        <rect class="box" x="20" y="40" width="140" height="110" rx="6"/>
+        <text class="t" x="36" y="88">Guest opens</text><text class="m" x="36" y="108">/s/&lt;token&gt;</text>
+        <rect class="box" x="196" y="40" width="150" height="110" rx="6"/>
+        <text class="t" x="212" y="88">Hash token</text><text class="s" x="212" y="108">SHA-256 → share link</text>
+        <rect class="box" x="382" y="40" width="220" height="110" rx="6"/>
+        <text class="t" x="398" y="64">Checks</text>
+        <text class="s" x="398" y="86">link active and unexpired</text>
+        <text class="s" x="398" y="104">publication active</text>
+        <text class="s" x="398" y="122">revision not withdrawn</text>
+        <text class="s" x="398" y="140">En: share_link can_redeem</text>
+        <rect class="ai" x="638" y="40" width="150" height="110" rx="6"/>
+        <text class="t" x="654" y="88">Mint grant</text><text class="s" x="654" y="108">subject = share link</text>
+        <rect class="box" x="824" y="40" width="140" height="110" rx="6"/>
+        <text class="t" x="840" y="88">Guest shell</text><text class="s" x="840" y="108">one publication,</text><text class="s" x="840" y="124">no list, no history</text>
+
+        <line class="ln" x1="160" y1="95" x2="194" y2="95" marker-end="url(#ah)"/>
+        <line class="ln" x1="346" y1="95" x2="380" y2="95" marker-end="url(#ah)"/>
+        <line class="ln-a" x1="602" y1="95" x2="636" y2="95" marker-end="url(#ah-a)"/>
+        <line class="ln" x1="788" y1="95" x2="822" y2="95" marker-end="url(#ah)"/>
+
+        <path class="ln-b" d="M492 150 V200 H636" marker-end="url(#ah-b)"/>
+        <text class="lbl" x="500" y="176">any check fails</text>
+        <rect class="fill" x="638" y="182" width="326" height="36" rx="6"/>
+        <text class="s" x="654" y="205">unknown, revoked and expired tokens look the same</text>
+      </svg>
+    </div>
+    <figcaption><b>Revocation stops new visits immediately.</b> A page already open keeps its grant until it expires. Archiving, erasing or withdrawing has the same effect on every link to the affected content. Token lookups are rate-limited per client.</figcaption>
+  </figure>
+<pre>hanmoto share create --publication PUB --external             <span class="c"># pinned to current revision, 7 days</span>
+hanmoto share create --publication PUB --external --follow-current --expires-in 2592000
+hanmoto share revoke --publication PUB SHARE</pre>
+</section>
+
+<!-- ====================================================== AUTHORIZATION -->
+<section id="access" aria-labelledby="acc-h">
+  <div class="eyebrow"><span class="k">印</span>Authorization</div>
+  <h2 id="acc-h">Every decision goes to En</h2>
+  <div class="prose">
+    <p>Hanmoto loads <code>config/publication.en</code> into its En instance and asks En before every action. Detail reads use <code>check</code>. Listings intersect En <code>lookup</code> with the PostgreSQL catalog, so a page never reveals a publication the caller cannot see, nor how many are hidden. Teams can hold roles. A publishing agent needs one <code>responsible_person</code>.</p>
+  </div>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>Relation</th><th>view</th><th>history</th><th>publish</th><th>manage</th><th>share</th><th>erase</th><th>redeem</th></tr></thead>
+      <tbody>
+        <tr><td><code>owner</code></td><td class="c yes">●</td><td class="c yes">●</td><td class="c yes">●</td><td class="c yes">●</td><td class="c yes">●</td><td class="c yes">●</td><td class="c no">·</td></tr>
+        <tr><td><code>manager</code></td><td class="c yes">●</td><td class="c yes">●</td><td class="c yes">●</td><td class="c yes">●</td><td class="c yes">●</td><td class="c no">·</td><td class="c no">·</td></tr>
+        <tr><td><code>editor</code></td><td class="c yes">●</td><td class="c yes">●</td><td class="c yes">●</td><td class="c no">·</td><td class="c no">·</td><td class="c no">·</td><td class="c no">·</td></tr>
+        <tr><td><code>commenter</code>, <code>viewer</code></td><td class="c yes">●</td><td class="c no">·</td><td class="c no">·</td><td class="c no">·</td><td class="c no">·</td><td class="c no">·</td><td class="c no">·</td></tr>
+        <tr><td><code>guest</code> (share link)</td><td class="c no">·</td><td class="c no">·</td><td class="c no">·</td><td class="c no">·</td><td class="c no">·</td><td class="c no">·</td><td class="c yes">●</td></tr>
+        <tr class="inherit"><td><code>administrator</code> via <code>policy</code></td><td class="c inh">◐</td><td class="c inh">◐</td><td class="c no">·</td><td class="c inh">◐</td><td class="c inh">◐</td><td class="c inh">◐</td><td class="c no">·</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="prose">
+    <p>◐ marks inherited authority. Each publication links to <code>publication_policy:hanmoto</code>, and <code>can_view = direct_view | policy-&gt;can_administer</code>. Publishing and guest redemption are never inherited. Calls that rely on inherited authority, including content grants, are marked administrative in the activity feed. <code>can_share_external</code> is not implied by <code>viewer</code>.</p>
+  </div>
+</section>
+
+<!-- ====================================================== MODES -->
+<section id="modes" aria-labelledby="modes-h">
+  <div class="eyebrow"><span class="k">連</span>Standalone and Kikan</div>
+  <h2 id="modes-h">Hanmoto runs alone. Kikan adds edges, not a different service.</h2>
+  <div class="prose">
+    <p>The standalone deployment is complete on its own: people and agents publish with Shomei tokens, a private En instance holds the publication schema, and Hanmoto serves its own viewer and guest flows. The Kikan integration keeps that core and connects it to the platform: a front door that forwards identity, Kikan-En, Meibo principals, Mori references, Danwa discussions, and activity feeds.</p>
+  </div>
+  <figure>
+    <div class="plate">
+      <svg class="dg" viewBox="0 0 1000 540" role="img" aria-label="Hanmoto core in the center. Solid edges are the standalone deployment: people and agents with Shomei tokens, guests with share links, Shomei introspection and En checks. Dashed ochre edges are added by Kikan: the Kikan front door forwarding identity and an En proof, the Kikan member viewer, Meibo principals, Mori associations, Danwa passages and hanmoto.v1 events to Kawa and Kizashi. Nagare provisions infrastructure for both.">
+        <!-- core -->
+        <rect class="ai" x="390" y="196" width="220" height="134" rx="10"/>
+        <text class="tl ta" x="500" y="226" text-anchor="middle">Hanmoto</text>
+        <text class="s" x="500" y="250" text-anchor="middle">management API</text>
+        <text class="s" x="500" y="268" text-anchor="middle">viewer · share host</text>
+        <text class="s" x="500" y="286" text-anchor="middle">gateway · bucket</text>
+        <text class="s" x="500" y="304" text-anchor="middle">event store</text>
+
+        <!-- top providers -->
+        <rect class="box" x="300" y="40" width="170" height="56" rx="6"/>
+        <text class="t" x="316" y="64">Shomei</text><text class="s" x="316" y="83">people + agent tokens</text>
+        <rect class="box" x="530" y="40" width="170" height="56" rx="6"/>
+        <text class="t" x="546" y="64">En</text><text class="s" x="546" y="83">private or Kikan-En</text>
+        <line class="ln" x1="420" y1="196" x2="420" y2="99" marker-end="url(#ah)"/>
+        <text class="lbl" x="428" y="150">introspect</text>
+        <line class="ln" x1="580" y1="196" x2="580" y2="99" marker-end="url(#ah)"/>
+        <text class="lbl" x="588" y="150">check · lookup</text>
+
+        <!-- left -->
+        <rect class="box" x="40" y="196" width="200" height="56" rx="6"/>
+        <text class="t" x="56" y="220">Person or agent</text><text class="s" x="56" y="239">CLI, UI, Hanmoto viewer</text>
+        <line class="ln" x1="240" y1="224" x2="388" y2="224" marker-end="url(#ah)"/>
+        <text class="lbl" x="314" y="217" text-anchor="middle">Shomei bearer</text>
+
+        <rect class="pend" x="40" y="276" width="200" height="56" rx="6"/>
+        <text class="t" x="56" y="300">Kikan front door</text><text class="s" x="56" y="319">GraphQL, for members</text>
+        <line class="ln-o" x1="240" y1="304" x2="388" y2="304" marker-end="url(#ah-o)"/>
+        <text class="lbl-o" x="314" y="297" text-anchor="middle">identity + En proof</text>
+
+        <rect class="box" x="40" y="400" width="200" height="56" rx="6"/>
+        <text class="t" x="56" y="424">Guest</text><text class="s" x="56" y="443">revocable share link</text>
+        <path class="ln" d="M240 428 H440 V333" marker-end="url(#ah)"/>
+        <text class="lbl-m" x="314" y="421" text-anchor="middle">/s/{token}</text>
+
+        <!-- bottom member viewer -->
+        <rect class="pend" x="520" y="400" width="200" height="56" rx="6"/>
+        <text class="t" x="536" y="424">Kikan member viewer</text><text class="s" x="536" y="443">pages inside Kikan</text>
+        <line class="ln-o" x1="580" y1="400" x2="580" y2="333" marker-end="url(#ah-o)"/>
+        <text class="lbl-o" x="588" y="372">grant request</text>
+
+        <!-- right column -->
+        <rect class="pend" x="760" y="126" width="200" height="54" rx="6"/>
+        <text class="t" x="776" y="149">Meibo</text><text class="s" x="776" y="167">principals · teams · owners</text>
+        <rect class="pend" x="760" y="196" width="200" height="54" rx="6"/>
+        <text class="t" x="776" y="219">Mori</text><text class="s" x="776" y="237">associations · URIs</text>
+        <rect class="pend" x="760" y="266" width="200" height="54" rx="6"/>
+        <text class="t" x="776" y="289">Danwa</text><text class="s" x="776" y="307">threads on passages</text>
+        <rect class="pend" x="760" y="336" width="200" height="54" rx="6"/>
+        <text class="t" x="776" y="359">Kawa · Kizashi</text><text class="s" x="776" y="377">activity · notifications</text>
+
+        <path class="ln-o" d="M610 212 H685 V153 H757" marker-end="url(#ah-o)"/>
+        <text class="lbl-o" x="721" y="146" text-anchor="middle">owner</text>
+        <path class="ln-o" d="M610 240 H685 V223 H757" marker-end="url(#ah-o)"/>
+        <text class="lbl-o" x="721" y="216" text-anchor="middle">aliases</text>
+        <path class="ln-o" d="M610 278 H685 V293 H757" marker-end="url(#ah-o)"/>
+        <text class="lbl-o" x="721" y="286" text-anchor="middle">passages</text>
+        <path class="ln-o" d="M610 312 H685 V363 H757" marker-end="url(#ah-o)"/>
+        <text class="lbl-o" x="721" y="356" text-anchor="middle">hanmoto.v1</text>
+
+        <!-- nagare band -->
+        <rect class="band" x="20" y="482" width="960" height="44" rx="6"/>
+        <text class="t" x="40" y="509">Nagare</text>
+        <text class="s" x="110" y="509">bucket · workload identities · rotating key set · content domain + TLS · app database · workloads</text>
+      </svg>
+    </div>
+    <figcaption><b>Solid edges ship today; dashed ochre edges are the Kikan integration.</b> In both modes Nagare provisions the infrastructure. Removing every dashed edge leaves a working publication service.</figcaption>
+  </figure>
+
+  <div class="cols">
+    <div class="card">
+      <h4>Standalone <span class="pill ship">shipped</span></h4>
+      <ul>
+        <li>Shomei verifies person, machine and delegated sessions; agent sessions need the configured scope.</li>
+        <li>A private En instance runs <code>config/publication.en</code>. People are <code>person</code>, agents are <code>agent:user_…</code>.</li>
+        <li>The creating principal becomes owner. A revision records the acting agent and session.</li>
+        <li>Hanmoto's own viewer, guest share host and content gateway.</li>
+        <li>Browser UIs on allowed origins can manage publications through CORS.</li>
+      </ul>
+    </div>
+    <div class="card pend">
+      <h4>Kikan-integrated <span class="pill pend">waiting on owners</span></h4>
+      <ul>
+        <li>The Kikan GraphQL front door forwards Shomei identity with a scoped En proof.</li>
+        <li>Kikan-En adopts the publication relationships.</li>
+        <li>Meibo maps the agent to its accountable owner, who becomes <code>owner</code>; the agent becomes <code>editor</code>.</li>
+        <li>The Kikan member viewer shows pages inside Kikan.</li>
+        <li>Mori URIs, Danwa discussions, Kawa activity and Kizashi notifications.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ====================================================== MORI -->
+<section id="mori" aria-labelledby="mori-h">
+  <div class="eyebrow"><span class="k">森</span>Mori integration</div>
+  <h2 id="mori-h">Portable references, never a dependency</h2>
+  <div class="prose">
+    <p>A publication may be associated with one Mori project and a slug unique within that project. Hanmoto normalizes project aliases through Mori before storing the canonical identity. Associated publications then get Mori URIs through a new <code>publications</code> artifact kind. Publishing, revisions, roles and sharing never need Mori to be reachable.</p>
+  </div>
+<pre>mori://&lt;ns&gt;/&lt;project&gt;/publications/&lt;slug&gt;                  <span class="c"># the publication, current revision</span>
+mori://&lt;ns&gt;/&lt;project&gt;/publications/&lt;slug&gt;/revisions/&lt;n&gt;    <span class="c"># one revision</span>
+mori://shinzui/kikan/publications/cross-team-initiatives/revisions/3</pre>
+  <figure>
+    <div class="plate">
+      <svg class="dg" viewBox="0 0 960 282" role="img" aria-label="Write path: hanmoto publish with project and slug publishes the revision first, then associates it, asking Mori to normalize the alias to a canonical project. Hanmoto feeds associations to the Mori resolver. Read path: a reader resolves a Mori URI through the resolver, receives a Hanmoto reference and viewer URL, and the viewer still asks En before showing anything.">
+        <text class="s" x="20" y="24">WRITE</text>
+        <rect class="box" x="20" y="36" width="200" height="64" rx="6"/>
+        <text class="t" x="36" y="62">hanmoto publish</text><text class="m" x="36" y="82">--project --slug</text>
+        <rect class="ai" x="280" y="36" width="200" height="64" rx="6"/>
+        <text class="t" x="296" y="62">Publish revision</text><text class="s" x="296" y="82">never waits on Mori</text>
+        <rect class="pend" x="540" y="36" width="200" height="64" rx="6"/>
+        <text class="t" x="556" y="62">Associate</text><text class="s" x="556" y="82">unique slug per project</text>
+        <rect class="pend" x="800" y="36" width="140" height="64" rx="6"/>
+        <text class="t" x="816" y="62">Mori</text><text class="s" x="816" y="82">alias registry</text>
+        <line class="ln" x1="220" y1="68" x2="278" y2="68" marker-end="url(#ah)"/>
+        <line class="ln-o" x1="480" y1="68" x2="538" y2="68" marker-end="url(#ah-o)"/>
+        <text class="lbl-o" x="509" y="61" text-anchor="middle">then</text>
+        <line class="ln-o" x1="740" y1="58" x2="798" y2="58" marker-end="url(#ah-o)"/>
+        <text class="lbl-o" x="769" y="50" text-anchor="middle">alias</text>
+        <line class="ln-o" x1="800" y1="80" x2="742" y2="80" marker-end="url(#ah-o)"/>
+        <text class="lbl-o" x="771" y="96" text-anchor="middle">canonical</text>
+
+        <path class="ln-o" d="M640 100 V146 H380 V188" marker-end="url(#ah-o)"/>
+        <text class="lbl-o" x="510" y="140" text-anchor="middle">events or list API</text>
+
+        <text class="s" x="20" y="180">READ</text>
+        <rect class="box" x="20" y="192" width="200" height="64" rx="6"/>
+        <text class="t" x="36" y="218">Reader or agent</text><text class="m" x="36" y="238">…/publications/&lt;slug&gt;</text>
+        <rect class="pend" x="280" y="192" width="200" height="64" rx="6"/>
+        <text class="t" x="296" y="218">Mori resolver</text><text class="s" x="296" y="238">Hanmoto ref + viewer URL</text>
+        <rect class="box" x="540" y="192" width="200" height="64" rx="6"/>
+        <text class="t" x="556" y="218">Hanmoto viewer</text><text class="s" x="556" y="238">requests a grant</text>
+        <rect class="ai" x="800" y="192" width="140" height="64" rx="6"/>
+        <text class="t" x="816" y="218">En check</text><text class="s" x="816" y="238">decides viewing</text>
+        <line class="ln-o" x1="220" y1="224" x2="278" y2="224" marker-end="url(#ah-o)"/>
+        <text class="lbl-o" x="249" y="217" text-anchor="middle">resolve</text>
+        <line class="ln" x1="480" y1="224" x2="538" y2="224" marker-end="url(#ah)"/>
+        <text class="lbl" x="509" y="217" text-anchor="middle">open</text>
+        <line class="ln" x1="740" y1="224" x2="798" y2="224" marker-end="url(#ah)"/>
+        <text class="lbl" x="769" y="217" text-anchor="middle">can_view</text>
+      </svg>
+    </div>
+    <figcaption><b>Resolving a Mori URI returns where a publication lives, not permission to see it.</b> Mori owns the grammar, resolution and CLI output; Hanmoto supplies the facts. Unassociated publications are referenced by their opaque <code>pub_…</code> TypeIDs, and no new reference scheme is introduced without Kikan's approval.</figcaption>
+  </figure>
+  <div class="cols">
+    <div class="card"><h4>When Mori is down</h4><p>A publish with <code>--project</code> still succeeds and returns its result. The association reports a failure explicitly and can be retried on its own. Mori unavailability never produces a blank page or a silent fallback.</p></div>
+    <div class="card"><h4>Who may associate</h4><p>Associating requires authority over the publication and authority to publish into that project. Two aliases of one project converge on one canonical identity; a colliding slug is refused.</p></div>
+    <div class="card"><h4>Source provenance</h4><p>A revision can record where its content came from: a repository's Mori identity, path and commit, or a plan's Mori URI. A CLI can republish a file committed under <code>docs/artifacts/</code>, like this page. Hanmoto never fetches from repositories.</p></div>
+  </div>
+</section>
+
+<!-- ====================================================== DISCUSSION -->
+<section id="discussion" aria-labelledby="dis-h">
+  <div class="eyebrow"><span class="k">談</span>Discussion</div>
+  <h2 id="dis-h">Passages that survive new revisions</h2>
+  <div class="prose">
+    <p>Hanmoto prepares publications for Danwa threads under Kikan's inline-document-conversations contract. At publish time it extracts canonical text from the entry document: text nodes in document order, excluding <code>script</code>, <code>style</code>, <code>template</code> and hidden subtrees. Selectors use <code>hanmoto-canonical-text/1</code> with half-open Unicode scalar offsets. A small Hanmoto-served bridge inside the page captures selections, because the content origin is cross-origin to the shell.</p>
+  </div>
+  <figure>
+    <div class="plate">
+      <svg class="dg" viewBox="0 0 960 130" role="img" aria-label="The selection bridge inside the page frame sends a selection by postMessage to the viewer shell, which checks the frame and origin, then asks Hanmoto to validate the passage. Hanmoto returns the original snapshot for a Danwa thread.">
+        <rect class="ai" x="20" y="30" width="200" height="70" rx="6"/>
+        <text class="t" x="36" y="56">Page frame</text><text class="m" x="36" y="76">selection.js bridge</text>
+        <rect class="box" x="280" y="30" width="200" height="70" rx="6"/>
+        <text class="t" x="296" y="56">Viewer shell</text><text class="s" x="296" y="76">checks frame + origin</text>
+        <rect class="box" x="540" y="30" width="200" height="70" rx="6"/>
+        <text class="t" x="556" y="56">Hanmoto</text><text class="m" x="556" y="76">validate-passage</text>
+        <rect class="pend" x="800" y="30" width="140" height="70" rx="6"/>
+        <text class="t" x="816" y="56">Danwa</text><text class="s" x="816" y="76">thread on revision</text>
+        <line class="ln" x1="220" y1="65" x2="278" y2="65" marker-end="url(#ah)"/>
+        <text class="lbl" x="249" y="58" text-anchor="middle">postMessage</text>
+        <line class="ln" x1="480" y1="65" x2="538" y2="65" marker-end="url(#ah)"/>
+        <text class="lbl" x="509" y="58" text-anchor="middle">quote</text>
+        <line class="ln-o" x1="740" y1="65" x2="798" y2="65" marker-end="url(#ah-o)"/>
+        <text class="lbl-o" x="769" y="58" text-anchor="middle">snapshot</text>
+      </svg>
+    </div>
+    <figcaption><b>The bridge changes the served bytes, not the revision's content digest.</b> The bridge maps DOM UTF-16 positions to scalar coordinates. The shell discards messages from a replaced frame.</figcaption>
+  </figure>
+  <h3>Resolving a saved passage on the current revision</h3>
+  <div class="outcomes">
+    <div class="outcome"><code>unchanged</code><p>The quote sits at the same range in the current revision.</p></div>
+    <div class="outcome"><code>relocated</code><p>Found once at a new range, with the original snapshot preserved.</p></div>
+    <div class="outcome"><code>ambiguous</code><p>Several candidate ranges match; Hanmoto returns them without choosing one.</p></div>
+    <div class="outcome"><code>orphaned</code><p>The passage is gone from current. The pinned revision still shows it.</p></div>
+  </div>
+  <div class="prose">
+    <p><span class="pill ship">fixture-verified</span> The descriptor, validate and resolve routes pass against real PostgreSQL with a trusted association fixture. The packaged standalone API answers <code>reference_unavailable</code> for these routes until the Mori association lookup is connected. Guests have no identity and cannot comment.</p>
+  </div>
+</section>
+
+<!-- ====================================================== EVENTS -->
+<section id="events" aria-labelledby="ev-h">
+  <div class="eyebrow"><span class="k">知</span>Events and activity</div>
+  <h2 id="ev-h">Publication facts for the rest of the platform</h2>
+  <div class="prose">
+    <p>Internally, every revision command, share change and role change already lands in one erasable activity projection that managers page through <code>/activity</code>. The public <code>hanmoto.v1</code> family will carry those facts to other services through an outbox worker in <code>hanmoto-workers</code>, preserving per-publication order and stable event IDs for consumer deduplication.</p>
+  </div>
+  <div class="events" aria-label="hanmoto.v1 events">
+    <code>PublicationCreated</code><code>PublicationRetitled</code><code>PublicationProjectAssociated</code><code>PublicationProjectDissociated</code><code>RevisionPublished</code><code>CurrentRevisionChanged</code><code>RevisionLabelled</code><code>RevisionWithdrawn</code><code>ShareLinkCreated</code><code>ShareLinkRevoked</code><code>PublicationArchived</code><code>PublicationRestored</code><code>PublicationErased</code>
+  </div>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>Consumer</th><th>Receives</th><th>Status</th></tr></thead>
+      <tbody>
+        <tr><td><code>mori://shinzui/kawa</code></td><td>Authorized activity for publishes, current changes, shares and withdrawals</td><td><span class="pill pend">planned</span></td></tr>
+        <tr><td><code>mori://shinzui/kizashi</code></td><td>"Shared with you" and new-current notifications for followers</td><td><span class="pill pend">planned</span></td></tr>
+        <tr><td><code>mori://shinzui/mori</code></td><td>Associations, so the resolver can answer publication URIs</td><td><span class="pill pend">planned</span></td></tr>
+        <tr><td><code>mori://shinzui/kehai</code>, <code>mori://shinzui/kansoku</code></td><td>Optional presence and bounded view summaries. A view grant is not a page view.</td><td><span class="pill pend">optional</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="prose"><p>Payloads carry identities, titles and revision facts. They never carry content bytes, canonical text, grants or guest tokens. Erasure removes the title and description from read models; the tombstone keeps the identity, the actor and the time.</p></div>
+</section>
+
+<!-- ====================================================== NAGARE -->
+<section id="deploy" aria-labelledby="dep-h">
+  <div class="eyebrow"><span class="k">流</span>Deployment on Nagare</div>
+  <h2 id="dep-h">Three workloads on one image</h2>
+  <div class="prose">
+    <p>The declarations in <code>nagare/</code> describe the bucket, the key set, the app database and the application to <code>mori://shinzui/nagare</code>. Hanmoto reads the platform's bindings under the names Nagare gives them. Neither workload holds a service-account key; each exchanges its own workload identity token for Google credentials.</p>
+  </div>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>Workload</th><th>Kind</th><th>Bucket</th><th>Key set</th><th>Database</th></tr></thead>
+      <tbody>
+        <tr><td><code>hanmoto</code></td><td>web Service</td><td>read, write, sign upload URLs</td><td>signs</td><td>runtime user</td></tr>
+        <tr><td><code>hanmoto-gateway</code></td><td>Worker with a content route</td><td>read only</td><td>verifies</td><td>none</td></tr>
+        <tr><td><code>hanmoto-migrate</code></td><td>release hook</td><td>none</td><td>none</td><td>migration user</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="cols">
+    <div class="card"><h4>Keys rotate without restarts</h4><p>The platform generates and rotates the Ed25519 key set. The API signs with the key whose status is active, the gateway accepts every published key, and both reread the set every 30 seconds. In a rotation test under traffic, 104 consecutive grant-and-load requests succeeded across the switch.</p></div>
+    <div class="card"><h4>Deployed 2026-11-26</h4><p>Hanmoto runs on a Nagare intranet context. An agent published two revisions through V4 signed uploads, the gateway identity was refused writes, and the bucket held nothing under <code>staging/</code> afterwards.</p></div>
+  </div>
+</section>
+
+<!-- ====================================================== STATUS -->
+<section id="status" aria-labelledby="st-h">
+  <div class="eyebrow"><span class="k">目録</span>Status</div>
+  <h2 id="st-h">Capability catalog</h2>
+  <div class="prose"><p>Every capability below is shipped with experimental stability and links to acceptance evidence in <code>docs/capabilities/</code>.</p></div>
+  <div class="caps">
+    <div class="cap"><div class="id"><span>CAP-1</span><span class="pill ship">shipped</span></div><h4>Publish versioned HTML</h4></div>
+    <div class="cap"><div class="id"><span>CAP-2</span><span class="pill ship">shipped</span></div><h4>Authorize standalone publication management</h4></div>
+    <div class="cap"><div class="id"><span>CAP-3</span><span class="pill ship">shipped</span></div><h4>Serve isolated publication revisions</h4></div>
+    <div class="cap"><div class="id"><span>CAP-4</span><span class="pill ship">shipped</span></div><h4>Share revisions with guests</h4></div>
+    <div class="cap"><div class="id"><span>CAP-5</span><span class="pill ship">fixture</span></div><h4>Validate and resolve publication passages</h4></div>
+    <div class="cap"><div class="id"><span>CAP-6</span><span class="pill ship">shipped</span></div><h4>Manage publications from an interface</h4></div>
+    <div class="cap"><div class="id"><span>CAP-7</span><span class="pill ship">shipped</span></div><h4>Administer publications</h4></div>
+  </div>
+
+  <h3>Waiting on other owners</h3>
+  <ul class="waits">
+    <li><b>Mori publication URIs</b><code>mori://shinzui/mori/okf/improvement-requests/concepts/IR-74</code></li>
+    <li><b>Kikan-En relationships and forwarded proof</b><code>mori://shinzui/kikan-en/okf/improvement-requests/concepts/IR-6</code></li>
+    <li><b>Meibo accountable-owner lookup</b><code>mori://shinzui/meibo/okf/improvement-requests/concepts/IR-3</code></li>
+    <li><b>Kikan member viewer</b><code>mori://shinzui/kikan/okf/improvement-requests/concepts/IR-18</code></li>
+    <li><b>Inline discussions with Danwa</b><code>mori://shinzui/kikan/plans/52-prove-inline-discussions-on-project-associated-hanmoto-publications</code></li>
+    <li><b>Association and hanmoto.v1 events</b><code>mori://shinzui/hanmoto/plans/6-associate-mori-projects-and-deliver-publication-events</code></li>
+  </ul>
+  <div class="prose"><p>Portfolio acceptance is tracked by <code>mori://shinzui/kikan/okf/use-cases/concepts/UC-42</code> (publish and revise an agent-authored explainer) and <code>mori://shinzui/kikan/okf/use-cases/concepts/UC-43</code> (share a publication with a guest through a revocable link).</p></div>
+
+  <h3>What Hanmoto does not own</h3>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>Concern</th><th>Owner</th></tr></thead>
+      <tbody>
+        <tr><td>Authentication, sessions, machine and delegation tokens</td><td><code>mori://shinzui/shomei</code></td></tr>
+        <tr><td>Principals, teams and agent ownership</td><td><code>mori://shinzui/meibo</code></td></tr>
+        <tr><td>Authorization decisions and the Kikan relationship schema</td><td><code>mori://shinzui/en</code>, <code>mori://shinzui/kikan-en</code></td></tr>
+        <tr><td>Projects, project-scoped URIs and the project graph</td><td><code>mori://shinzui/mori</code></td></tr>
+        <tr><td>Buckets, workload identity, content domains, TLS, key custody, workloads</td><td><code>mori://shinzui/nagare</code></td></tr>
+        <tr><td>Conversations on publications</td><td><code>mori://shinzui/danwa</code></td></tr>
+        <tr><td>Websites with build steps, custom domains, preview deployments</td><td>Nagare static hosting</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<footer>
+  Source: <code>mori://shinzui/hanmoto/docs/initial-spec</code>, the capability catalog, ADRs 001–013 and ExecPlans 1–14 as of 2026-11-27. Example digests and hosts in the diagrams are illustrative.
+</footer>
+
+</div>
