@@ -19,6 +19,7 @@ serveMemberUi authenticate application request respond =
     ["viewer", "member.js"] -> asset memberScript
     ["viewer", "member-api.js"] -> asset memberApi
     ["viewer", "member-publish.js"] -> asset memberPublish
+    ["viewer", "member-share.js"] -> asset memberShare
     ["viewer", "member.css"] -> serve "text/css; charset=utf-8" memberStyle request respond
     _ -> application request respond
   where
@@ -42,9 +43,10 @@ serve contentType bytes request respond
         ("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
       ]
 
-memberHtml, memberScript, memberApi, memberPublish, memberStyle :: ByteString
+memberHtml, memberScript, memberApi, memberPublish, memberShare, memberStyle :: ByteString
 memberHtml = $(makeRelativeToProject "viewer/member.html" >>= embedFile)
 memberScript = $(makeRelativeToProject "viewer/member.js" >>= embedFile)
 memberApi = $(makeRelativeToProject "viewer/member-api.js" >>= embedFile)
 memberPublish = $(makeRelativeToProject "viewer/member-publish.js" >>= embedFile)
+memberShare = $(makeRelativeToProject "viewer/member-share.js" >>= embedFile)
 memberStyle = $(makeRelativeToProject "viewer/member.css" >>= embedFile)

@@ -181,6 +181,9 @@ allowedRoute method route = case (method, route) of
   ("POST", ["publications", _, "uploads"]) -> True
   ("PUT", ["publications", _, "uploads", _, _]) -> True
   ("POST", ["publications", _, "publish"]) -> True
+  ("GET", ["publications", _, "shares"]) -> True
+  ("POST", ["publications", _, "shares"]) -> True
+  ("DELETE", ["publications", _, "shares", _]) -> True
   ("GET", ["publications", _]) -> True
   ("GET", ["publications", _, "current"]) -> True
   ("GET", ["publications", _, "revisions", _]) -> True

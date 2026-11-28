@@ -17,6 +17,11 @@ provenance:
       at: 2026-11-27T22:09:25Z
       mode: "update"
       note: "Specified reader enrollment, release secrets and live participant acceptance"
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-28T05:49:31Z
+      mode: "implement"
+      note: "Verified the running Labs baseline and prepared the reader candidate"
   reviews:
     - model: "gpt-6.2-astra"
       harness: "codex-cli"
@@ -42,7 +47,13 @@ Ship the standalone member experience on Labs and verify it with ordinary people
 - [ ] M2. The reader pilot proves passkey sign-in, return to the original deep link, and access denial with a second ordinary account on live Labs.
 - [ ] M3. A regular member can get from the Labs portal to the catalog, publish a page, and share it with a member and a guest. Guest revocation and native publishing have live regression evidence.
 
+2026-11-27 preflight and preparation. The guarded operator shell confirmed the live service was `hanmoto-00001` on image `7767575`, with HTTP 200 readiness and a recent successful backup. The public issuer advertised authorization-code, refresh and S256. The En schema review converged as `tx-c7be4324e1cee248d169e28e514f25cad3b58c756babc5c2e6d540195516598b`. The live `tenant-hanmoto.en` now hashes to `3084b694c1c13ea69c184bc0f10344a4f794572e1c0f223ba305c2664c9fd788`. The previous Linux service revision is the rollback reference.
+
+`just member-upgrade-test` used the server and migrator from `7767575` to create data, then ran the candidate migrator and proved an existing publication was listed and openable, with its ID and revision preserved through native publishing. The web workspace in mori://tan/tan-ng-labs passed `just check` and `just test` with the staged Publications entry. Its launch switch is off by default.
+
 ## Surprises & Discoveries
+
+- The live En tenant was still using the earlier schema. The reviewed release updates only the tenant schema configuration, the En Deployment and the platform stamp. The operator repository owns the synchronized deployment copy at mori://tan/tan-ng-labs, project-relative `contexts/en/hanmoto.en`; its artifact-level URI is pending.
 
 ## Decision Log
 

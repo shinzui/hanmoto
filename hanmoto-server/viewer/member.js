@@ -1,5 +1,6 @@
 import {api, byId, detailPath, latestPath, link, pagePath, pinnedPath, publicationApi, sessionUrl, signInLink} from "./member-api.js";
 import {startPublishing} from "./member-publish.js";
+import {mountShare} from "./member-share.js";
 
 const title = byId("title");
 const status = byId("status");
@@ -162,12 +163,17 @@ async function detail(session) {
     if (query.get("q")) target.set("q", query.get("q"));
     actions.append(link(summary.current ? "Publish a revision" : "Resume publishing", detailPath(publication) + "?" + target));
   }
+  const addShareRevision = mountShare(actions, session, summary, capabilities);
   await Promise.all([
     revisions(path + "/labels", byId("labels"), byId("label-list"), byId("more-labels"), (list, item) => {
       addRow(list, link(item.label, pinnedPath(publication, item.revision)), "Revision " + item.sequence);
+      addShareRevision?.(item);
     }),
     capabilities.includes("view_history") && revisions(path + "/revisions", byId("history"), byId("revision-list"),
-      byId("more-revisions"), (list, item) => addRow(list, link("Revision " + item.sequence, pinnedPath(publication, item.revision)), item.message)),
+      byId("more-revisions"), (list, item) => {
+        addRow(list, link("Revision " + item.sequence, pinnedPath(publication, item.revision)), item.message);
+        addShareRevision?.(item);
+      }),
   ]);
 }
 

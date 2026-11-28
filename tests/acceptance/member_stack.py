@@ -24,6 +24,7 @@ class MemberFrontend:
         self.token_outage = False
         self.hold_callback = False
         self.lose_publish = False
+        self.lose_share = False
         self.refresh_count = 0
         self.refresh_token = None
         self.observed_cookies = set()
@@ -116,6 +117,8 @@ class MemberFrontend:
                  f"UPDATE hanmoto.browser_sessions SET {field} = now() - interval '1 second'"])
         elif command == "lose-publish":
             self.lose_publish = True
+        elif command == "lose-share":
+            self.lose_share = True
         elif command == "hold-callback":
             self.hold_callback = True
         elif command == "outage":
@@ -197,6 +200,10 @@ class MemberFrontend:
             route = urlsplit(request.path).path
             if self.lose_publish and route.startswith("/app/api/v1/") and route.endswith("/publish") and response.status == 200:
                 self.lose_publish = False
+                request.close_connection = True
+                return
+            if self.lose_share and request.command == "POST" and route.startswith("/app/api/v1/") and route.endswith("/shares") and response.status == 200:
+                self.lose_share = False
                 request.close_connection = True
                 return
             if capture_tokens and response.status == 200:

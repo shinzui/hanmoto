@@ -60,7 +60,7 @@ async function sessionAcceptance() {
   assert.equal((await stranger.goto(input.viewer + sessionPath)).status(), 401);
 
   const identity = await reader.evaluate(async path => {
-    const response = await fetch(path, {headers: {Authorization: "Bearer caller"}});
+    const response = await fetch(path, {headers: {Authorization: "Bearer caller", "X-En-Biscuit": "caller"}});
     return {identity: await response.json(), cache: response.headers.get("Cache-Control")};
   }, sessionPath);
   assert.equal(identity.identity.subject, input.subject);
@@ -274,9 +274,116 @@ async function publishingAcceptance() {
   await editor.getByText("Your account no longer has permission to publish here.").waitFor();
 }
 
+async function shareAcceptance() {
+  const id = input.publication;
+  const detail = "/manage/publications/" + id;
+  const endpoint = "/app/api/v1/publications/" + id + "/shares";
+  const owner = await newPage();
+  await signIn(owner, detail, "Owner");
+  await owner.getByRole("link", {name: "pilot"}).waitFor();
+  const share = owner.getByRole("button", {name: "Share", exact: true});
+  await share.click();
+  const dialog = owner.getByRole("dialog", {name: "Share publication"});
+  const captureClipboard = () => owner.evaluate(() => Object.defineProperty(navigator.clipboard, "writeText", {
+    value: async value => { window.copiedLink = value; }, configurable: true,
+  }));
+  await captureClipboard();
+  await dialog.getByRole("button", {name: "Latest revision", exact: true}).click();
+  await dialog.getByText("Link copied.").waitFor();
+  const latest = await owner.evaluate(() => window.copiedLink);
+  assert.equal(latest, input.viewer + "/publications/" + id);
+  await dialog.getByLabel("Revision", {exact: true}).selectOption(input.pinned);
+  await dialog.getByRole("button", {name: "This revision", exact: true}).click();
+  const pinned = await owner.evaluate(() => window.copiedLink);
+  assert.equal(pinned, latest + "/revisions/" + input.pinned);
+  assert.equal(await dialog.getByRole("link", {name: /~g|\/s\//}).count(), 0);
+
+  const control = command => status(owner, "/_fixture/session", {method: "POST", body: command});
+  assert.equal(await control("advance-current:" + id), 204);
+  const reader = await newPage();
+  await signIn(reader, new URL(latest).pathname, "Reader");
+  await reader.frameLocator("iframe").getByText("New latest after sharing").waitFor();
+  await reader.goto(pinned);
+  await reader.frameLocator("iframe").getByText("First member revision").waitFor();
+  const unrelated = await newPage();
+  await signIn(unrelated, new URL(pinned).pathname, "Other member");
+  await unrelated.getByText("Ask the sender to check your access.", {exact: false}).waitFor();
+  assert.equal(await unrelated.title(), "Hanmoto viewer");
+  assert.equal(await unrelated.locator("iframe").count(), 0);
+
+  await reader.goto(input.viewer + detail);
+  await reader.getByRole("heading", {name: "Member publication"}).waitFor();
+  assert.equal(await reader.getByRole("button", {name: "Share", exact: true}).count(), 0);
+  const guestMutation = {
+    method: "POST",
+    headers: {"Content-Type": "application/json", "Idempotency-Key": "reader-guest-denied"},
+    body: JSON.stringify({audience: "External", revision: input.pinned}),
+  };
+  assert.equal(await status(reader, endpoint, guestMutation), 403);
+
+  await dialog.getByLabel("Expiry in hours").fill("2");
+  await dialog.getByRole("button", {name: "Create guest link"}).click();
+  await dialog.getByText("Guest link created.", {exact: true}).waitFor();
+  await dialog.getByRole("button", {name: "Copy guest link"}).click();
+  const guestLink = await owner.evaluate(() => window.copiedLink);
+  assert.equal(new URL(guestLink).origin, input.guest);
+  const active = dialog.getByRole("list", {name: "Active links"});
+  await active.getByRole("listitem").waitFor();
+  const shareId = await active.getByRole("listitem").getAttribute("data-share");
+  assert.equal(await status(reader, endpoint + "/" + shareId, {method: "DELETE"}), 403);
+  const listed = await owner.evaluate(async endpoint => await (await fetch(endpoint + "?status=active")).json(), endpoint);
+  assert.equal(listed.edges.length, 1);
+  assert.equal(listed.edges[0].node.share, shareId);
+  assert.equal(Object.hasOwn(listed.edges[0].node, "url"), false);
+  assert.equal(JSON.stringify(listed).includes(guestLink), false);
+
+  const signedInGuest = await owner.context().newPage();
+  assert.equal((await signedInGuest.goto(guestLink)).status(), 200);
+  await signedInGuest.close();
+  const guest = await newPage();
+  assert.equal((await guest.goto(guestLink)).status(), 200);
+  const first = guest.frameLocator("iframe").getByText("First member revision");
+  await first.waitFor();
+  assert.equal(await first.evaluate(element => getComputedStyle(element).color), "rgb(8, 60, 120)");
+  await active.getByRole("button", {name: "Revoke", exact: true}).click();
+  await dialog.getByText("Revocation blocks new visits.", {exact: false}).waitFor();
+  await dialog.getByRole("button", {name: "Revoke link", exact: true}).click();
+  await dialog.getByText("Link revoked.", {exact: true}).waitFor();
+  const afterRevocation = await newPage();
+  assert.equal((await afterRevocation.goto(guestLink)).status(), 404);
+  await dialog.getByRole("button", {name: "Close", exact: true}).click();
+  await dialog.waitFor({state: "hidden"});
+  assert.equal(await owner.locator(":focus").textContent(), "Share");
+
+  await share.click();
+  await dialog.getByText("No active links.").waitFor();
+  assert.equal(await control("lose-share"), 204);
+  await dialog.getByRole("button", {name: "Create guest link"}).click();
+  await dialog.getByText("Creation was interrupted.", {exact: false}).waitFor();
+  await owner.reload();
+  await share.click();
+  await dialog.getByRole("button", {name: "Retry guest link creation"}).click();
+  await dialog.getByText("The previous link was already issued.", {exact: false}).waitFor();
+  await active.getByRole("listitem").waitFor();
+  assert.equal(await active.getByRole("listitem").count(), 1);
+  await dialog.getByRole("button", {name: "Revoke lost link"}).click();
+  await dialog.getByRole("button", {name: "Revoke link", exact: true}).click();
+  await dialog.getByText("Link revoked. Create a new guest link to replace it.").waitFor();
+  await dialog.getByRole("button", {name: "Create guest link"}).click();
+  await dialog.getByText("Guest link created.", {exact: true}).waitFor();
+}
+
 try {
   if (input.journey === "publish") {
     await publishingAcceptance();
+  } else if (input.journey === "share") {
+    await shareAcceptance();
+  } else if (input.journey === "upgrade") {
+    const reader = await newPage();
+    await signIn(reader);
+    await reader.getByRole("link", {name: "Member publication", exact: true}).click();
+    await reader.getByRole("link", {name: "Latest revision", exact: true}).click();
+    await reader.frameLocator("iframe").getByText("Published after the migration").waitFor();
   } else {
     await sessionAcceptance();
     await viewerAcceptance();

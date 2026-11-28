@@ -12,27 +12,28 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from member_stack import MemberFrontend
-from standalone_stack import ROOT, boot, en_object, en_tuple, origin, port, request, run, start_stack
+from standalone_stack import ROOT, boot, en_object, en_tuple, origin, port, request, run, start_stack, stop
 
 POLICY = en_object("publication_policy", "hanmoto")
 
 
 def exercise(stack, directory, journey):
     frontend = MemberFrontend(stack, directory)
-    services = start_stack(stack, directory, guest_browser_port=frontend.port, browser_fixture=frontend)
+    upgrading = journey == "upgrade"
+    services = start_stack(
+        stack, directory, guest_browser_port=frontend.port, browser_fixture=frontend, previous=upgrading,
+    )
+    server_port = services.server_port
     replica = port()
-    boot(stack, "HANMOTO_SERVER", replica, {**services.server_env, "HTTP_PORT": str(replica)})
-    frontend.use_replica(replica)
+    if not upgrading:
+        boot(stack, "HANMOTO_SERVER", replica, {**services.server_env, "HTTP_PORT": str(replica)})
+        frontend.use_replica(replica)
     frontend.database = services.database
     frontend.persons.update({
         "Reader": services.add_person("reader@members.example.test"),
         "Other member": services.add_person("other@members.example.test"),
     })
     services.seed(*(en_tuple(POLICY, "member", "person", person.subject) for person in frontend.persons.values()))
-    for path in ("/app/api/v1/publications/unknown/revisions/unknown/view-grant", "/auth/logout"):
-        host = {"Host": frontend.viewer.split("://", 1)[1]}
-        request(services.server_port, "POST", path, headers=host, expected=403)
-        request(services.server_port, "POST", path, headers={**host, "Origin": frontend.issuer}, expected=403)
     owner = services.add_person("owner@members.example.test")
     editor = services.add_person("editor@members.example.test")
     frontend.persons.update({"Owner": owner, "Editor": editor})
@@ -53,7 +54,7 @@ def exercise(stack, directory, journey):
     def publish(*arguments):
         return json.loads(run(
             [os.environ["HANMOTO_CLI"], "publish", str(source), *arguments],
-            {"HANMOTO_ENDPOINT": origin(services.server_port), "HANMOTO_TOKEN": owner.token},
+            {"HANMOTO_ENDPOINT": origin(server_port), "HANMOTO_TOKEN": owner.token},
         ))
 
     first = publish("--title", "Member publication")
@@ -62,18 +63,39 @@ def exercise(stack, directory, journey):
     route = "/v1/publications/" + first["publication"]
 
     def mutate(path, data):
-        return request(services.server_port, "PUT", route + path, token=owner.token,
+        return request(server_port, "PUT", route + path, token=owner.token,
                        headers={"Idempotency-Key": str(uuid4())}, data=data)
 
     reader = frontend.persons["Reader"]
     mutate("/roles", {"principal": reader.subject, "role": "Viewer", "present": True})
     mutate("/roles", {"principal": editor.subject, "role": "Editor", "present": True})
     mutate("/labels/pilot", {"revision": first["revision"]})
+    if upgrading:
+        stop(services.server)
+        migration_env = {"DATABASE_URL": services.database}
+        run([os.environ["HANMOTO_MIGRATE"], "up"], migration_env)
+        run([os.environ["HANMOTO_MIGRATE"], "verify"], migration_env)
+        server_port = port()
+        boot(stack, "HANMOTO_SERVER", server_port, {**services.server_env, "HTTP_PORT": str(server_port)})
+        frontend.app = server_port
+        boot(stack, "HANMOTO_SERVER", replica, {**services.server_env, "HTTP_PORT": str(replica)})
+        frontend.use_replica(replica)
+        # Preserve the previously published ID and the machine/native publish API.
+        current = request(server_port, "GET", route + "/current", token=owner.token)
+        assert current["revision"] == second["revision"]
+        source.joinpath("index.html").write_text("<p>Published after the migration</p>")
+        after = publish("--publication", first["publication"])
+        assert after["publication"] == first["publication"]
+
+    for path in ("/app/api/v1/publications/unknown/revisions/unknown/view-grant", "/auth/logout"):
+        host = {"Host": frontend.viewer.split("://", 1)[1]}
+        request(server_port, "POST", path, headers=host, expected=403)
+        request(server_port, "POST", path, headers={**host, "Origin": frontend.issuer}, expected=403)
     frontend.operations.update({
         "move-label": lambda: mutate("/labels/pilot", {"revision": second["revision"]}),
         "remove-viewer": lambda: mutate("/roles", {"principal": reader.subject, "role": "Viewer", "present": False}),
     })
-    request(services.server_port, "GET", route, expected=401)
+    request(server_port, "GET", route, expected=401)
     if journey == "publish":
         (source / "index.html").write_text("<p>Unrelated fixture</p>")
         other = publish("--title", "Private to the owner")
@@ -95,6 +117,13 @@ def exercise(stack, directory, journey):
             "principal": editor.subject, "role": "Editor", "present": False,
         })
         frontend.advance_current = concurrent
+    elif journey == "share":
+        def advance(current_publication):
+            assert current_publication == first["publication"]
+            (source / "index.html").write_text("<p>New latest after sharing</p>")
+            publish("--publication", current_publication)
+        frontend.advance_current = advance
+        other = {"publication": None}
     else:
         other = {"publication": None}
     result = subprocess.run(
@@ -118,7 +147,8 @@ def exercise(stack, directory, journey):
         staged = re.sub(r"/(?:~g|s)/[^/\s\"']+", "/[secret]", staged)
         raise AssertionError(staged.strip())
     assert not frontend.observed_cookies, "the browser sent its Hanmoto cookie to another host"
-    assert frontend.replica_requests == {services.server_port, replica}, "both replicas must serve session credentials"
+    if journey != "upgrade":
+        assert frontend.replica_requests == {server_port, replica}, "both replicas must serve session credentials"
     if journey == "viewer":
         assert frontend.refresh_count == 1, "concurrent requests must rotate the provider token once"
     if journey == "publish":

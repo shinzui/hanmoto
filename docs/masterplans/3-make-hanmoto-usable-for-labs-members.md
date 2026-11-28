@@ -55,8 +55,8 @@ Nagare exposes the Shomei authorization-code flow at the auth portal and reuses 
 |---|---|---|---|---|---|
 | 15 | Open Hanmoto publication links with Labs sign-in | [docs/plans/15-open-hanmoto-publication-links-with-labs-sign-in.md](../plans/15-open-hanmoto-publication-links-with-labs-sign-in.md) | None | None | Complete |
 | 16 | Browse and publish Hanmoto revisions in the browser | [docs/plans/16-browse-and-publish-hanmoto-revisions-in-the-browser.md](../plans/16-browse-and-publish-hanmoto-revisions-in-the-browser.md) | EP-15 M1 to start, EP-15 M2 for integrated M2 acceptance | None | Complete |
-| 17 | Share Hanmoto publications from the browser | [docs/plans/17-share-hanmoto-publications-from-the-browser.md](../plans/17-share-hanmoto-publications-from-the-browser.md) | EP-16 M1 to start, EP-15 M2 for member-link acceptance | None | Not Started |
-| 18 | Roll out the Hanmoto member experience on Labs | [docs/plans/18-roll-out-the-hanmoto-member-experience-on-labs.md](../plans/18-roll-out-the-hanmoto-member-experience-on-labs.md) | EP-15 M1 for rollout prep, EP-15 M2 for the reader pilot, EP-16 and EP-17 for member launch | None | Not Started |
+| 17 | Share Hanmoto publications from the browser | [docs/plans/17-share-hanmoto-publications-from-the-browser.md](../plans/17-share-hanmoto-publications-from-the-browser.md) | EP-16 M1 to start, EP-15 M2 for member-link acceptance | None | Complete |
+| 18 | Roll out the Hanmoto member experience on Labs | [docs/plans/18-roll-out-the-hanmoto-member-experience-on-labs.md](../plans/18-roll-out-the-hanmoto-member-experience-on-labs.md) | EP-15 M1 for rollout prep, EP-15 M2 for the reader pilot, EP-16 and EP-17 for member launch | None | In Progress |
 
 ## Dependency Graph
 
@@ -81,7 +81,7 @@ During implementation, record the browser session and bearer API boundary in an 
 
 ## Progress
 
-EP-15 and EP-16 are complete in the disposable stack. The member viewer, authorized catalog and browser publishing passed. The detail action area is ready for sharing. The Labs reader pilot still requires its release baseline and ordinary-account enrollment. [Viewer acceptance](../plans/15-open-hanmoto-publication-links-with-labs-sign-in.md) · [Publishing acceptance](../plans/16-browse-and-publish-hanmoto-revisions-in-the-browser.md)
+EP-15, EP-16 and EP-17 are complete in the disposable stack. Live Labs was serving `7767575` at preflight. The reviewed En update has converged and matches the Hanmoto schema. A disposable upgrade from that running commit preserved an existing publication, current revision and native publishing. The portal entry is staged in mori://tan/tan-ng-labs and remains gated on pilot acceptance. [Labs release work](../plans/18-roll-out-the-hanmoto-member-experience-on-labs.md)
 
 ## Surprises & Discoveries
 

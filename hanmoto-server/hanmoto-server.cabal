@@ -19,6 +19,7 @@ extra-source-files:
   viewer/index.html
   viewer/member-api.js
   viewer/member-publish.js
+  viewer/member-share.js
   viewer/member.css
   viewer/member.html
   viewer/member.js

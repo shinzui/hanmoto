@@ -135,6 +135,13 @@ member-viewer-test:
 member-publish-test:
     just member-browser-test publish
 
+member-share-test:
+    just member-browser-test share
+
+# Set HANMOTO_PREVIOUS_SERVER and HANMOTO_PREVIOUS_MIGRATE to the deployed source's binaries.
+member-upgrade-test:
+    just member-browser-test upgrade
+
 member-browser-test journey:
     #!/usr/bin/env bash
     set -euo pipefail

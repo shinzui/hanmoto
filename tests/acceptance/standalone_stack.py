@@ -155,7 +155,9 @@ class StandaloneStack:
         return request(self.en_port, "POST", "/v1/relationships", token=self.en_key, data={"tuples": tuples})
 
 
-def start_stack(stack, directory, *, extra_server_env=None, guest_browser_port=None, browser_fixture=None):
+def start_stack(
+    stack, directory, *, extra_server_env=None, guest_browser_port=None, browser_fixture=None, previous=False,
+):
     database = directory / "pg"
     run(["initdb", "-D", str(database), "-U", "hanmoto_test", "-A", "trust", "--no-locale", "-E", "UTF8"])
     run(["pg_ctl", "-D", str(database), "-l", str(directory / "postgres.log"), "-o",
@@ -166,7 +168,8 @@ def start_stack(stack, directory, *, extra_server_env=None, guest_browser_port=N
         run(["createdb", "-h", str(directory), "-U", "hanmoto_test", name])
 
     connection = {name: socket_settings + " dbname=" + name for name in ("hanmoto", "en", "shomei")}
-    run([os.environ["HANMOTO_MIGRATE"], "up"], {"DATABASE_URL": connection["hanmoto"]})
+    migrate_name = "HANMOTO_PREVIOUS_MIGRATE" if previous else "HANMOTO_MIGRATE"
+    run([os.environ[migrate_name], "up"], {"DATABASE_URL": connection["hanmoto"]})
     run([os.environ["EN_MIGRATE"], "up"], {"DATABASE_URL": connection["en"]})
     shomei_port, en_port, server_port, gateway_port = (port() for _ in range(4))
     issuer = browser_fixture.issuer if browser_fixture else origin(shomei_port)
@@ -216,7 +219,8 @@ def start_stack(stack, directory, *, extra_server_env=None, guest_browser_port=N
     }
     if browser_fixture:
         server_env.update(browser_fixture.configure(admin, shomei_port, server_port, gateway_port))
-    server = boot(stack, "HANMOTO_SERVER", server_port, server_env)
+    server_name = "HANMOTO_PREVIOUS_SERVER" if previous else "HANMOTO_SERVER"
+    server = boot(stack, server_name, server_port, server_env)
     boot(stack, "HANMOTO_GATEWAY", gateway_port, {
         "HANMOTO_GATEWAY_PORT": str(gateway_port), "HANMOTO_GATEWAY_FS_ROOT": str(storage),
         "HANMOTO_CONTENT_DOMAIN": content_domain, "HANMOTO_SHELL_ORIGINS": (browser_fixture.viewer if browser_fixture else "https://app.hanmoto.test") + "," + share_origin,

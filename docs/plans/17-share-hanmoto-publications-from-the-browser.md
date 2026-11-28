@@ -17,6 +17,11 @@ provenance:
       at: 2026-11-27T22:09:25Z
       mode: "update"
       note: "Distinguished member URLs from bearer shares and matched controls to server permissions"
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-28T05:49:31Z
+      mode: "implement"
+      note: "Implemented member link copy and the external guest link lifecycle"
   reviews:
     - model: "gpt-6.2-astra"
       harness: "codex-cli"
@@ -38,8 +43,8 @@ A person authorized to share can open **Share**, copy a stable member link, or c
 
 ## Progress
 
-- [ ] M1. The share interface copies a current or pinned member link. An entitled ordinary member opens it and an unrelated account cannot read the publication.
-- [ ] M2. An authorized non-admin issues and revokes an external guest link entirely in the browser. A clean guest session can redeem it before revocation and is rejected on a new visit afterwards.
+- [x] M1 (2026-11-27). The share interface copies a current or pinned member link. An entitled ordinary member opens it and an unrelated account cannot read the publication.
+- [x] M2 (2026-11-27). An authorized non-admin issues and revokes an external guest link entirely in the browser. A clean guest session can redeem it before revocation and is rejected on a new visit afterwards.
 
 ## Surprises & Discoveries
 
@@ -48,6 +53,10 @@ A person authorized to share can open **Share**, copy a stable member link, or c
 - 2026-11-27. A member link points to the canonical signed-in viewer, where the recipient's existing role determines access. External links carry independent bearer authority and use the separate share host.
 
 ## Outcomes & Retrospective
+
+`just member-share-test` passed with an ordinary owner, an entitled reader, an unrelated member and a clean guest browser. A copied latest link followed the next publish, and the selected revision link stayed pinned. The guest link opened the first revision and its relative stylesheet. The active list omitted the secret URL, a reader could neither create nor revoke, and a fresh guest received 404 after revocation. The same creation key recovered a lost response after reload and allowed the owner to revoke and replace the link. The dialog returned focus to Share.
+
+`just interface-test` and `just share-test` passed. The browser reuses the existing guest lifecycle and lets the server authorize each operation.
 
 ## Context and Orientation
 

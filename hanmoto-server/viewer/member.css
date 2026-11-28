@@ -48,3 +48,21 @@ input[type=url] { width: min(100%, 36rem); }
 #publish-result, #conflict { margin-block: 1rem; padding: 1rem; border: 1px solid var(--rule); }
 #publish-result h2 { margin-top: 0; }
 #status:empty, #publish-status:empty, #selection:empty { display: none; }
+
+dialog {
+  inline-size: min(calc(100% - 2rem), 35rem);
+  max-block-size: calc(100% - 2rem);
+  padding: 1.25rem;
+  border: 1px solid var(--rule);
+  border-radius: 0.35rem;
+  background: Canvas;
+  color: CanvasText;
+}
+dialog::backdrop { background: rgb(0 0 0 / 0.5); }
+dialog header { justify-content: space-between; margin: 0 0 1rem; }
+dialog h2, dialog section p { margin: 0.4rem 0; }
+dialog section { margin-block: 1rem; }
+dialog h3 { margin: 0; font-size: 1.1rem; }
+dialog select { max-width: 100%; }
+dialog label input { display: block; }
+#revoke-confirmation { border-top: 1px solid var(--rule); }

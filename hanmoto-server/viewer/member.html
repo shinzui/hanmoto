@@ -80,6 +80,54 @@
       <p id="copy-feedback" aria-live="polite"></p>
     </div>
   </section>
+  <dialog id="share-dialog" aria-labelledby="share-heading">
+    <header class="actions">
+      <h2 id="share-heading">Share publication</h2>
+      <button id="close-share" type="button">Close</button>
+    </header>
+    <label for="share-revision">Revision</label>
+    <select id="share-revision"></select>
+    <section id="member-share" hidden aria-labelledby="member-share-heading">
+      <h3 id="member-share-heading">Member links</h3>
+      <p>People who already have access can open these links with their Labs account.</p>
+      <div class="actions">
+        <button id="copy-latest" type="button">Latest revision</button>
+        <button id="copy-pinned" type="button">This revision</button>
+      </div>
+      <label id="member-link-label" hidden>Member link <input type="url" readonly></label>
+    </section>
+    <section id="guest-share" hidden aria-labelledby="guest-share-heading">
+      <h3 id="guest-share-heading">Guest link</h3>
+      <p>Anyone with the link can open the selected revision until the link expires.</p>
+      <label for="guest-expiry">Expiry in hours</label>
+      <input id="guest-expiry" type="number" min="1" step="1" placeholder="Default expiry">
+      <p><button id="create-guest" type="button">Create guest link</button></p>
+      <div id="guest-result" hidden>
+        <p id="guest-result-expiry"></p>
+        <p>Copy the link now. You can see its expiry in Active links later.</p>
+        <button id="copy-guest" type="button">Copy guest link</button>
+        <label id="guest-link-label" hidden>Guest link <input type="url" readonly></label>
+      </div>
+      <button id="revoke-lost-guest" type="button" hidden>Revoke lost link</button>
+    </section>
+    <section id="guest-listing" hidden aria-labelledby="guest-listing-heading">
+      <h3 id="guest-listing-heading">Active links</h3>
+      <ul id="active-links" class="rows" aria-label="Active links"></ul>
+      <p id="no-active-links" hidden>No active links.</p>
+      <button id="more-active-links" type="button" hidden>Load more links</button>
+      <button id="retry-active-links" type="button" hidden>Retry active links</button>
+    </section>
+    <p id="share-feedback" role="status" tabindex="-1"></p>
+    <a id="share-sign-in" hidden>Sign in with Labs</a>
+    <div id="revoke-confirmation" hidden>
+      <p id="revoke-target"></p>
+      <p>Revocation blocks new visits. Content already opened may remain available until its access expires.</p>
+      <div class="actions">
+        <button id="confirm-revoke" type="button">Revoke link</button>
+        <button id="cancel-revoke" type="button">Cancel</button>
+      </div>
+    </div>
+  </dialog>
 </main>
 <script type="module" src="/viewer/member.js"></script>
 </html>
