@@ -13,6 +13,7 @@ Environment:
   HANMOTO_GATEWAY  hanmoto-gateway executable
 """
 
+import base64
 import json
 import os
 import subprocess
@@ -49,8 +50,8 @@ def fail(message):
     sys.exit(1)
 
 
-def nagarectl(*arguments):
-    environment = {**os.environ, **PLANNING}
+def nagarectl(*arguments, options=None):
+    environment = {**os.environ, **PLANNING, "HANMOTO_NAGARE_BROWSER_CLIENT_ID": "", **(options or {})}
     result = subprocess.run([NAGARECTL, *arguments], cwd=ROOT, env=environment, capture_output=True, text=True)
     if result.returncode != 0:
         fail(f"nagarectl {' '.join(arguments)} exited {result.returncode}\n{result.stderr}")
@@ -124,7 +125,8 @@ def main():
         assert browser_setting not in api_settings
     assert browser_setting not in literals(gateway) and browser_setting not in literals(migrate)
 
-    for secret in ("HANMOTO_SHOMEI_CLIENT_SECRET", "HANMOTO_EN_KEY", "DATABASE_URL"):
+    browser_secrets = ("HANMOTO_BROWSER_CLIENT_SECRET", "HANMOTO_BROWSER_SESSION_KEY")
+    for secret in ("HANMOTO_SHOMEI_CLIENT_SECRET", "HANMOTO_EN_KEY", "DATABASE_URL", *browser_secrets):
         assert secret not in api_settings, f"{secret} must not be a literal"
 
     api_environment = {
@@ -137,6 +139,27 @@ def main():
         "HANMOTO_EN_KEY": "fixture",
     }
     check_config("HANMOTO_SERVER", api_environment)
+    assert "HANMOTO_BROWSER_ENABLED" not in api_settings
+    browser_render = nagarectl(
+        "app", "render", "--file", "nagare/Config.hs",
+        options={"HANMOTO_NAGARE_BROWSER_CLIENT_ID": "browser-client"},
+    )
+    browser_app = json.loads(browser_render["config"])
+    browser_api = literals(browser_app["service"])
+    assert browser_api["HANMOTO_BROWSER_ENABLED"] == "true"
+    assert browser_api["HANMOTO_BROWSER_CLIENT_ID"] == "browser-client"
+    assert not any(secret in browser_api for secret in browser_secrets)
+    for workload in browser_app["workers"] + browser_app["tasks"]:
+        assert not any(name.startswith("HANMOTO_BROWSER_") for name in literals(workload))
+        assert workload["managedEnv"] == "None"
+    candidate = {**api_environment, **browser_api}
+    check_config("HANMOTO_SERVER", candidate, expect_ok=False)
+    candidate.update({
+        "HANMOTO_BROWSER_CLIENT_SECRET": "browser-secret",
+        "HANMOTO_BROWSER_SESSION_KEY": base64.b64encode(bytes(32)).decode(),
+    })
+    check_config("HANMOTO_SERVER", candidate)
+    check_config("HANMOTO_SERVER", {**candidate, "HANMOTO_BROWSER_SESSION_KEY": "short"}, expect_ok=False)
     # The API refuses to start without the account that signs uploads.
     unsigned = {k: v for k, v in api_environment.items() if k != "NAGARE_BUCKET_HANMOTO_PUBLICATIONS_SERVICE_ACCOUNT"}
     check_config("HANMOTO_SERVER", unsigned, expect_ok=False)

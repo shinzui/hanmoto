@@ -129,7 +129,7 @@ exerciseBrowser script = withFixture $ \fixture -> do
             if denied
               then respond (responseLBS status403 [] "")
               else case (requestMethod inbound, pathInfo inbound) of
-                ("GET", ["v1", "publications", pub]) | pub == publication -> reply (object ["title" .= ("Browser report" :: Text), "current" .= revision])
+                ("GET", ["v1", "publications", pub]) | pub == publication -> reply (object ["summary" .= object ["title" .= ("Browser report" :: Text), "current" .= object ["revision" .= revision]]])
                 ("GET", ["v1", "publications", pub, "current"]) | pub == publication -> revisionReply
                 ("GET", ["v1", "publications", pub, "revisions", rev]) | pub == publication && rev == revision -> revisionReply
                 ("POST", ["v1", "publications", pub, "revisions", rev, "view-grant"]) | pub == publication && rev == revision -> do

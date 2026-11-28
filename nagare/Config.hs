@@ -34,10 +34,14 @@
 --   HANMOTO_NAGARE_UI_ORIGINS    comma-separated HTTPS UI origins (default: empty)
 --   HANMOTO_NAGARE_NAMESPACE     namespace (default: personal)
 --
--- The two credentials are application secrets, set once per context:
+--   HANMOTO_NAGARE_BROWSER_CLIENT_ID  enables browser sign-in when set
+--
+-- Application credentials are set once per context:
 --
 --   nagarectl secret set hanmoto HANMOTO_SHOMEI_CLIENT_SECRET
 --   nagarectl secret set hanmoto HANMOTO_EN_KEY
+--   nagarectl secret set hanmoto HANMOTO_BROWSER_CLIENT_SECRET
+--   nagarectl secret set hanmoto HANMOTO_BROWSER_SESSION_KEY
 --
 -- Review it with:
 --   nagarectl app deploy --file nagare/Config.hs --tag TAG --image-resource RESOURCE \
@@ -97,6 +101,7 @@ data Settings = Settings
     shomeiIssuer :: Text,
     shomeiAudience :: Text,
     shomeiClientId :: Text,
+    browserClientId :: Maybe Text,
     agentScope :: Text,
     enUrl :: Text,
     uiOrigins :: Text
@@ -138,6 +143,7 @@ applicationConfig settings = do
         ("HANMOTO_SHARE_BASE", shareOrigin),
         ("HANMOTO_CONTENT_DOMAIN", content)
       ]
+        <> maybe [] (\client -> [("HANMOTO_BROWSER_ENABLED", "true"), ("HANMOTO_BROWSER_CLIENT_ID", client)]) (browserClientId settings)
         <> [("HANMOTO_MANAGEMENT_ALLOWED_ORIGINS", uiOrigins settings) | not (Text.null (uiOrigins settings))]
   -- An application's service cannot bind an app database, so it reads the
   -- runtime user's URL from the Secret the app database review created.
@@ -240,6 +246,7 @@ main :: IO ()
 main = do
   let required name = lookupEnv name >>= maybe (ioError (userError ("Set " <> name))) (pure . Text.pack)
       optional name fallback = maybe fallback Text.pack <$> lookupEnv name
+      nonempty = (>>= \value -> if null value then Nothing else Just value)
   listed <- maybe [] (Text.splitOn "," . Text.pack) <$> lookupEnv "NAGARE_CONTENT_DOMAINS"
   domain <- case filter (not . Text.null) (map Text.strip listed) of
     listedFirst : _ -> pure listedFirst
@@ -258,6 +265,7 @@ main = do
       <*> pure (fromMaybe shomei (Text.pack <$> issuer))
       <*> optional "HANMOTO_NAGARE_SHOMEI_AUDIENCE" "hanmoto"
       <*> optional "HANMOTO_NAGARE_SHOMEI_CLIENT_ID" "hanmoto"
+      <*> (fmap Text.pack . nonempty <$> lookupEnv "HANMOTO_NAGARE_BROWSER_CLIENT_ID")
       <*> optional "HANMOTO_NAGARE_AGENT_SCOPE" "hanmoto:publish"
       <*> required "HANMOTO_NAGARE_EN_URL"
       <*> (Text.strip <$> optional "HANMOTO_NAGARE_UI_ORIGINS" "")

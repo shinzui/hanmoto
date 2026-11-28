@@ -210,7 +210,7 @@ try {
   await member.frameLocator("iframe").locator("#quote").waitFor();
   assert.equal((await fetch(`http://127.0.0.1:${internalPort}/.fixture/revoke-member`)).status, 204);
   await member.getByRole("button", {name: "Refresh access"}).click();
-  await member.getByRole("status").filter({hasText: "do not have access"}).waitFor();
+  await member.getByRole("status").filter({hasText: "Ask the sender to check your access"}).waitFor();
   assert.equal(await member.locator("iframe").count(), 0);
   assert.equal(await member.locator("h1").textContent(), "Hanmoto viewer");
 

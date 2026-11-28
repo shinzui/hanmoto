@@ -1,5 +1,11 @@
 # Bundle Update Log
 
+## 2026-11-28
+
+* **Update**: FRIC-18 resolved: Keep callback control at the fixture issuer boundary.
+
+* **Addition**: FRIC-18 records detour interface friction with https://playwright.dev/docs/api/class-page#page-route: Playwright route does not capture a later OAuth redirect
+
 ## 2026-11-27
 
 * **Update**: FRIC-17 resolved: Status set to resolved.

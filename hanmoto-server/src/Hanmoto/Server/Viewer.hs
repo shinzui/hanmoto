@@ -1,7 +1,8 @@
 {-# LANGUAGE TemplateHaskell #-}
 
-module Hanmoto.Server.Viewer (serveViewer) where
+module Hanmoto.Server.Viewer (serveViewer, serveMemberViewer) where
 
+import Data.Bool (bool)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as Bytes
 import Data.ByteString.Lazy qualified as Lazy
@@ -17,7 +18,13 @@ import Network.Wai
 -- The shell is public and contains only the route's untrusted identifiers.
 -- Management performs every data read and issues the grant after authorization.
 serveViewer :: ContentDomain -> Middleware
-serveViewer domain application request respond =
+serveViewer domain = viewer domain False id
+
+serveMemberViewer :: ContentDomain -> Middleware -> Middleware
+serveMemberViewer domain = viewer domain True
+
+viewer :: ContentDomain -> Bool -> Middleware -> Middleware
+viewer domain member authenticate application request respond =
   case pathInfo request of
     ["publications", publication] -> shell publication Nothing
     ["publications", publication, "revisions", revision] -> shell publication (Just revision)
@@ -29,14 +36,16 @@ serveViewer domain application request respond =
       Just publication ->
         let origin = encodeUtf8 (publicationOrigin domain publication)
             (before, markerAndAfter) = Bytes.breakSubstring originMarker viewerHtml
-            page = before <> origin <> Bytes.drop (Bytes.length originMarker) markerAndAfter
-         in send status200 [(hContentType, "text/html; charset=utf-8")] origin page
+            (middle, memberAndAfter) = Bytes.breakSubstring memberMarker (Bytes.drop (Bytes.length originMarker) markerAndAfter)
+            page = before <> origin <> middle <> bool "false" "true" member <> Bytes.drop (Bytes.length memberMarker) memberAndAfter
+         in authenticate (\_ callback -> sendWith callback status200 [(hContentType, "text/html; charset=utf-8")] origin page) request respond
       Nothing -> send status404 [(hContentType, "text/plain; charset=utf-8")] "'none'" "Publication link unavailable"
     asset media = send status200 [(hContentType, media)] "'none'"
-    send status extra frameSource body
-      | method == methodGet = respond (responseLBS status (extra <> securityHeaders frameSource) (Lazy.fromStrict body))
-      | method == methodHead = respond (responseLBS status (extra <> securityHeaders frameSource) "")
-      | otherwise = respond (responseLBS status405 (("Allow", "GET, HEAD") : securityHeaders "'none'") "")
+    send = sendWith respond
+    sendWith callback status extra frameSource body
+      | method == methodGet = callback (responseLBS status (extra <> securityHeaders frameSource) (Lazy.fromStrict body))
+      | method == methodHead = callback (responseLBS status (extra <> securityHeaders frameSource) "")
+      | otherwise = callback (responseLBS status405 (("Allow", "GET, HEAD") : securityHeaders "'none'") "")
     method = requestMethod request
 
 parseRoute :: Text -> Maybe Text -> Maybe PublicationId
@@ -58,7 +67,8 @@ securityHeaders frameSource =
     )
   ]
 
-originMarker :: ByteString
+memberMarker, originMarker :: ByteString
+memberMarker = "__MEMBER_MODE__"
 originMarker = "__CONTENT_ORIGIN__"
 
 viewerHtml, viewerScript, viewerStyle :: ByteString

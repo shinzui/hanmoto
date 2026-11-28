@@ -155,7 +155,7 @@ class StandaloneStack:
         return request(self.en_port, "POST", "/v1/relationships", token=self.en_key, data={"tuples": tuples})
 
 
-def start_stack(stack, directory, *, extra_server_env=None, guest_browser_port=None):
+def start_stack(stack, directory, *, extra_server_env=None, guest_browser_port=None, browser_fixture=None):
     database = directory / "pg"
     run(["initdb", "-D", str(database), "-U", "hanmoto_test", "-A", "trust", "--no-locale", "-E", "UTF8"])
     run(["pg_ctl", "-D", str(database), "-l", str(directory / "postgres.log"), "-o",
@@ -169,7 +169,8 @@ def start_stack(stack, directory, *, extra_server_env=None, guest_browser_port=N
     run([os.environ["HANMOTO_MIGRATE"], "up"], {"DATABASE_URL": connection["hanmoto"]})
     run([os.environ["EN_MIGRATE"], "up"], {"DATABASE_URL": connection["en"]})
     shomei_port, en_port, server_port, gateway_port = (port() for _ in range(4))
-    issuer, audience = origin(shomei_port), "hanmoto-test"
+    issuer = browser_fixture.issuer if browser_fixture else origin(shomei_port)
+    audience = "hanmoto-test"
     suffix = "" if guest_browser_port is None else f":{guest_browser_port}"
     content_domain = "publication-content.test" + suffix
     share_origin = "https://guest.hanmoto.test" + suffix
@@ -180,6 +181,8 @@ def start_stack(stack, directory, *, extra_server_env=None, guest_browser_port=N
         "SHOMEI_TOKEN_TRANSPORT": "bearer", "SHOMEI_OIDC_ENABLED": "true",
         "SHOMEI_KEY_ENCRYPTION_KEY": base64.b64encode(secrets.token_bytes(32)).decode(),
     }
+    if browser_fixture:
+        shomei_env["SHOMEI_PUBLIC_BASE_URL"] = issuer
     shomei = boot(stack, "SHOMEI_SERVER", shomei_port, shomei_env)
 
     def admin(*args, data=None):
@@ -211,10 +214,12 @@ def start_stack(stack, directory, *, extra_server_env=None, guest_browser_port=N
         "HANMOTO_VIEW_SIGNING_KEY_ID": "fixture", "HANMOTO_VIEW_SIGNING_KEY_FILE": str(seed),
         "HANMOTO_SHARE_BASE": share_origin, **(extra_server_env or {}),
     }
+    if browser_fixture:
+        server_env.update(browser_fixture.configure(admin, shomei_port, server_port, gateway_port))
     server = boot(stack, "HANMOTO_SERVER", server_port, server_env)
     boot(stack, "HANMOTO_GATEWAY", gateway_port, {
         "HANMOTO_GATEWAY_PORT": str(gateway_port), "HANMOTO_GATEWAY_FS_ROOT": str(storage),
-        "HANMOTO_CONTENT_DOMAIN": content_domain, "HANMOTO_SHELL_ORIGINS": "https://app.hanmoto.test," + share_origin,
+        "HANMOTO_CONTENT_DOMAIN": content_domain, "HANMOTO_SHELL_ORIGINS": (browser_fixture.viewer if browser_fixture else "https://app.hanmoto.test") + "," + share_origin,
         "HANMOTO_VIEW_VERIFY_KEYS_FILE": str(verifiers),
     })
     return StandaloneStack(server_port, gateway_port, en_port, shomei_port, en_key,

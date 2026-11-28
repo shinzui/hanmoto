@@ -16,6 +16,11 @@ provenance:
       at: 2026-11-27T22:09:25Z
       mode: "update"
       note: "Aligned viewer acceptance gates and ownership across the four member journeys"
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-28T05:26:51Z
+      mode: "implement"
+      note: "Started the member session and viewer dependency"
   reviews:
     - model: "gpt-6.2-astra"
       harness: "codex-cli"
@@ -48,7 +53,7 @@ Nagare exposes the Shomei authorization-code flow at the auth portal and reuses 
 
 | # | Title | Path | Hard Deps | Soft Deps | Status |
 |---|---|---|---|---|---|
-| 15 | Open Hanmoto publication links with Labs sign-in | [docs/plans/15-open-hanmoto-publication-links-with-labs-sign-in.md](../plans/15-open-hanmoto-publication-links-with-labs-sign-in.md) | None | None | Not Started |
+| 15 | Open Hanmoto publication links with Labs sign-in | [docs/plans/15-open-hanmoto-publication-links-with-labs-sign-in.md](../plans/15-open-hanmoto-publication-links-with-labs-sign-in.md) | None | None | Complete |
 | 16 | Browse and publish Hanmoto revisions in the browser | [docs/plans/16-browse-and-publish-hanmoto-revisions-in-the-browser.md](../plans/16-browse-and-publish-hanmoto-revisions-in-the-browser.md) | EP-15 M1 to start, EP-15 M2 for integrated M2 acceptance | None | Not Started |
 | 17 | Share Hanmoto publications from the browser | [docs/plans/17-share-hanmoto-publications-from-the-browser.md](../plans/17-share-hanmoto-publications-from-the-browser.md) | EP-16 M1 to start, EP-15 M2 for member-link acceptance | None | Not Started |
 | 18 | Roll out the Hanmoto member experience on Labs | [docs/plans/18-roll-out-the-hanmoto-member-experience-on-labs.md](../plans/18-roll-out-the-hanmoto-member-experience-on-labs.md) | EP-15 M1 for rollout prep, EP-15 M2 for the reader pilot, EP-16 and EP-17 for member launch | None | Not Started |
@@ -76,9 +81,11 @@ During implementation, record the browser session and bearer API boundary in an 
 
 ## Progress
 
-EP-15 M1 is ready to start. The other three plans await the milestone handoffs above. The documented Labs deployment proves machine publish and grant serving. The newer catalog, capabilities, share lists and browser upload proxy have disposable acceptance evidence. The checked-in viewer asks for a token and the current server has no catalog page at its root. EP-18 will recheck the running release. The live passkey, ordinary-member and guest journeys remain to be proved during rollout. [Labs baseline](../acceptance/2026-11-26-labs-intranet-deployment.md) · [Management interface acceptance](2-serve-a-publication-management-api-for-user-and-administrator-interfaces.md)
+EP-15 is complete. The disposable HTTPS journey proved signed-in current and pinned links, ordinary-reader denial, and shared browser sessions across two API replicas. The catalog can now use the session mount, and the Labs reader pilot can proceed after its release baseline and enrollment are reviewed. [Viewer acceptance](../plans/15-open-hanmoto-publication-links-with-labs-sign-in.md)
 
 ## Surprises & Discoveries
+
+- The same viewer session worked across two API replicas and refreshed once for concurrent requests. The catalog and sharing can use the browser mount without a new credential boundary. [Browser session decision](../adr/014-keep-member-credentials-behind-the-viewer-origin.md)
 
 ## Decision Log
 

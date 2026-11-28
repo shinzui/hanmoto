@@ -1,4 +1,4 @@
-module Hanmoto.Server.ProviderHttp (postProvider, queryProvider) where
+module Hanmoto.Server.ProviderHttp (postProvider, postOAuth, queryProvider) where
 
 import Control.Exception (try)
 import Data.Aeson (Result (..), Value, eitherDecode, fromJSON)
@@ -13,6 +13,10 @@ import Relay.Pagination.Servant (RelayPageError)
 postProvider :: Http.Manager -> Http.Request -> ByteString -> ByteString -> Http.RequestBody -> IO (Either AuthorityFailure Value)
 postProvider manager endpoint route media payload =
   fmap (fmap snd) (requestProvider manager endpoint route "" media payload [status200])
+
+postOAuth :: Http.Manager -> Http.Request -> Http.RequestBody -> IO (Either AuthorityFailure (Status, Value))
+postOAuth manager endpoint payload =
+  requestProvider manager endpoint "/oauth/token" "" "application/x-www-form-urlencoded" payload [status200, status400]
 
 queryProvider :: Http.Manager -> Http.Request -> ByteString -> ByteString -> Http.RequestBody -> IO (Either AuthorityFailure (Either RelayPageError Value))
 queryProvider manager endpoint route query payload = do

@@ -17,6 +17,11 @@ provenance:
       at: 2026-11-27T22:09:25Z
       mode: "update"
       note: "Bound callbacks to the initiating browser and corrected the issuer fixture and revision roles"
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-28T05:26:51Z
+      mode: "implement"
+      note: "Implemented the browser session boundary and member viewer"
   reviews:
     - model: "gpt-6.2-astra"
       harness: "codex-cli"
@@ -38,16 +43,23 @@ A non-admin opens a current or pinned publication URL. Hanmoto reuses an existin
 
 ## Progress
 
-- [ ] M1. A real disposable Shomei authorization-code roundtrip establishes a browser session and `/app/api/v1/session` returns the ordinary person's identity and capabilities. Expired and revoked sessions, callback replay, and foreign-origin writes are handled as specified.
-- [ ] M2. Current and pinned links open with existing and fresh browser sessions. A denied reader sees a useful message without publication metadata. Authorized pages still render from the sandboxed content gateway.
+- [x] M1 (2026-11-27). A real disposable Shomei authorization-code roundtrip establishes a browser session and `/app/api/v1/session` returns the ordinary person's identity and capabilities. Expired and revoked sessions, callback replay, and foreign-origin writes are handled as specified.
+- [x] M2 (2026-11-27). Current and pinned links open with existing and fresh browser sessions. A denied reader sees a useful message without publication metadata. Authorized pages still render from the sandboxed content gateway.
 
 ## Surprises & Discoveries
+
+- The viewer's isolation fixture used the old flat publication detail body. The real endpoint returns `summary` and `capabilities`, so the viewer and fixture now use the typed contract.
+- The fixture issuer holds the redirect for the moved-callback check because Playwright did not route the later redirect. [FRIC-18](../friction-log/18-playwright-route-does-not-capture-a-later-oauth-redirect.md)
 
 ## Decision Log
 
 - 2026-11-27. Build the browser session into the existing viewer service. The application can keep Shomei credentials server-side and pass the verified person into the current management path. The browser and bearer entry points have distinct authentication boundaries.
 
 ## Outcomes & Retrospective
+
+`just member-viewer-test` passed with real Shomei 0.4.0.0 and En, Chromium over HTTPS, and two API replicas. It proved browser-bound one-use authorization, an ordinary session, one refresh across concurrent requests, logout, provider revocation, and application expiry. Current and pinned routes loaded their sandboxed content, and moving the label or removing the publication role removed reader access. The provider fixture, rather than the live passkey screen, supplied the initial Shomei session.
+
+`just interface-test`, `just browser-isolation-test`, and `just deployment-render-test` passed. The browser credential boundary is recorded in [ADR 014](../adr/014-keep-member-credentials-behind-the-viewer-origin.md). FRIC-18 was resolved in the disposable issuer fixture.
 
 ## Context and Orientation
 

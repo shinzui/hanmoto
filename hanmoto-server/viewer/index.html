@@ -4,17 +4,19 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hanmoto viewer</title>
 <link rel="stylesheet" href="/viewer/viewer.css">
-<main id="viewer" data-content-origin="__CONTENT_ORIGIN__">
+<main id="viewer" data-content-origin="__CONTENT_ORIGIN__" data-member="__MEMBER_MODE__">
   <header>
     <h1 id="title">Hanmoto viewer</h1>
     <p id="revision" hidden></p>
   </header>
-  <form id="open">
+  <form id="open" hidden>
     <label for="token">Shomei access token</label>
     <input id="token" type="password" autocomplete="off" required>
     <button type="submit">Open publication</button>
   </form>
   <p id="status" role="status"></p>
+  <a id="sign-in" hidden>Sign in with Labs</a>
+  <button id="retry" type="button" hidden>Try again</button>
   <div id="actions" hidden>
     <a id="full-screen" target="_blank" rel="noopener noreferrer">Open full screen</a>
     <button id="refresh" type="button">Refresh access</button>

@@ -25,6 +25,23 @@ The context lists a content domain in `NAGARE_CONTENT_DOMAINS` and sets `NAGARE_
 
 Deploy Shomei and a private En instance first, as [Operate standalone Hanmoto](operate-standalone.md) describes. Create or choose an accepted PostgreSQL server for app databases.
 
+## Enable member sign-in
+
+Register a separate confidential Shomei client for scope `openid` with the
+exact HTTPS callback `https://<viewer-host>/auth/callback`. Set
+`HANMOTO_NAGARE_BROWSER_CLIENT_ID` before rendering the app and set
+`HANMOTO_NAGARE_SHOMEI_ISSUER` to the HTTPS issuer advertised by Shomei.
+Configure `HANMOTO_BROWSER_CLIENT_SECRET` and `HANMOTO_BROWSER_SESSION_KEY` as
+secrets on the Hanmoto API service. Generate the session key with
+`openssl rand -base64 32` and use the same value across API replicas. The
+private introspection credential stays separate.
+
+The release hook runs the browser-session migration. Key rotation makes
+existing browser sessions unreadable and requires members to sign in again.
+Roll all API replicas onto the new key together. Removing the browser client ID
+from the rendered configuration disables member sign-in. Publication IDs and
+paths are stable across that change.
+
 ## Provision the resources
 
 Set `HANMOTO_NAGARE_NAMESPACE` when the namespace is not `personal`, and `HANMOTO_NAGARE_DB_SERVER` when the server is not `shared-pg`. Review and apply each document.

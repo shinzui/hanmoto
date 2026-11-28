@@ -1,12 +1,13 @@
-module Hanmoto.Server.App (serviceServer, mkApp, mkAppWithManagement) where
+module Hanmoto.Server.App (serviceServer, mkApp, mkAppWithManagement, mkAppWithBrowser) where
 
 import Hanmoto.Administration.Handler (administrationServer)
 import Hanmoto.Api (ServiceApi (..))
+import Hanmoto.Server.BrowserSession (BrowserSession, browserRoutes, memberPage)
 import Hanmoto.Server.Cors (managementCors)
 import Hanmoto.Server.GuestShell (guestShell)
 import Hanmoto.Server.Management (Management (..), ViewGrantConfig (..), managementServer)
 import Hanmoto.Server.Problem (problemFormatters, problemMiddleware)
-import Hanmoto.Server.Viewer (serveViewer)
+import Hanmoto.Server.Viewer (serveMemberViewer, serveViewer)
 import Hanmoto.Session.Handler (sessionServer)
 import Network.Wai (Application, mapResponseHeaders, pathInfo)
 import Servant.Health (ProbeCheck, healthServer)
@@ -30,14 +31,21 @@ mkApp :: ProbeCheck -> ProbeCheck -> IO Application
 mkApp liveCheck readyCheck = pure (managementApplication (serviceServer liveCheck readyCheck))
 
 mkAppWithManagement :: Management -> ProbeCheck -> ProbeCheck -> IO Application
-mkAppWithManagement settings liveCheck readyCheck =
+mkAppWithManagement = mkAppWithBrowser Nothing
+
+mkAppWithBrowser :: Maybe BrowserSession -> Management -> ProbeCheck -> ProbeCheck -> IO Application
+mkAppWithBrowser browser settings liveCheck readyCheck =
   case settings.shareLinks of
     Just shares -> (managementCors settings.allowedOrigins . ($ viewer)) <$> guestShell settings shares
     Nothing -> pure (managementCors settings.allowedOrigins viewer)
   where
-    application = managementApplication (serveRoutes (Just settings) liveCheck readyCheck)
+    native = managementApplication (serveRoutes (Just settings) liveCheck readyCheck)
+    application = maybe native (\session -> browserRoutes session settings native) browser
     viewer = case settings.viewGrants of
-      Just grants -> serveViewer grants.domain application
+      Just grants ->
+        case browser of
+          Just session -> serveMemberViewer grants.domain (memberPage session settings) application
+          Nothing -> serveViewer grants.domain application
       Nothing -> application
 
 managementApplication :: ServiceApi (AsServerT Handler) -> Application

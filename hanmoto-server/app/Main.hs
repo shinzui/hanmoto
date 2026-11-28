@@ -12,7 +12,7 @@ import Hanmoto.Migrations
     resolvePlan,
   )
 import Hanmoto.Migrations.Config (databaseBinding, databaseConnectionString, rejectConfig, resolveEnvironment)
-import Hanmoto.Server.App (mkApp, mkAppWithManagement)
+import Hanmoto.Server.App (mkApp, mkAppWithBrowser)
 import Hanmoto.Server.Problem (problemOnException)
 import Hasql.Connection.Settings qualified as Settings
 import Network.Wai.Handler.Warp qualified as Warp
@@ -92,5 +92,5 @@ serve settings = do
               Warp.setPort settings.port Warp.defaultSettings
   case settings.standalone of
     Nothing -> mkApp live ready >>= run
-    Just config -> withStandalone settings.database config $ \management ->
-      mkAppWithManagement management live ready >>= run
+    Just config -> withStandalone settings.database config $ \browser management ->
+      mkAppWithBrowser browser management live ready >>= run

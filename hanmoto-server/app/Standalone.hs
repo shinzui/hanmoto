@@ -28,6 +28,7 @@ import Hanmoto.Publication.Storage.Gcs (GcsEnvironment, gcsReader, gcsWriter)
 import Hanmoto.Publication.Storage.Publish (Publisher (..))
 import Hanmoto.Publication.Storage.SignedUpload (iamSignBlob, signStagedPut)
 import Hanmoto.Server.Authority (Authority (linkPolicies), AuthorityFailure (..))
+import Hanmoto.Server.BrowserSession (BrowserConfig (..), BrowserKey, BrowserSession, browserKey, newBrowserSession, pruneBrowserSessions)
 import Hanmoto.Server.En (bindStandaloneEn)
 import Hanmoto.Server.Management (AssociationLookup (..), DatabaseEffects, Management (..), ShareConfig (..), ViewGrantConfig (..))
 import Hanmoto.Server.PolicyLinks qualified as PolicyLinks
@@ -66,7 +67,8 @@ data StandaloneConfig = StandaloneConfig
     shareBase :: !(Maybe Text),
     shareDefault :: !Int,
     shareMax :: !Int,
-    allowedOrigins :: ![Text]
+    allowedOrigins :: ![Text],
+    browser :: !(Maybe (Text, Text, BrowserKey))
   }
 
 data StorageBackend = Local | Cloud | Platform
@@ -103,6 +105,16 @@ standaloneConfig =
       <*> withDefault
         (publicShowSetting (managementKey "allowed-origins") "Comma-separated browser origins" (parsedDecoder "HTTP origins" decodeOrigins))
         (constantDefault (RuleName "management-cors-disabled") "Disable management CORS by default" [])
+      <*> whenConfig
+        ( withDefault
+            (publicShowSetting (managementKey "browser-enabled") "Enable Labs browser sign-in" boolDecoder)
+            (constantDefault (RuleName "browser-sign-in-disabled") "Disable browser sign-in by default" False)
+        )
+        ( (,,)
+            <$> required (plain "browser-client-id" "Confidential Shomei browser client ID")
+            <*> required (secret "browser-client-secret" "Confidential Shomei browser client secret")
+            <*> required (secretSetting (managementKey "browser-session-key") "Browser session encryption key" (parsedDecoder "base64 AES-256 key" browserKey))
+        )
   where
     enabled =
       withDefault
@@ -192,7 +204,11 @@ hanmotoBindings =
       ("VIEW_SIGNING_KEY_FILE", "view-signing-key-file"),
       ("SHARE_BASE", "share-base"),
       ("SHARE_DEFAULT_SECONDS", "share-default-seconds"),
-      ("SHARE_MAX_SECONDS", "share-max-seconds")
+      ("SHARE_MAX_SECONDS", "share-max-seconds"),
+      ("BROWSER_ENABLED", "browser-enabled"),
+      ("BROWSER_CLIENT_ID", "browser-client-id"),
+      ("BROWSER_CLIENT_SECRET", "browser-client-secret"),
+      ("BROWSER_SESSION_KEY", "browser-session-key")
     ]
 
 managementKey :: Text -> Key
@@ -213,7 +229,7 @@ originValue allowClusterService value = case parseURI (Text.unpack value) of
         Right (Text.dropWhileEnd (== '/') value)
   _ -> Left "Expected an HTTPS origin or a numeric loopback HTTP origin"
 
-withStandalone :: Text -> StandaloneConfig -> (Management -> IO a) -> IO a
+withStandalone :: Text -> StandaloneConfig -> (Maybe BrowserSession -> Management -> IO a) -> IO a
 withStandalone connection config action = do
   (shares, storage, signing) <- either (fail . Text.unpack) pure (validateStandalone config)
   manager <- Http.newManager tlsManagerSettings
@@ -241,10 +257,12 @@ withStandalone connection config action = do
             signStagedPut sign serviceAccount bucket now 600 identifier file.sha256Digest (sizeBytes file.size)
       pure (gcsReader credentials bucket, gcsWriter credentials bucket, Just signedUpload)
   Kiroku.withStore (Kiroku.defaultConnectionSettings connection) $ \store -> do
-    let publisher = Publisher reader writer (Settings.connectionString connection) defaultManifestLimits 1_000_000
+    let database = Settings.connectionString connection
+        publisher = Publisher reader writer database defaultManifestLimits 1_000_000
+        authenticate = authenticateShomei manager shomei config.shomeiPolicy
         runDatabase :: Eff DatabaseEffects b -> IO (Either StoreError b)
         runDatabase = runEff . runKirokuStoreWith store . runErrorNoCallStack . runStoreResource
-        authority = bindStandaloneEn manager en (authenticateShomei manager shomei config.shomeiPolicy) (persistDelegation runDatabase config.shomeiPolicy.issuer)
+        authority = bindStandaloneEn manager en authenticate (persistDelegation runDatabase config.shomeiPolicy.issuer)
         grants = ViewGrantConfig signer config.contentDomain 600 getCurrentTime
     -- The project association projection will supply this lookup.
     let reconcile =
@@ -252,14 +270,27 @@ withStandalone connection config action = do
             (runDatabase PolicyLinks.unlinked)
             authority.linkPolicies
             (runDatabase . runTransaction . mapM_ PolicyLinks.markLinked)
+    let management = Management authority publisher runDatabase config.viewerBase upload (Just grants) shares (const (pure AssociationUnavailable)) config.allowedOrigins
+    browser <- traverse (\(identifier, clientSecret, key) -> newBrowserSession (BrowserConfig config.viewerBase config.shomeiPolicy.issuer identifier clientSecret key) manager database authenticate) config.browser
     withAsync reconcile $ \_ ->
-      action (Management authority publisher runDatabase config.viewerBase upload (Just grants) shares (const (pure AssociationUnavailable)) config.allowedOrigins)
+      case browser of
+        Nothing -> action Nothing management
+        Just _ -> withAsync (pruneBrowserSessions management) $ \_ -> action browser management
   where
     credential = urlEncode True . encodeUtf8
 
 -- | Check the choices that span several settings before any provider is contacted.
 validateStandalone :: StandaloneConfig -> Either Text (Maybe ShareConfig, StorageConfig, SigningSource)
-validateStandalone config = (,,) <$> validateSharing config <*> storage <*> signing
+validateStandalone config = do
+  case config.browser of
+    Just (identifier, _, _)
+      | not ("https://" `Text.isPrefixOf` config.viewerBase)
+          || originValue False config.shomeiPolicy.issuer /= Right config.shomeiPolicy.issuer
+          || not ("https://" `Text.isPrefixOf` config.shomeiPolicy.issuer)
+          || identifier == config.clientId ->
+          Left "Browser sign-in requires HTTPS origins and a separate Shomei browser client.\n"
+    _ -> Right ()
+  (,,) <$> validateSharing config <*> storage <*> signing
   where
     storage = case config.storage of
       Just (PlatformBucket "gcs" bucket (Just account)) -> Right (Gcs bucket account)
