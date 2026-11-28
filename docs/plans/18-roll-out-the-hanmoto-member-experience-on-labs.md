@@ -49,11 +49,13 @@ Ship the standalone member experience on Labs and verify it with ordinary people
 
 2026-11-27 preflight and preparation. The guarded operator shell confirmed the live service was `hanmoto-00001` on image `7767575`, with HTTP 200 readiness and a recent successful backup. The public issuer advertised authorization-code, refresh and S256. The En schema review converged as `tx-c7be4324e1cee248d169e28e514f25cad3b58c756babc5c2e6d540195516598b`. The live `tenant-hanmoto.en` now hashes to `3084b694c1c13ea69c184bc0f10344a4f794572e1c0f223ba305c2664c9fd788`. The previous Linux service revision is the rollback reference. The confidential browser client is registered and the independently generated credentials are in the API runtime secret channel. [Preparation evidence](../acceptance/2026-11-27-labs-reader-preparation.md)
 
-`just member-upgrade-test` used the server and migrator from `7767575` to create data, then ran the candidate migrator and proved an existing publication was listed and openable, with its ID and revision preserved through native publishing. The web workspace in mori://tan/tan-ng-labs passed `just check` and `just test` with the staged Publications entry. Its launch switch is off by default. The reader image build is using the catalog candidate from `9f78f62`. The pilot still needs named participants for the entitled and unrelated ordinary roles.
+`just member-upgrade-test` used the server and migrator from `7767575` to create data, then ran the candidate migrator and proved an existing publication was listed and openable, with its ID and revision preserved through native publishing. The web workspace in mori://tan/tan-ng-labs passed `just check` and `just test` with the staged Publications entry. A Chromium smoke check also confirmed that an ordinary user sees both entry points with the launch switch on and sees neither with it off. Its launch switch is off by default. The reader image build is using the catalog candidate from `9f78f62`. The pilot still needs named participants for the entitled and unrelated ordinary roles.
 
 ## Surprises & Discoveries
 
 - The live En tenant was still using the earlier schema. The reviewed release updates only the tenant schema configuration, the En Deployment and the platform stamp. The operator repository owns the synchronized deployment copy at mori://tan/tan-ng-labs, project-relative `contexts/en/hanmoto.en`; its artifact-level URI is pending.
+
+- The disposable Linux builder defaulted to one Nix job. Giving Nix an explicit job limit let the same local container compile dependencies concurrently. [FRIC-19](../friction-log/19-disposable-nix-image-builder-defaults-to-one-build-job.md)
 
 ## Decision Log
 

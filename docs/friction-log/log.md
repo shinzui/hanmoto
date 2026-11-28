@@ -2,6 +2,12 @@
 
 ## 2026-11-28
 
+* **Update**: FRIC-19 resolved: The same source snapshot progressed across five concurrent builds.
+
+
+* **Addition**: FRIC-19 records detour environment friction with https://nix.dev/manual/nix/latest/command-ref/conf-file.html#conf-max-jobs: Disposable Nix image builder defaults to one build job
+
+
 * **Update**: FRIC-18 resolved: Keep callback control at the fixture issuer boundary.
 
 * **Addition**: FRIC-18 records detour interface friction with https://playwright.dev/docs/api/class-page#page-route: Playwright route does not capture a later OAuth redirect
