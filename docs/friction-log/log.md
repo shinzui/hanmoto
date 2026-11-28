@@ -2,6 +2,12 @@
 
 ## 2026-11-28
 
+* **Addition**: FRIC-22 records detour tooling friction with mori://shinzui/seihou: Reconfiguring a dependency-applied Seihou module reports every managed file as a conflict
+
+
+* **Addition**: FRIC-21 records detour documentation friction with mori://shinzui/keiro-runtime-patterns/docs/messaging-outbox: The outbox reference publisher targets a newer Shibuya than Keiro 0.22 resolves
+
+
 * **Addition**: FRIC-20 records detour tooling friction with https://hackage.haskell.org/package/openapi3: The openapi3 validator rejects populated nullable object properties
 
 

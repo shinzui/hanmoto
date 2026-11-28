@@ -1,0 +1,30 @@
+[
+  {
+    "eventType": "ShareLinkCreated",
+    "messageId": "<message-id>",
+    "payload": {
+      "actor": "owner",
+      "audience": "Internal",
+      "expiresAt": "<time>",
+      "followCurrent": false,
+      "occurredAt": "<time>",
+      "publication": "<publication>",
+      "revision": "<revision:1>",
+      "share": "<share>"
+    }
+  },
+  {
+    "eventType": "ShareLinkRevoked",
+    "messageId": "<message-id>",
+    "payload": {
+      "actor": "owner",
+      "audience": "Internal",
+      "expiresAt": "<time>",
+      "followCurrent": false,
+      "occurredAt": "<time>",
+      "publication": "<publication>",
+      "revision": "<revision:1>",
+      "share": "<share>"
+    }
+  }
+]

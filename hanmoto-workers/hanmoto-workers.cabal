@@ -33,8 +33,43 @@ library
   import: warnings, shared
   hs-source-dirs: src
   exposed-modules:
+    Hanmoto.Workers.Outbox
     Hanmoto.Workers.Registry
 
   build-depends:
     base >=4.21 && <4.22,
+    containers >=0.7 && <0.8,
+    effectful ==2.7.1.0,
+    generic-lens >=2.2 && <2.4,
     hanmoto-core ==0.1.0.0,
+    hw-kafka-client >=5.3 && <5.4,
+    keiro ==0.22.0.0,
+    kiroku-store ==0.12.0.0,
+    lens >=5.3 && <5.4,
+    shibuya-core ^>=0.12.0.0,
+    streamly-core ==0.3.1,
+    text >=2.1 && <2.2,
+    time >=1.12 && <1.15,
+
+executable hanmoto-worker
+  import: warnings, shared
+  hs-source-dirs: app
+  main-is: Main.hs
+  ghc-options:
+    -threaded
+    -rtsopts
+    -with-rtsopts=-N
+
+  build-depends:
+    base >=4.21 && <4.22,
+    effectful ==2.7.1.0,
+    hanmoto-migrations ==0.1.0.0,
+    hanmoto-workers,
+    hasql >=1.10 && <1.11,
+    kiroku-store ==0.12.0.0,
+    optparse-applicative >=0.19 && <0.20,
+    settei ==0.3.0.0,
+    settei-env ==0.3.0.0,
+    settei-optparse-applicative ==0.3.0.0,
+    shibuya-core ^>=0.12.0.0,
+    text >=2.1 && <2.2,

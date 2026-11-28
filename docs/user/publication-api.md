@@ -55,6 +55,12 @@ A project index such as Mori reads associations through two routes that need `ca
 
 `GET /v1/associations/resolve?project=…&slug=…` resolves the current revision, and `&revision=n` pins a sequence number. The `status` is `resolved` with the revision, sequence, lifecycle and grant-free pinned `viewerUrl`; `withdrawn` for a withdrawn pin, never falling back to current; or `unknown` for no association, no such revision or no current revision. Storage outages are `503` problems. Pass the canonical project; aliases are not resolved here. Resolution never says whether a reader may view the publication. The [consumer fixture](../../tests/fixtures/mori-association-feed/v1.json) holds the served shapes. [Feed check](../../hanmoto-server/test/MoriFeedTest.hs)
 
+## Publication events
+
+Hanmoto publishes the `hanmoto.v1` facts to the Kafka topic `hanmoto.publications.v1`, keyed by publication ID. Each message carries Keiro's `keiro-*` headers. The event type is in `keiro-event-type`, and the stable message identity in `keiro-source` and `keiro-message-id`. The JSON payload holds `publication`, `actor`, `occurredAt`, an optional `agentSession`, and the fact's identities: revision ID and sequence, manifest digest, label ID, share ID with audience, pin and expiry, or project and slug. Payloads never include titles, descriptions, notes, label names, withdrawal reasons, authored content, view grants or guest tokens; read those from the API with your own authority.
+
+Delivery is at least once. Deduplicate on the source and message ID, and rely on the key for per-publication order. Delete derived data when `PublicationErased` arrives. The [share-fact fixture](../../tests/fixtures/hanmoto-v1/share-link-facts.json) shows the served share payloads. [Event check](../../hanmoto-server/test/PublicationEventsTest.hs) · [ADR 017](../adr/017-publish-hanmoto-v1-facts-through-the-outbox-to-kafka.md)
+
 ## Discussion sources
 
 The discussion-source routes are relative to `/v1/publications/{publication}`. Each requires an authorized reader and a `canonicalRef` query parameter that matches the trusted publication association.

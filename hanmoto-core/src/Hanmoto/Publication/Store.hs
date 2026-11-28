@@ -35,6 +35,7 @@ import Data.Time (UTCTime, getCurrentTime)
 import Effectful (Eff, IOE, liftIO, (:>))
 import Effectful.Error.Static (Error)
 import Hanmoto.Generated.Nominals (labelIdText, parseLabelId)
+import Hanmoto.Integration.Events qualified as Integration
 import Hanmoto.Publication.Activity qualified as Activity
 import Hanmoto.Publication.Association qualified as Association
 import Hanmoto.Publication.Catalog qualified as Catalog
@@ -53,6 +54,7 @@ import Hasql.Transaction qualified as Tx
 import Keiki.Core qualified as Keiki
 import Keiro.Codec (decodeRecorded)
 import Keiro.Command qualified as Keiro
+import Keiro.Outbox (ProducerEnqueueOutcome (ProducerIdentityConflict))
 import Keiro.Stream (entityStream, streamName)
 import Kiroku.Store.Effect (Store)
 import Kiroku.Store.Effect.Resource (KirokuStoreResource)
@@ -175,13 +177,16 @@ submitPublicationAudited administrative publication actor key mutation onCommit 
         Nothing
           | snapshot.version /= latest.version || committedVersion /= latest.version + 1 ->
               pure (Keiro.RollbackSqlTransaction Nothing)
-          | [(event, _)] <- events,
+          | [(event, recorded)] <- events,
             Just projection <- projectEvent latest.state event -> do
               before <- Association.readAssociationTx publicationKey
               claimed <- claimAssociation publicationKey mutation event
-              if not claimed
-                then pure (Keiro.RollbackSqlTransaction (Just (Left SlugTaken)))
-                else commitEvent committedVersion event projection (Association.associationChanges before mutation event latest.state projection)
+              published <- traverse (Integration.enqueuePublicationFact recorded) (Integration.publicationFact publicationKey actor mutation before event projection)
+              case (claimed, published) of
+                (False, _) -> pure (Keiro.RollbackSqlTransaction (Just (Left SlugTaken)))
+                -- A changed mapping for a replayed event is producer drift, not a duplicate.
+                (_, Just (ProducerIdentityConflict _ _)) -> pure (Keiro.RollbackSqlTransaction (Just (Left PublicationStreamFailure)))
+                _ -> commitEvent committedVersion event projection (Association.associationChanges before mutation event latest.state projection)
           | otherwise ->
               pure (Keiro.RollbackSqlTransaction (Just (Left PublicationStreamFailure)))
       where

@@ -91,6 +91,8 @@
         hanmoto-server = executables config.haskellProject.applicationScope.hanmoto-server;
         hanmoto-gateway = executables config.haskellProject.applicationScope.hanmoto-server;
         hanmoto-migrate = executables config.haskellProject.applicationScope.hanmoto-migrations;
+        # The integration outbox publisher; links librdkafka through hw-kafka-client.
+        hanmoto-worker = executables config.haskellProject.applicationScope.hanmoto-workers;
         default = config.packages.hanmoto-server;
       } // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
         # One image for the three workloads in nagare/Config.hs. The API is the

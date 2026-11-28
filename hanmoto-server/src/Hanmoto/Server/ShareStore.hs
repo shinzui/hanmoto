@@ -21,6 +21,7 @@ import Data.Text qualified as Text
 import Data.Time (UTCTime)
 import Effectful (Eff, (:>))
 import Hanmoto.Api.Publication.Access qualified as Api
+import Hanmoto.Integration.Events qualified as Integration
 import Hanmoto.Publication.Activity qualified as Activity
 import Hasql.Decoders qualified as Dec
 import Hasql.DynamicStatements.Snippet qualified as Snippet
@@ -91,7 +92,7 @@ activateShare administrative identifier instant =
           RETURNING sequence, share_id, publication_id, actor, recorded_at, revision_id, audience, expires_at
           """
           (Dec.rowMaybe factRow)
-    forM_ fact (record administrative Activity.ShareCreated)
+    forM_ fact (record administrative Integration.ShareCreatedFact)
 
 revokeShare :: (Store :> es) => Bool -> Text -> Text -> Text -> UTCTime -> Eff es Bool
 revokeShare administrative publication identifier actor instant =
@@ -112,7 +113,7 @@ revokeShare administrative publication identifier actor instant =
           """
           (Dec.rowMaybe factRow)
     case fact of
-      Just row -> True <$ record administrative Activity.ShareRevoked row
+      Just row -> True <$ record administrative Integration.ShareRevokedFact row
       Nothing ->
         Tx.statement input $
           statement
@@ -135,12 +136,18 @@ factRow =
     <*> column Dec.text
     <*> column Dec.timestamptz
 
-record :: Bool -> Activity.ActivityKind -> ShareFact -> Tx.Transaction ()
-record administrative kind (ShareFact sequenceNumber share publication actor instant revision audience expiry) =
+-- | Record the activity entry and the public fact with the share fact.
+record :: Bool -> Integration.ShareFactKind -> ShareFact -> Tx.Transaction ()
+record administrative kind (ShareFact sequenceNumber share publication actor instant revision audience expiry) = do
   void $
     Activity.recordActivity $
-      Activity.ActivityRecord publication ("share:" <> Text.pack (show sequenceNumber)) instant kind actor Nothing revision Nothing administrative $
+      Activity.ActivityRecord publication ("share:" <> Text.pack (show sequenceNumber)) instant activityKind actor Nothing revision Nothing administrative $
         object ["share" .= share, "audience" .= audience, "expiresAt" .= expiry]
+  Integration.enqueueShareFact kind share (Integration.shareFact kind share publication actor instant revision audience expiry)
+  where
+    activityKind = case kind of
+      Integration.ShareCreatedFact -> Activity.ShareCreated
+      Integration.ShareRevokedFact -> Activity.ShareRevoked
 
 lookupShare :: (Store :> es) => Text -> UTCTime -> Eff es (Maybe Share)
 lookupShare digest instant =

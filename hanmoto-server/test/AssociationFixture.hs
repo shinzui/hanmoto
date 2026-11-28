@@ -60,6 +60,8 @@ fixtureAuthority roles publishers =
         atomicModifyIORef' roles (\current -> (Map.alter (Just . apply changes . maybe [] id) publication current, ()))
         pure (Right ()),
       Auth.holdsDirectly = \principal permission publication -> Right <$> decide principal permission (Auth.ExistingPublication publication),
+      Auth.changeShare = \_ _ _ -> pure (Right ()),
+      Auth.checkShare = \_ _ -> pure (Right ()),
       Auth.lookup = \principal permission -> do
         publications <- Map.keys <$> readIORef roles
         allowed <- traverse (\publication -> (publication,) <$> decide principal permission (Auth.ExistingPublication publication)) publications
@@ -83,6 +85,8 @@ fixtureAuthority roles publishers =
               Auth.Manage -> [Auth.Owner, Auth.Manager]
               Auth.Erase -> [Auth.Owner]
               Auth.Own -> [Auth.Owner]
+              Auth.ShareInternal -> [Auth.Owner, Auth.Manager]
+              Auth.ShareExternal -> [Auth.Owner, Auth.Manager]
               _ -> []
         pure (any (\(subject, role) -> subject == principal.subject && role `elem` accepted) held)
     apply changes held = Set.toList (foldl update (Set.fromList held) changes)

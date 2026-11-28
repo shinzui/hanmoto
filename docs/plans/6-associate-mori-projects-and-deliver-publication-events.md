@@ -84,6 +84,22 @@ M3, consumers receive the versioned `hanmoto.v1` event family.
   passed.
 - [ ] M3. A restartable worker delivers the versioned public event family with consumer
   deduplication evidence and bounded payloads.
+  Producer side completed 2026-11-28. `just publication-events-test` passed against the shared
+  Redpanda v26.2.1 on `127.0.0.1:9092` under a unique topic prefix. A publish replayed with its
+  original key added no outbox row. The broker received a batch whose worker then reported
+  every row failed, as if it died after receipt; a restarted publisher resent the same message
+  IDs and payloads. Deduplicated on `keiro-message-id`, the consumer saw `PublicationCreated`,
+  `RevisionPublished`, `PublicationProjectAssociated`, `ShareLinkCreated`, `ShareLinkRevoked`, a
+  second `RevisionPublished` and `CurrentRevisionChanged`, in order, keyed by publication and
+  attributed to the owner. No payload or header held the authored text, title, share note,
+  guest token or view-grant token. The share facts match
+  [the producer fixture](../../tests/fixtures/hanmoto-v1/share-link-facts.json). The
+  Nix-built `hanmoto-worker` links librdkafka 2.15.0, started under Shibuya supervision against
+  a migrated database and drained on interrupt. All 16 Cabal suites passed in the Kafka-enabled
+  shell. Open: consumer-owned mapping evidence from Kawa under
+  mori://shinzui/kawa/okf/improvement-requests/concepts/IR-7 (proposed), the Kizashi trigger
+  agreement, and the deployed Nagare broker and worker, which belong to
+  [Plan 7](7-deploy-hanmoto-and-prove-the-publication-use-cases.md).
 
 ## Surprises & Discoveries
 
@@ -103,6 +119,13 @@ M3, consumers receive the versioned `hanmoto.v1` event family.
 - 2026-11-28. The `openapi3` validator checks a value inside the nullable `anyOf` wrapper
   against the wrapper itself, so populated nested association objects are validated as their
   own components. See [FRIC-20](../friction-log/20-the-openapi3-validator-rejects-populated-nullable-object-properties.md).
+
+- 2026-11-28. Keiro 0.22 resolves Shibuya 0.12, while the Danwa reference publisher and the
+  outbox guide target Keiro 0.26 and Shibuya 0.13. The worker uses the 0.12 adapter and runs under
+  `runTracingNoop`. See [FRIC-21](../friction-log/21-the-outbox-reference-publisher-targets-a-newer-shibuya-than-keiro-0-22-resolves.md).
+- 2026-11-28. Reconfiguring `nix-haskell-flake` to enable `nix.kafka` reported every managed file
+  as a conflict although none had changed. `--force` on a clean tree changed only
+  `nix/haskell.nix`. See [FRIC-22](../friction-log/22-reconfiguring-a-dependency-applied-seihou-module-reports-every-managed-file-as-a-conflict.md).
 
 ## Decision Log
 
@@ -160,6 +183,17 @@ M3, consumers receive the versioned `hanmoto.v1` event family.
   96 characters. IR-74 does not yet fix a slug grammar, and this is a subset of any segment Mori
   can render. A standalone deployment without `HANMOTO_MORI_URL` publishes normally and answers
   association requests with `reference_unavailable`.
+
+- 2026-11-28. Carry `hanmoto.v1` on Kafka through the Keiro outbox, as
+  mori://shinzui/keiro-runtime-patterns/okf/adrs/concepts/ADR-3 prescribes, with Redpanda as the
+  local and Nagare broker. Enqueue publication facts in their event transaction under the frozen
+  producer `(hanmoto, hanmoto.publication-facts, hanmoto)`, and share facts in their share-fact
+  transaction under a UUIDv5 of share and kind. Publish with a Shibuya-supervised
+  `hanmoto-worker` using per-key head-of-line ordering, 10 attempts, a 2-second backoff and dead
+  rows kept in `keiro.keiro_outbox`, with no Kafka dead-letter topic. Payloads exclude every
+  erasable or credential value. Use the shared machine Redpanda with unique topic prefixes for
+  tests rather than a private cluster. See
+  [ADR 017](../adr/017-publish-hanmoto-v1-facts-through-the-outbox-to-kafka.md).
 
 ## Outcomes & Retrospective
 

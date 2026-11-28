@@ -43,6 +43,10 @@ port. An empty list disables cross-origin management requests. Nagare sets
 the same variable through `HANMOTO_NAGARE_UI_ORIGINS`.
 [Interface guide](build-a-management-interface.md) · [Nagare runbook](deploy-on-nagare.md)
 
+## Publish integration events
+
+Run `hanmoto-worker` beside the API to publish the integration outbox. Set `DATABASE_URL` to the API's database and `HANMOTO_KAFKA_BROKERS` to a comma-separated list of Kafka-compatible brokers, such as a Nagare Redpanda broker. `HANMOTO_EVENTS_TOPIC_PREFIX` defaults to empty, which publishes to `hanmoto.publications.v1`. Use `--deployment-contract-json` for the full contract. While the worker is stopped, facts wait in `keiro.keiro_outbox`. Rows that fail 10 times are kept as `dead` for review with the Keiro operations console.
+
 ## Deployment administrators
 
 Provision the administrator’s Shomei subject as a member of

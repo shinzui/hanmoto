@@ -21,3 +21,6 @@ db/
 .artifacts/
 
 /.dev/
+
+/hanmoto-core/src/keiro-dsl-cabal-fragment.workspace.*.txt
+/hanmoto-core/src/keiro-dsl-migration-report.workspace.*.txt

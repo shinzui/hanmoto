@@ -6,6 +6,8 @@
 
 * **Documentation**: Document the association feed, resolver and indexer relation for project indexes.
 
+* **Documentation**: Describe the hanmoto.v1 publication events and how to run the outbox worker.
+
 ## 2026-11-27
 
 * **Documentation**: Document the allowed browser origins for standalone and Nagare deployments.
