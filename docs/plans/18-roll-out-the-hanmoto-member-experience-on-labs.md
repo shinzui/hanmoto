@@ -11,6 +11,18 @@ provenance:
     model: "gpt-6.2-sol"
     harness: "codex-cli"
     at: 2026-11-27T21:20:18Z
+  revisions:
+    - model: "gpt-6.2-astra"
+      harness: "codex-cli"
+      at: 2026-11-27T22:09:25Z
+      mode: "update"
+      note: "Specified reader enrollment, release secrets and live participant acceptance"
+  reviews:
+    - model: "gpt-6.2-astra"
+      harness: "codex-cli"
+      at: 2026-11-27T22:09:26Z
+      verdict: "approved"
+      note: "Specified reader enrollment, release secrets and live participant acceptance"
 ---
 
 # Roll out the Hanmoto member experience on Labs
@@ -48,15 +60,15 @@ The Labs portal and app landing page are separate. The portal's ordinary-member 
 
 M1. Confirm the current Labs workloads and deployed schema before planning a change. Use `config/publication.en` as the Hanmoto schema source and review the target tenant update through the installed Labs Nagare workflow. Apply the newer schema before the image that writes policy links. Build the Linux image, include the member session migration and application configuration when available, and verify the PostgreSQL release hook and disposable upgrade from existing data. Record the ordered reviews, known-good revision and image references, and the documented operator recovery procedure. Verify an existing publication appears in the newer catalog before relying on it for onboarding.
 
-Register a dedicated confidential Shomei browser client with its exact viewer callback and keep the issued secret in the app's Nagare secret store. Scope the browser configuration to the viewer host. Use the app's En tenant to enroll identified pilot principals as `person` subjects with ordinary `member` grants. Give one non-admin `creator` and ordinary publisher or manager permissions where applicable. Give one reader a view role on the pilot publication and keep a separate enrolled person without that role. The shared Labs En tenant workflow must resolve subjects from verified Shomei identities. Use existing team capabilities only once the chosen team and its membership are established in the Hanmoto tenant. Do not grant fleet administration as an onboarding shortcut.
+Register a dedicated confidential Shomei browser client with its exact viewer callback and keep the issued secret and the separate session encryption key in the API app’s Nagare secret store. Keep the existing private introspection credential distinct. Confirm the gateway receives none of these settings and newly started API replicas can resume the same browser session. Scope the browser configuration to the viewer host. Use the app's En tenant to enroll identified pilot principals as `person` subjects with ordinary `member` grants. Give one non-admin `creator` and ordinary publisher or manager permissions where applicable. Give one reader a view role on the pilot publication and keep a separate enrolled person without that role. The private Hanmoto tenant enrollment workflow must resolve subjects from verified Shomei identities. Use existing team capabilities only once the chosen team and its membership are established in the Hanmoto tenant. Do not grant fleet administration as an onboarding shortcut.
 
-M2. With the accepted viewer candidate, use the operator-reviewed deploy workflow to promote the service and release hook. Check existing IDs, native bearer access, isolated iframe and gateway readiness. Have a real Labs reader open a stable pinned link from a clean browser, use their own passkey and land on the original path with authored content loaded. Repeat with an existing Labs session and a different authenticated reader lacking permission. Record the outcome before announcing the portal entry.
+M2. With the accepted viewer candidate, use the operator-reviewed deploy workflow to promote the service and release hook. Check existing IDs, native bearer access, isolated iframe and gateway readiness. Have a real Labs reader open a stable pinned link to a current or labelled revision from a clean browser, use their own passkey and land on the original path with authored content loaded. Repeat with an existing Labs session and a different authenticated reader lacking permission. Record the outcome before announcing the portal entry.
 
 M3. Stage the **Publications** link in ordinary navigation in mori://tan/tan-ng-labs. Its implementation is in the portal shell and landing page, with artifact-level URIs pending for the project-relative `web/apps/portal/src/shell/navigation.ts` and `web/apps/portal/src/routes/_shell/index.tsx`. Release with the portal's existing app deployment workflow. Enable it after proving the combined browser candidate with ordinary accounts. Update Labs-facing docs with the URL, how members get ordinary access, and how an access problem is handled. Record dated evidence under `docs/acceptance/` with image and app revision, roles as labels, and observed results. Omit personal bearer tokens and grant or guest URLs from evidence.
 
 ## Concrete Steps
 
-From the Hanmoto root, run the disposable and configuration gates with the real-provider binary settings in [Operate standalone Hanmoto](../user/operate-standalone.md#verify). Run full browser publishing and sharing checks before the M3 candidate.
+From the Hanmoto root, run the disposable and configuration gates with the real-provider binary settings in [Operate standalone Hanmoto](../user/operate-standalone.md#verify). Run the viewer, interface and deployment render checks for the reader pilot. Add the publishing, sharing and docs checks for the M3 candidate when their recipes exist.
 
 ```bash
 nix develop
@@ -68,7 +80,7 @@ just deployment-render-test
 just docs-check
 ```
 
-In the Labs operator shell, using the pinned toolchain and approvals for the Labs context, run these read-only checks before making a plan. Confirm the context is `intranet`, the target is the Labs cluster, the live probes answer 200, and no unexpected app revision is serving.
+In the Labs operator shell, using the pinned toolchain and approvals for the Labs context, run these read-only checks before preparing a deployment review. Confirm the context is `intranet`, the target is the Labs cluster, the live probes answer 200, and no unexpected app revision is serving.
 
 ```bash
 nagarectl context guard
@@ -77,11 +89,13 @@ kubectl -n personal get ksvc hanmoto
 curl -fsS https://hanmoto.labs.topagentnetwork.net/health/ready
 ```
 
-Register the browser client through Shomei only once the actual callback has been validated. Use the exact option names reported by the Labs Pod and store the client secret without adding it to log output or plan text.
+Check existing Shomei clients after validating the callback and before registering another client.
 
 ```bash
-kubectl -n nagare-system exec deploy/shomei --   env LC_ALL=C.UTF-8 shomei-admin oauth-clients create     --display-name 'Hanmoto Labs Browser' --type confidential     --redirect-uri https://hanmoto.labs.topagentnetwork.net/auth/callback --scope openid
+kubectl -n nagare-system exec deploy/shomei -- shomei-admin oauth-clients list
 ```
+
+If registration is needed, use the operator’s secret-capture workflow for oauth-clients create with type confidential, scope openid and the exact callback https://hanmoto.labs.topagentnetwork.net/auth/callback. The command prints the client secret once.
 
 Package and apply reviews as described in the [deployment runbook](../user/deploy-on-nagare.md). The platform schema review, migration and image are recorded together in the release evidence. In mori://tan/tan-ng-labs, use its `web/` workspace and run `just check` and `just test` for the portal navigation change. Verify an ordinary portal user sees the link without opening any administrative page.
 
@@ -89,7 +103,7 @@ Package and apply reviews as described in the [deployment runbook](../user/deplo
 
 M1 confirms that the target Shomei issuer supports authorization code and PKCE, the registered callback matches, the review uses the intended En tenant and schema, and the application catalog API can serve existing data after migration. Prove the native bearer publish and view journey still works. M2 proves one clean passkey flow and one existing Labs session, returns both people to the same current or pinned path, and verifies a different person's denial without metadata leaks. Use access-controlled test publications and confirm browser credentials remain on the viewer host.
 
-M3 is accepted when a non-admin publisher follows **Publications**, creates a publication containing HTML and an asset, and revises it. A second ordinary person opens the resulting member link under their own access. A guest session opens an external link and a fresh guest visit fails after revocation. An ordinary member without creator authority can browse their permitted catalog and has no publish action. Check the direct viewer URL, content isolation and machine API alongside the browser workflows. Record which candidate served each proof.
+M3 is accepted when a non-admin publisher follows **Publications**, creates a publication containing HTML and an asset, and revises it. First confirm a second enrolled person lacks access to this newly created publication. The owner then grants the Viewer role on this publication to that person’s verified subject through the existing role-management workflow. Have the person reopen the same latest-revision link and confirm the revised page appears. Record this provisioning step separately from link copy. A guest session opens an external link and a fresh guest visit fails after revocation. An ordinary member without creator authority can browse their permitted catalog and has no New publication action. A viewer who also lacks publish on the selected publication sees no revision upload action. Check the direct viewer URL, content isolation and machine API alongside the browser workflows. Have the pilot participants find the portal entry, distinguish latest from pinned, and recover from a denied member link using the on-screen guidance. Record where anyone needed operator help, the observed outcome and which candidate served each proof.
 
 ## Idempotence and Recovery
 

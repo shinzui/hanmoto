@@ -27,7 +27,10 @@ Pinned links retain their concrete revision. Follow-current links resolve a
 concrete revision at redemption. The transport integration plan owns delivery of these facts to consumers.
 
 The audience selects the En permission needed to create the link. Both
-audiences use the same bearer redemption flow. The share host rate limits
+audiences use the same bearer redemption flow. A member link is the grant-free
+viewer URL for the latest or a specific revision. Copying it creates no share
+record and grants no role. The viewer checks the recipient’s own revision access
+on each open. A browser action labelled “Copy member link” must use that URL. The share host rate limits
 the direct connection address, caps the grant at the earlier of link expiry
 and the configured grant lifetime, and serves an opaque sandbox.
 

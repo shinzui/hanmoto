@@ -11,6 +11,18 @@ provenance:
     model: "gpt-6.2-sol"
     harness: "codex-cli"
     at: 2026-11-27T21:20:18Z
+  revisions:
+    - model: "gpt-6.2-astra"
+      harness: "codex-cli"
+      at: 2026-11-27T22:09:25Z
+      mode: "update"
+      note: "Distinguished member URLs from bearer shares and matched controls to server permissions"
+  reviews:
+    - model: "gpt-6.2-astra"
+      harness: "codex-cli"
+      at: 2026-11-27T22:09:25Z
+      verdict: "approved"
+      note: "Distinguished member URLs from bearer shares and matched controls to server permissions"
 ---
 
 # Share Hanmoto publications from the browser
@@ -45,9 +57,9 @@ Share records include an ID, lifecycle state and expiry. The secret guest URL is
 
 ## Plan of Work
 
-M1. Add a Share action to publication detail where the caller has internal-sharing authority. Copy a stable member URL for the current or chosen visible revision. Explain in the dialog that people who already have access can open it with their Labs identity. Follow the current behavior on missing or forbidden revisions and keep view grants out of the clipboard. Reuse the publication detail URL fields or construct the same viewer path through the existing route helpers.
+M1. Add a Share action to publication detail where the caller has internal-sharing authority. Label the choices “Latest revision” and “This revision”. The latest URL is /publications/{publication}. The returned viewerUrl includes /revisions/{revision} and stays pinned. Copying a member URL performs no write. The API’s Internal share audience also mints a bearer link and is unsuitable for this action. Explain in the dialog that people who already have access can open it with their Labs identity. Follow the current behavior on missing or forbidden revisions and keep view grants out of the clipboard. Reuse the publication detail URL fields or construct the same viewer path through the existing route helpers.
 
-M2. Extend the cookie-authenticated mount to allow only the existing share operations needed by the screen. Offer external link creation to callers with external-sharing capability. Pin to a selected revision or current at creation, require an expiry valid under the deployment policy, and show the resulting guest URL for copying. List active links by retained metadata using the existing cursor contract. Expose revocation according to server authority. Handle an interrupted creation with the same operation key and guide the manager to revoke and replace an unrecoverable URL. Keep response bodies, clipboard values and guest paths out of browser and deployment telemetry. Use the existing guest shell and content gateway for redemption.
+M2. Extend the cookie-authenticated mount to allow only the existing share operations needed by the screen. Offer external link creation to callers with external-sharing capability. Pin to a selected revision or current at creation, and use the server’s default expiry when omitted. Explain that anyone with the link can open this fixed revision until expiry. Show the resulting guest URL for copying. Show the returned expiry and explain that the secret URL is available to copy only now. Offer selectable text if clipboard access fails. List active links with `status=active` when the caller has `share_internal`, and offer Revoke when the caller has `manage`. Identify the selected link by revision and expiry and explain that existing content grants can last until expiry. Return focus to Share when the dialog closes and announce copy or revocation only on success. Handle an interrupted creation with the same operation key and guide the manager to revoke and replace an unrecoverable URL. Keep response bodies, clipboard values and guest paths out of browser and deployment telemetry. Use the existing guest shell and content gateway for redemption.
 
 ## Concrete Steps
 
@@ -64,7 +76,7 @@ The new test should demonstrate member link copy and open, issuance and guest re
 
 ## Validation and Acceptance
 
-Copy a member link and open it with an ordinary reader authorized for the chosen revision. Repeat as an unrelated person and verify that no authored content or title is returned. If the signed-in viewer is still in local development, prove the same URL and backend permission first, then combine with that viewer before the Labs pilot. Use a publisher with external authority to create a link through **Share**. Open it without a session on the guest host, observe the pinned content and its relative assets, revoke it in the management UI, and visit the same guest URL with a fresh context. Confirm that link metadata appears without the guest URL and that a reader cannot create or revoke external links through a direct API call. Simulate losing the creation response and exercise the link replacement path.
+Copy a member link and open it with an ordinary reader authorized for the chosen revision. Repeat as an unrelated person and verify that no authored content or title is returned. If the viewer is still in development, check the generated URL and backend permission first. Accept M1 only after the signed-in viewer opens it. Exercise both link choices across a new publish, with a labelled older revision for the view-only reader. Use a non-admin owner or manager with share_external to create a link through **Share**. Open it without a session on the guest host, observe the pinned content and its relative assets, revoke it in the management UI, and visit the same guest URL with a fresh context. Confirm that link metadata appears without the guest URL and that a reader cannot create or revoke external links through a direct API call. Simulate losing the creation response and exercise the link replacement path.
 
 ## Idempotence and Recovery
 
@@ -72,4 +84,4 @@ Reuse an idempotency key for a retried create intent. If a response is lost afte
 
 ## Interfaces and Dependencies
 
-Hard prerequisites are M1 of [docs/plans/15-open-hanmoto-publication-links-with-labs-sign-in.md](15-open-hanmoto-publication-links-with-labs-sign-in.md) for browser session and API access and M1 of [docs/plans/16-browse-and-publish-hanmoto-revisions-in-the-browser.md](16-browse-and-publish-hanmoto-revisions-in-the-browser.md) for the detail action area. The signed-in viewer in the former plan's M2 is a soft dependency while developing against fixtures. The browser share controls consume the existing guest lifecycle, and the Labs rollout proves both link types in the deployed environment.
+Hard prerequisites are M1 of [docs/plans/15-open-hanmoto-publication-links-with-labs-sign-in.md](15-open-hanmoto-publication-links-with-labs-sign-in.md) for browser session and API access and M1 of [docs/plans/16-browse-and-publish-hanmoto-revisions-in-the-browser.md](16-browse-and-publish-hanmoto-revisions-in-the-browser.md) for the detail action area. The signed-in viewer in the former plan's M2 is required to accept the M1 recipient journey. Development against fixtures can proceed earlier. The browser share controls consume the existing guest lifecycle, and the Labs rollout proves both link types in the deployed environment.
