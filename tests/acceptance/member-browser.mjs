@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+import {join} from "node:path";
 import {pathToFileURL} from "node:url";
 
 const input = JSON.parse(readFileSync(0, "utf8"));
@@ -15,7 +16,8 @@ const sessionPath = "/app/api/v1/session";
 const cookieName = "__Host-hanmoto";
 
 async function newPage() {
-  const page = await browser.newPage();
+  const context = await browser.newContext();
+  const page = await context.newPage();
   page.setDefaultTimeout(7_000);
   return page;
 }
@@ -51,7 +53,7 @@ async function sessionAcceptance() {
   const login = (await reader.context().cookies()).find(cookie => cookie.name === "__Host-hanmoto-login");
   const copied = await stranger.goto(callback);
   assert.equal(copied.status(), 400);
-  assert.equal((await reader.goto(callback)).status(), 404); // M1 has no catalog page.
+  assert.equal((await reader.goto(callback)).status(), 200);
   assert.equal(new URL(reader.url()).pathname, "/");
   await stranger.context().addCookies([login]);
   assert.equal((await stranger.goto(callback)).status(), 400);
@@ -156,9 +158,129 @@ async function viewerAcceptance() {
   assert.equal(await reader.locator("iframe").count(), 0);
 }
 
+async function publishingAcceptance() {
+  const id = input.publication;
+  const manage = "/manage/publications/" + id;
+  const reader = await newPage();
+  const folder = join(input.directory, "browser-bundle");
+  await signIn(reader);
+  await reader.getByRole("link", {name: "Member publication", exact: true}).waitFor();
+  assert.equal(await reader.getByRole("link", {name: "New publication"}).count(), 0);
+  assert.equal(await reader.getByText("Private to the owner").count(), 0);
+  assert.equal(await reader.locator(`[href*="${input.otherPublication}"]`).count(), 0);
+  const search = reader.getByLabel("Search publications");
+  await search.fill("Member");
+  await search.press("Enter");
+  await reader.waitForURL(input.viewer + "/?q=Member");
+  const historyRequests = [];
+  reader.on("request", request => {
+    if (new URL(request.url()).pathname.endsWith(id + "/revisions")) historyRequests.push(request.url());
+  });
+  await reader.getByRole("link", {name: "Member publication", exact: true}).click();
+  await reader.getByRole("link", {name: "pilot"}).waitFor();
+  assert.equal(await reader.getByRole("link", {name: "Publish a revision"}).count(), 0);
+  assert.deepEqual(historyRequests, []);
+  await reader.getByRole("link", {name: "Latest revision"}).click();
+  await reader.frameLocator("iframe").getByText("Second member revision").waitFor();
+  await reader.goto(input.viewer + manage + "?q=Member");
+  await reader.getByRole("link", {name: "pilot"}).click();
+  await reader.frameLocator("iframe").getByText("First member revision").waitFor();
+  await reader.goto(input.viewer + manage + "?q=Member");
+  await reader.getByRole("link", {name: "Publications", exact: true}).click();
+  await reader.getByRole("link", {name: "Member publication", exact: true}).waitFor();
+  assert.equal(await search.inputValue(), "Member");
+  await search.fill("Private");
+  await search.press("Enter");
+  await reader.getByText("No publications match your search.").waitFor();
+  await reader.getByRole("button", {name: "Clear search"}).click();
+  await reader.getByRole("link", {name: "Member publication", exact: true}).waitFor();
+  assert.equal(await status(reader, "/app/api/v1/publications/pub_00000000000000000000000001", {
+    method: "PUT", headers: {"Content-Type": "application/json", "Idempotency-Key": "reader-denied-create"},
+    body: JSON.stringify({title: "Reader cannot create"}),
+  }), 403);
+
+  const owner = await newPage();
+  await owner.setViewportSize({width: 390, height: 780});
+  await signIn(owner, "/", "Owner");
+  await owner.getByRole("link", {name: "New publication"}).press("Enter");
+  await owner.getByLabel("Title", {exact: true}).fill("Browser-authored publication");
+  const folderPicker = owner.getByLabel("Folder", {exact: true});
+  await folderPicker.setInputFiles(join(input.directory, "missing-entry"));
+  await owner.getByText("Choose a folder with a top-level index.html.").waitFor();
+  assert.equal(await owner.getByRole("button", {name: "Publish", exact: true}).isDisabled(), true);
+  await folderPicker.setInputFiles(folder);
+  await owner.getByText("index.html · 2 files", {exact: false}).waitFor();
+  const control = (page, command) => status(page, "/_fixture/session", {method: "POST", body: command});
+  assert.equal(await control(owner, "refresh"), 204);
+  assert.equal(await control(owner, "lose-publish"), 204);
+  await owner.getByRole("button", {name: "Publish", exact: true}).press("Enter");
+  await owner.getByText("Publishing was interrupted.", {exact: false}).waitFor();
+  assert.equal(await owner.locator(":focus").getAttribute("id"), "publish-status");
+  await owner.reload();
+  await owner.getByText("Reselect the same files", {exact: false}).waitFor();
+  await folderPicker.setInputFiles(folder);
+  await owner.getByText("Ready to continue the pending upload.").waitFor();
+  await owner.getByRole("button", {name: "Publish", exact: true}).press("Enter");
+  await owner.getByRole("heading", {name: "Revision 1 published"}).waitFor();
+  assert.equal(await owner.locator(":focus").getAttribute("id"), "publish-result");
+
+  // Clipboard failure leaves a selected, copyable stable URL.
+  await owner.evaluate(() => Object.defineProperty(navigator.clipboard, "writeText", {value: async () => { throw new Error("Denied"); }}));
+  await owner.getByRole("button", {name: "Copy revision link"}).press("Enter");
+  const revision = await owner.getByLabel("Revision link", {exact: true}).inputValue();
+  assert.match(revision, /\/publications\/pub_[a-z0-9]+\/revisions\//);
+  assert.equal(await owner.locator(":focus").getAttribute("id"), "revision-link");
+  const publicationDetail = await owner.getByRole("link", {name: "Publication details"}).getAttribute("href");
+  const createdId = publicationDetail.split("/").at(-1);
+  await owner.getByRole("link", {name: "Open revision"}).press("Enter");
+  const first = owner.frameLocator("iframe").getByText("Browser-authored publication");
+  await first.waitFor();
+  assert.equal(await first.evaluate(element => getComputedStyle(element).color), "rgb(14, 82, 169)");
+
+  await owner.goto(input.viewer + publicationDetail);
+  await owner.getByRole("link", {name: "Revision 1", exact: true}).waitFor();
+  assert.equal(await owner.getByRole("link", {name: "Revision 1", exact: true}).count(), 1);
+  await owner.getByRole("link", {name: "Publish a revision"}).click();
+  await owner.getByLabel("HTML file", {exact: true}).waitFor();
+  await owner.getByLabel("HTML file", {exact: true}).setInputFiles(join(input.directory, "second.html"));
+  await owner.getByText("second.html · 1 files", {exact: false}).waitFor();
+  await owner.getByRole("button", {name: "Publish", exact: true}).click();
+  await owner.getByRole("heading", {name: "Revision 2 published"}).waitFor();
+  await owner.getByRole("link", {name: "Publication details"}).click();
+  await owner.getByRole("link", {name: "Publish a revision"}).click();
+  await owner.getByLabel("HTML file", {exact: true}).waitFor();
+  await owner.getByLabel("HTML file", {exact: true}).setInputFiles(join(input.directory, "third.html"));
+  await owner.getByText("third.html · 1 files", {exact: false}).waitFor();
+  assert.equal(await control(owner, "advance-current:" + createdId), 204);
+  await owner.getByRole("button", {name: "Publish", exact: true}).click();
+  const review = owner.getByRole("link", {name: "Review current revision"});
+  await review.waitFor();
+  assert.equal(await owner.getByRole("button", {name: "Publish", exact: true}).isDisabled(), true);
+  const concurrent = await owner.context().newPage();
+  await concurrent.goto(input.viewer + await review.getAttribute("href"));
+  await concurrent.frameLocator("iframe").getByText("Concurrent current revision").waitFor();
+  await concurrent.close();
+  await owner.getByRole("button", {name: "Use this as the current revision"}).click();
+  await owner.getByRole("button", {name: "Publish", exact: true}).click();
+  await owner.getByRole("heading", {name: "Revision 4 published"}).waitFor();
+
+  const editor = await newPage();
+  await signIn(editor, manage + "?publish=1", "Editor");
+  await editor.getByLabel("HTML file", {exact: true}).waitFor();
+  await editor.getByLabel("HTML file", {exact: true}).setInputFiles(join(input.directory, "third.html"));
+  await editor.getByText("third.html · 1 files", {exact: false}).waitFor();
+  assert.equal(await control(editor, "remove-editor"), 204);
+  await editor.getByRole("button", {name: "Publish", exact: true}).click();
+  await editor.getByText("Your account no longer has permission to publish here.").waitFor();
+}
+
 try {
-  await sessionAcceptance();
-  await viewerAcceptance();
+  if (input.journey === "publish") {
+    await publishingAcceptance();
+  } else {
+    await sessionAcceptance();
+    await viewerAcceptance();
+  }
 } catch (error) {
   process.stderr.write(String(error.stack ?? error) + "\n");
   process.exitCode = 1;

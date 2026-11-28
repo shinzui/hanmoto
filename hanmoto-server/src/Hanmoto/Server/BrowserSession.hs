@@ -113,6 +113,9 @@ browserRoutes browser management application request respond =
   case pathInfo request of
     ["auth", "login"] | onViewer && method == methodGet -> startLogin browser management request >>= send
     ["auth", "callback"] | onViewer && method == methodGet -> finishLogin browser management request >>= send
+    ["auth", "signed-out"]
+      | onViewer && method == methodGet ->
+          send (messagePage status200 "You signed out of Hanmoto." (signInLocation "/") "Sign in with Labs")
     ["auth", "logout"] | onViewer && method == methodPost -> logout >>= send
     "app" : "api" : "v1" : route
       | onViewer && allowedRoute method route ->
@@ -158,7 +161,8 @@ memberPage browser management application request respond
   | not (isViewerHost browser request) =
       send (problemResponse Problems.notFound "The requested route does not exist" [])
   | requestMethod request `notElem` [methodGet, methodHead] = application request respond
-  | Just destination <- localDestination ("/" <> Text.intercalate "/" (pathInfo request)) =
+  | Right query <- decodeUtf8' (rawQueryString request),
+    Just destination <- localDestination ("/" <> Text.intercalate "/" (pathInfo request) <> query) =
       browserCredential browser management request >>= \case
         Right _ -> application request respond
         Left SignedOut -> send (redirect (signInLocation destination) [])
@@ -170,6 +174,13 @@ memberPage browser management application request respond
 allowedRoute :: Method -> [Text] -> Bool
 allowedRoute method route = case (method, route) of
   ("GET", ["session"]) -> True
+  ("GET", ["publications"]) -> True
+  ("GET", ["publications", _, "labels"]) -> True
+  ("GET", ["publications", _, "revisions"]) -> True
+  ("PUT", ["publications", _]) -> True
+  ("POST", ["publications", _, "uploads"]) -> True
+  ("PUT", ["publications", _, "uploads", _, _]) -> True
+  ("POST", ["publications", _, "publish"]) -> True
   ("GET", ["publications", _]) -> True
   ("GET", ["publications", _, "current"]) -> True
   ("GET", ["publications", _, "revisions", _]) -> True
@@ -342,15 +353,21 @@ signInLocation :: Text -> ByteString
 signInLocation destination = "/auth/login" <> renderSimpleQuery True [("return", encodeUtf8 destination)]
 
 localDestination :: Text -> Maybe Text
-localDestination destination =
-  destination <$ case Text.splitOn "/" destination of
-    ["", ""] -> Just ()
+localDestination destination = do
+  let (path, query) = Text.breakOn "?" destination
+  case Text.splitOn "/" path of
+    ["", ""] -> pure ()
     ["", "publications", publication] -> publicId publication
     ["", "publications", publication, "revisions", revision] ->
       publicId publication >> either (const Nothing) (const (Just ())) (parseRevisionId revision)
     ["", "manage", "publications", publication] -> publicId publication
-    ["", "manage", "new"] -> Just ()
+    ["", "manage", "new"] -> pure ()
     _ -> Nothing
+  let keep (name, value) =
+        (name == "q" && maybe False ((<= 512) . Bytes.length) value)
+          || (name == "publish" && value == Just "1")
+      parameters = filter keep (parseQuery (encodeUtf8 query))
+  pure (path <> decodeUtf8 (renderQuery True parameters))
   where
     publicId raw = either (const Nothing) (const (Just ())) (KindID.parseText @"pub" raw)
 

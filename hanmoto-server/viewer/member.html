@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hanmoto · Publications</title>
+<link rel="stylesheet" href="/viewer/member.css">
+<nav aria-label="Hanmoto">
+  <a class="brand" id="home" href="/">Hanmoto</a>
+  <button id="sign-out" type="button" hidden>Sign out</button>
+</nav>
+<main id="main">
+  <header id="heading">
+    <a id="back" href="/" hidden>Publications</a>
+    <h1 id="title">Publications</h1>
+    <div id="publication-actions" class="actions"></div>
+  </header>
+  <p id="status" role="status" tabindex="-1">Loading…</p>
+  <a id="renew-session" hidden>Sign in with Labs</a>
+  <button id="retry" type="button" hidden>Retry</button>
+  <section id="catalog" hidden>
+    <form id="search" class="actions" role="search">
+      <label for="query">Search publications</label>
+      <input id="query" name="q" maxlength="120" type="search">
+      <button type="submit">Search</button>
+      <button type="button" id="clear-search" hidden>Clear search</button>
+    </form>
+    <ul id="publication-list" class="rows" aria-label="Publications"></ul>
+    <button id="more-publications" type="button" hidden>Load more publications</button>
+  </section>
+  <section id="detail" hidden>
+    <p id="description" hidden></p>
+    <p id="current" class="current"></p>
+    <section id="labels" hidden aria-labelledby="labels-heading">
+      <h2 id="labels-heading">Labelled revisions</h2>
+      <ul id="label-list" class="rows"></ul>
+      <button id="more-labels" type="button" hidden>Load more labels</button>
+    </section>
+    <section id="history" hidden aria-labelledby="history-heading">
+      <h2 id="history-heading">Revision history</h2>
+      <ul id="revision-list" class="rows"></ul>
+      <button id="more-revisions" type="button" hidden>Load more revisions</button>
+    </section>
+  </section>
+  <section id="publishing" hidden>
+    <form id="publish-form">
+      <div id="title-field" hidden>
+        <label for="publication-title">Title</label>
+        <input id="publication-title" name="title">
+      </div>
+      <p>Choose an HTML file or a folder with a top-level <code>index.html</code>. Include relative assets in the folder.</p>
+      <fieldset>
+        <legend>Publication files</legend>
+        <label for="html-file">HTML file</label>
+        <input id="html-file" type="file" accept=".html,.htm,text/html">
+        <label for="html-folder">Folder</label>
+        <input id="html-folder" type="file" webkitdirectory>
+      </fieldset>
+      <p id="selection" aria-live="polite"></p>
+      <p id="publish-status" role="status" tabindex="-1"></p>
+      <div id="conflict" hidden>
+        <p id="conflict-message"></p>
+        <p id="conflict-link"></p>
+        <button id="accept-current" type="button">Use this as the current revision</button>
+      </div>
+      <div class="actions">
+        <button id="publish" type="submit" disabled>Publish</button>
+        <button id="discard-intent" type="button" hidden>Discard pending upload</button>
+      </div>
+    </form>
+    <div id="publish-result" hidden tabindex="-1" role="status">
+      <h2 id="published-heading">Revision published</h2>
+      <p id="external-follow-count" hidden></p>
+      <div class="actions">
+        <a id="open-revision">Open revision</a>
+        <button id="copy-revision" type="button">Copy revision link</button>
+        <a id="open-latest">Latest revision</a>
+        <a id="publication-detail">Publication details</a>
+      </div>
+      <label id="revision-link-label" hidden>Revision link <input id="revision-link" type="url" readonly></label>
+      <p id="copy-feedback" aria-live="polite"></p>
+    </div>
+  </section>
+</main>
+<script type="module" src="/viewer/member.js"></script>
+</html>

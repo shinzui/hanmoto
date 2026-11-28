@@ -17,6 +17,11 @@ extra-source-files:
   test/browser-isolation.mjs
   test/fixture.woff2
   viewer/index.html
+  viewer/member-api.js
+  viewer/member-publish.js
+  viewer/member.css
+  viewer/member.html
+  viewer/member.js
   viewer/viewer.css
   viewer/viewer.js
 
@@ -63,6 +68,7 @@ library
     Hanmoto.Administration.Handler
     Hanmoto.Server.BrowserSessionStore
     Hanmoto.Server.GuestShell
+    Hanmoto.Server.MemberUi
     Hanmoto.Server.ProviderHttp
     Hanmoto.Server.ShareStore
     Hanmoto.Session.Handler

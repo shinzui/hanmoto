@@ -12,6 +12,7 @@ const member = shell.dataset.member === "true";
 const signIn = document.querySelector("#sign-in");
 const retry = document.querySelector("#retry");
 form.hidden = member;
+document.querySelector("#catalog").hidden = !member;
 signIn.href = "/auth/login?" + new URLSearchParams({return: location.pathname});
 const [, , publication, , pinned] = location.pathname.split("/");
 const resource = (member ? "/app/api" : "") + "/v1/publications/" + encodeURIComponent(publication);

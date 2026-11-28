@@ -1,0 +1,50 @@
+:root {
+  color-scheme: light dark;
+  font: 1rem/1.5 system-ui, sans-serif;
+  --rule: color-mix(in srgb, CanvasText 22%, Canvas);
+  --accent: light-dark(#07534f, #8cddd1);
+}
+[hidden] { display: none !important; }
+* { box-sizing: border-box; }
+body { margin: 0; color: CanvasText; background: Canvas; }
+nav, main { padding-inline: clamp(1rem, 5vw, 4rem); }
+nav {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 3.75rem;
+  border-bottom: 1px solid var(--rule);
+}
+main { width: min(100%, 66rem); margin: 0 auto; padding-block: 2rem 4rem; }
+header { margin-bottom: 1.5rem; }
+h1 { font-size: clamp(2rem, 5vw, 3.25rem); margin: 0.2em 0; line-height: 1.12; }
+h2 { font-size: 1.3rem; margin-top: 2rem; }
+a { color: var(--accent); text-underline-offset: 0.18em; }
+.brand { font-weight: 750; text-decoration: none; }
+button, input, select { font: inherit; }
+button, input:not([type=file]), select {
+  padding: 0.42rem 0.65rem;
+  border: 1px solid var(--rule);
+  border-radius: 0.25rem;
+}
+button { cursor: pointer; }
+button:disabled { cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+form { margin-block: 1rem; }
+label, fieldset input { display: block; }
+fieldset label { margin-top: 0.75rem; }
+fieldset { max-width: 36rem; border: 1px solid var(--rule); }
+fieldset input { max-width: 100%; }
+input[type=url] { width: min(100%, 36rem); }
+.actions { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; }
+#search label { width: 100%; font-weight: 600; }
+#query { flex: 1 1 15rem; min-width: 0; max-width: 28rem; }
+.rows { list-style: none; padding: 0; border-top: 1px solid var(--rule); }
+.rows:empty { border: 0; }
+.rows li { padding: 0.75rem 0; border-bottom: 1px solid var(--rule); overflow-wrap: anywhere; }
+.rows a { font-weight: 600; }
+.rows small { display: block; }
+.current { padding-block: 0.8rem; border-block: 1px solid var(--rule); }
+#publish-result, #conflict { margin-block: 1rem; padding: 1rem; border: 1px solid var(--rule); }
+#publish-result h2 { margin-top: 0; }
+#status:empty, #publish-status:empty, #selection:empty { display: none; }

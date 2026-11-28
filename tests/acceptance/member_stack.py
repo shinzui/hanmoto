@@ -23,6 +23,7 @@ class MemberFrontend:
         self.issuer_sessions = {}
         self.token_outage = False
         self.hold_callback = False
+        self.lose_publish = False
         self.refresh_count = 0
         self.refresh_token = None
         self.observed_cookies = set()
@@ -113,12 +114,16 @@ class MemberFrontend:
             field = "access_until" if command == "refresh" else "expires_at"
             run(["psql", self.database, "-v", "ON_ERROR_STOP=1", "-c",
                  f"UPDATE hanmoto.browser_sessions SET {field} = now() - interval '1 second'"])
+        elif command == "lose-publish":
+            self.lose_publish = True
         elif command == "hold-callback":
             self.hold_callback = True
         elif command == "outage":
             self.token_outage = True
         elif command == "recover":
             self.token_outage = False
+        elif command.startswith("advance-current:") and hasattr(self, "advance_current"):
+            self.advance_current(command.removeprefix("advance-current:"))
         elif command == "revoke":
             credentials = base64.b64encode(":".join(self.client).encode()).decode()
             connection = HTTPConnection("127.0.0.1", self.shomei, timeout=7)
@@ -189,6 +194,11 @@ class MemberFrontend:
             connection.request(request.command, request.path, body=body, headers={**headers, **(extra or {})})
             response = connection.getresponse()
             payload = response.read()
+            route = urlsplit(request.path).path
+            if self.lose_publish and route.startswith("/app/api/v1/") and route.endswith("/publish") and response.status == 200:
+                self.lose_publish = False
+                request.close_connection = True
+                return
             if capture_tokens and response.status == 200:
                 self.refresh_token = json.loads(payload)["refresh_token"]
             if authorize and self.hold_callback and response.getheader("Location", "").startswith(self.viewer + "/auth/callback?"):

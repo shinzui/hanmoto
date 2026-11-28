@@ -74,6 +74,29 @@ def exercise(stack, directory, journey):
         "remove-viewer": lambda: mutate("/roles", {"principal": reader.subject, "role": "Viewer", "present": False}),
     })
     request(services.server_port, "GET", route, expected=401)
+    if journey == "publish":
+        (source / "index.html").write_text("<p>Unrelated fixture</p>")
+        other = publish("--title", "Private to the owner")
+        selected = directory / "browser-bundle"
+        selected.mkdir()
+        (selected / "index.html").write_text('<link rel="stylesheet" href="accent.css"><p>Browser-authored publication</p>')
+        (selected / "accent.css").write_text("p { color: rgb(14, 82, 169); }")
+        not_html = directory / "missing-entry"
+        not_html.mkdir()
+        (not_html / "guide.html").write_text("<p>No entry</p>")
+        (directory / "second.html").write_text("<p>Browser revision two</p>")
+        (directory / "third.html").write_text("<p>Browser revision three</p>")
+
+        def concurrent(current_publication):
+            (source / "index.html").write_text("<p>Concurrent current revision</p>")
+            publish("--publication", current_publication)
+
+        frontend.operations["remove-editor"] = lambda: mutate("/roles", {
+            "principal": editor.subject, "role": "Editor", "present": False,
+        })
+        frontend.advance_current = concurrent
+    else:
+        other = {"publication": None}
     result = subprocess.run(
         ["node", str(ROOT / "tests/acceptance/member-browser.mjs")],
         input=json.dumps({
@@ -85,6 +108,8 @@ def exercise(stack, directory, journey):
             "journey": journey,
             "publication": first["publication"],
             "pinned": first["revision"],
+            "otherPublication": other["publication"],
+            "directory": str(directory),
         }),
         text=True, capture_output=True, timeout=120, check=False,
     )
@@ -94,7 +119,10 @@ def exercise(stack, directory, journey):
         raise AssertionError(staged.strip())
     assert not frontend.observed_cookies, "the browser sent its Hanmoto cookie to another host"
     assert frontend.replica_requests == {services.server_port, replica}, "both replicas must serve session credentials"
-    assert frontend.refresh_count == 1, "concurrent requests must rotate the provider token once"
+    if journey == "viewer":
+        assert frontend.refresh_count == 1, "concurrent requests must rotate the provider token once"
+    if journey == "publish":
+        assert frontend.refresh_count >= 1, "publishing must recover a provider session"
 
 
 if __name__ == "__main__":

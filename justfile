@@ -130,6 +130,12 @@ interface-test:
 
 # Exercise browser sessions and publication links with real providers over HTTPS.
 member-viewer-test:
+    just member-browser-test viewer
+
+member-publish-test:
+    just member-browser-test publish
+
+member-browser-test journey:
     #!/usr/bin/env bash
     set -euo pipefail
     cabal build exe:hanmoto-server exe:hanmoto-gateway exe:hanmoto-migrate exe:hanmoto
@@ -140,7 +146,7 @@ member-viewer-test:
     npm install --prefix .dev/hanmoto-browser --no-save --package-lock=false playwright@1.65.1
     .dev/hanmoto-browser/node_modules/.bin/playwright install --only-shell chromium
     export HANMOTO_PLAYWRIGHT_MODULE="$PWD/.dev/hanmoto-browser/node_modules/playwright/index.mjs"
-    python3 -B tests/acceptance/member-workflows.py
+    python3 -B tests/acceptance/member-workflows.py {{journey}}
 
 gateway-test:
     cabal test hanmoto-server:hanmoto-server-gateway

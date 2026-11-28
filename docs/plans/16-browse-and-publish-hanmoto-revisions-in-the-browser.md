@@ -17,6 +17,11 @@ provenance:
       at: 2026-11-27T22:09:25Z
       mode: "update"
       note: "Specified capability-aware detail, resumable publishing and accessible link actions"
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-28T05:41:31Z
+      mode: "implement"
+      note: "Implemented member catalog, detail and resumable browser publishing"
   reviews:
     - model: "gpt-6.2-astra"
       harness: "codex-cli"
@@ -38,8 +43,8 @@ An ordinary Labs member opens Hanmoto at its root and sees the publications they
 
 ## Progress
 
-- [ ] M1. The browser shows an authorized, searchable catalog and a usable publication detail screen. A member sees actions based on En capabilities. The screen supports the built-in links and provides an action area for sharing.
-- [ ] M2. A non-admin author publishes a two-file bundle, opens the result, and publishes a second revision. Upload retries and concurrent current changes produce useful recovery without extra revisions.
+- [x] M1 (2026-11-27). The browser shows an authorized, searchable catalog and a usable publication detail screen. A member sees actions based on En capabilities. The screen supports the built-in links and provides an action area for sharing.
+- [x] M2 (2026-11-27). A non-admin author publishes a two-file bundle, opens the result, and publishes a second revision. Upload retries and concurrent current changes produce useful recovery without extra revisions.
 
 ## Surprises & Discoveries
 
@@ -48,6 +53,10 @@ An ordinary Labs member opens Hanmoto at its root and sees the publications they
 - 2026-11-27. Use the existing browser upload proxy and typed management operations. Start with a single HTML file or a selected directory containing `index.html`. This provides a usable browser publishing flow for the same bundles the CLI already accepts.
 
 ## Outcomes & Retrospective
+
+The signed-in catalog filters through En, supports search and forward pagination, and opens a publication detail with its current and labelled revisions. History and publish controls follow the caller's capabilities. The detail action area is available to the sharing plan.
+
+`just member-publish-test` proved authorized search, a two-file browser publish, a single-file revision, a lost publish response recovered after reload without an extra revision, and an explicit recovery after a concurrent revision. The test also covered a missing entry, session refresh, a revoked editor, and keyboard publish and copy at a narrow viewport. `just interface-test` and `just cli-publish-test` passed.
 
 ## Context and Orientation
 

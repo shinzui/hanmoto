@@ -6,6 +6,7 @@ import Hanmoto.Server.BrowserSession (BrowserSession, browserRoutes, memberPage)
 import Hanmoto.Server.Cors (managementCors)
 import Hanmoto.Server.GuestShell (guestShell)
 import Hanmoto.Server.Management (Management (..), ViewGrantConfig (..), managementServer)
+import Hanmoto.Server.MemberUi (serveMemberUi)
 import Hanmoto.Server.Problem (problemFormatters, problemMiddleware)
 import Hanmoto.Server.Viewer (serveMemberViewer, serveViewer)
 import Hanmoto.Session.Handler (sessionServer)
@@ -40,7 +41,9 @@ mkAppWithBrowser browser settings liveCheck readyCheck =
     Nothing -> pure (managementCors settings.allowedOrigins viewer)
   where
     native = managementApplication (serveRoutes (Just settings) liveCheck readyCheck)
-    application = maybe native (\session -> browserRoutes session settings native) browser
+    application = case browser of
+      Just session -> serveMemberUi (memberPage session settings) (browserRoutes session settings native)
+      Nothing -> native
     viewer = case settings.viewGrants of
       Just grants ->
         case browser of
