@@ -81,7 +81,7 @@ During implementation, record the browser session and bearer API boundary in an 
 
 ## Progress
 
-EP-15, EP-16 and EP-17 are complete in the disposable stack. Live Labs was serving `7767575` at preflight. The reviewed En update has converged and matches the Hanmoto schema. A disposable upgrade from that running commit preserved an existing publication, current revision and native publishing. The portal entry is staged in mori://tan/tan-ng-labs and remains gated on pilot acceptance. [Labs release work](../plans/18-roll-out-the-hanmoto-member-experience-on-labs.md)
+EP-15, EP-16 and EP-17 are complete in the disposable stack. EP-18 has updated the live En schema, rehearsed the database upgrade, and promoted the combined `d79a66a` image as `hanmoto-00002`. The live health and clean-browser sign-in smoke checks passed. M2 needs the entitled and unrelated ordinary accounts to complete the passkey and access checks. M3 still gates enabling the staged portal entry. [Labs evidence](../acceptance/2026-11-27-labs-reader-preparation.md)
 
 ## Surprises & Discoveries
 

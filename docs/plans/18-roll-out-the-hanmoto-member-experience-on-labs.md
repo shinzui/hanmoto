@@ -43,13 +43,15 @@ Ship the standalone member experience on Labs and verify it with ordinary people
 
 ## Progress
 
-- [ ] M1. A reviewed release baseline and enrollment procedure are ready for the reader pilot. They specify the exact En schema, database migrations, image, OAuth client and non-admin test roles.
+- [x] M1 (2026-11-27). A reviewed release baseline and enrollment procedure are ready for the reader pilot. They specify the exact En schema, database migrations, image, OAuth client and non-admin test roles.
 - [ ] M2. The reader pilot proves passkey sign-in, return to the original deep link, and access denial with a second ordinary account on live Labs.
 - [ ] M3. A regular member can get from the Labs portal to the catalog, publish a page, and share it with a member and a guest. Guest revocation and native publishing have live regression evidence.
 
 2026-11-27 preflight and preparation. The guarded operator shell confirmed the live service was `hanmoto-00001` on image `7767575`, with HTTP 200 readiness and a recent successful backup. The public issuer advertised authorization-code, refresh and S256. The En schema review converged as `tx-c7be4324e1cee248d169e28e514f25cad3b58c756babc5c2e6d540195516598b`. The live `tenant-hanmoto.en` now hashes to `3084b694c1c13ea69c184bc0f10344a4f794572e1c0f223ba305c2664c9fd788`. The previous Linux service revision is the rollback reference. The confidential browser client is registered and the independently generated credentials are in the API runtime secret channel. [Preparation evidence](../acceptance/2026-11-27-labs-reader-preparation.md)
 
-`just member-upgrade-test` used the server and migrator from `7767575` to create data, then ran the candidate migrator and proved an existing publication was listed and openable, with its ID and revision preserved through native publishing. The web workspace in mori://tan/tan-ng-labs passed `just check` and `just test` with the staged Publications entry. A Chromium smoke check also confirmed that an ordinary user sees both entry points with the launch switch on and sees neither with it off. Its launch switch is off by default. The reader image build is using the catalog candidate from `9f78f62`. The pilot still needs named participants for the entitled and unrelated ordinary roles.
+`just member-upgrade-test` used the server and migrator from `7767575` to create data, then ran the candidate migrator and proved an existing publication was listed and openable, with its ID and revision preserved through native publishing. The web workspace in mori://tan/tan-ng-labs passed `just check` and `just test` with the staged Publications entry. A Chromium smoke check also confirmed that an ordinary user sees both entry points with the launch switch on and sees neither with it off. Its launch switch is off by default. The native builder packaged the combined candidate from `d79a66a` after the local container build reached a cold dependency set. Linux smoke checks confirmed the server, gateway and migration executable. Image and application reviews converged, and the migration hook succeeded. The deployed candidate is `hanmoto-00002`.
+
+M2 is in progress. An existing publication URL retained its destination through the viewer and issuer redirects, and clean Chromium reached the live passkey screen. Readiness, anonymous API denial and the guest/content host boundaries passed. Named participants still need to complete the entitled and unrelated ordinary-account journeys. Keep portal discovery disabled until the reader and member gates pass.
 
 ## Surprises & Discoveries
 
@@ -60,6 +62,8 @@ Ship the standalone member experience on Labs and verify it with ordinary people
 ## Decision Log
 
 - 2026-11-27. Use a dedicated Shomei browser client and a visible portal link. Operators provision the client and initial roles once. Subsequent member visits use the normal Labs sign-in and En authorization.
+
+- 2026-11-27. Use one image for the reader pilot and later member acceptance. The live app can exercise all browser workflows while portal discovery stays behind its launch setting.
 
 ## Outcomes & Retrospective
 
