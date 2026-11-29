@@ -135,6 +135,14 @@ M3, consumers receive the versioned `hanmoto.v1` event family.
 - 2026-11-28. Reconfiguring `nix-haskell-flake` to enable `nix.kafka` reported every managed file
   as a conflict although none had changed. `--force` on a clean tree changed only
   `nix/haskell.nix`. See [FRIC-22](../friction-log/22-reconfiguring-a-dependency-applied-seihou-module-reports-every-managed-file-as-a-conflict.md).
+- 2026-11-29. The shared Labs registry (Mori `git-1d21cafd9c36eb530cb79e0844df4725551077f2`,
+  run by mori://tan/tan-ng-labs) answers `GET /v1/refs/resolve` with the reply `bindMori`
+  expects, but only to the operator token or a principal with registry `administer`. Mori's
+  principal allow-list omits the route, and its resolver does not filter by visibility. Either
+  credential could write to the registry, so Labs leaves `HANMOTO_MORI_URL` unset.
+  mori://shinzui/mori/okf/improvement-requests/concepts/IR-75 (proposed) asks for a
+  visibility-scoped resolver for read principals. The registry also lacks several projects
+  callers would associate, including mori://shinzui/hanmoto and mori://shinzui/kikan.
 
 ## Decision Log
 
@@ -388,7 +396,9 @@ which is complete. No Kikan deliverable is a prerequisite. Extend typed routes, 
 the aggregate through their existing owners. Register the worker under hanmoto-workers and the
 migrations under hanmoto-migrations.
 
-Mori interfaces: `GET /v1/refs/resolve` for project normalization (available now), and
+Mori interfaces: `GET /v1/refs/resolve` for project normalization (available now to the
+operator; a narrow read credential awaits
+mori://shinzui/mori/okf/improvement-requests/concepts/IR-75), and
 `mori://shinzui/mori/okf/improvement-requests/concepts/IR-74` for the `publications` kind,
 Mori's index and its resolver (proposed, unscheduled).
 mori://shinzui/mori/masterplans/21-support-mori-uris-for-extension-entities provides the

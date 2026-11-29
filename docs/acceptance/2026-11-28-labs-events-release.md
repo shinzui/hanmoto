@@ -28,7 +28,10 @@ guest host returned 404 for the browser session endpoint, and the content host r
 
 The settings carried over from the previous release with only the tag changed.
 `HANMOTO_MORI_URL` is unset, so association requests answer `reference_unavailable`
-until Mori is bound. `HANMOTO_EVENTS_RETENTION_DAYS` is unset, so facts are kept. No
+until Mori is bound. The shared registry's resolver accepts only the operator token or a
+registry administrator, which can also write to the registry.
+mori://shinzui/mori/okf/improvement-requests/concepts/IR-75 asks Mori to let a read principal
+resolve references within its visible projects. Until then, Hanmoto stays unbound. `HANMOTO_EVENTS_RETENTION_DAYS` is unset, so facts are kept. No
 principal holds `indexer` or `event_reader` yet. Authenticated publishing on this
 revision was not exercised.
 
