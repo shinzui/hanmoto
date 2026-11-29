@@ -1,13 +1,16 @@
 module Hanmoto.Gateway
-  ( GatewaySettings (..),
+  ( ArtifactView (..),
+    GatewaySettings (..),
     ShellOrigin,
     shellOrigin,
     mkGateway,
+    mkGatewayWithObserver,
   )
 where
 
 import Control.Concurrent.MVar (modifyMVar_, newMVar, readMVar)
-import Control.Monad (unless)
+import Control.Exception (SomeAsyncException, SomeException, fromException, tryJust)
+import Control.Monad (unless, void, when)
 import Data.Aeson (encode)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as Bytes
@@ -24,6 +27,7 @@ import Data.Time (UTCTime, addUTCTime, diffUTCTime)
 import Data.Word (Word64)
 import Hanmoto.Gateway.Selection (selectionBridge)
 import Hanmoto.Publication.Grant
+import Hanmoto.Publication.Identity (PublicationId, RevisionId)
 import Hanmoto.Publication.Manifest
 import Hanmoto.Publication.Storage
 import Network.HTTP.Types (ResponseHeaders, Status, hContentLength, hContentType, hLocation, methodGet, methodHead, status200, status303, status403, status404, status405, status410, status503, urlEncode)
@@ -61,8 +65,22 @@ data CachedManifest = CachedManifest
     manifest :: !Manifest
   }
 
+data ArtifactView = ArtifactView
+  { publicationId :: !PublicationId,
+    revisionId :: !RevisionId,
+    completedAt :: !UTCTime
+  }
+  deriving stock (Eq, Show)
+
 mkGateway :: GatewaySettings -> IO Application
-mkGateway settings = do
+mkGateway = buildGateway Nothing
+
+-- The observer runs on the response thread and must return promptly.
+mkGatewayWithObserver :: GatewaySettings -> (ArtifactView -> IO ()) -> IO Application
+mkGatewayWithObserver settings observer = buildGateway (Just observer) settings
+
+buildGateway :: Maybe (ArtifactView -> IO ()) -> GatewaySettings -> IO Application
+buildGateway observer settings = do
   unless (settings.cacheSeconds >= 0 && settings.cacheSeconds <= 30 && settings.cacheEntries > 0 && settings.maxManifestBytes > 0 && not (null settings.shells)) $
     fail "Invalid gateway cache or shell configuration"
   cache <- newMVar Map.empty
@@ -94,7 +112,7 @@ mkGateway settings = do
                 | otherwise ->
                     case requestedFile entry.manifest segments of
                       Nothing -> reply origin status404 "This path is unavailable."
-                      Just file -> serveFile settings request respond claims entry file
+                      Just file -> serveFile settings observer request respond claims entry file
         _ -> reply Nothing status404 "This path is unavailable."
   where
     findManifest now cache key@(publication, revision) = do
@@ -132,8 +150,8 @@ entryRedirect settings claims token manifest =
       destination = "/~g/" <> encodeUtf8 token <> "/" <> Bytes.intercalate "/" (map escape (Text.splitOn "/" (pathText (entryPath manifest))))
    in responseLBS status303 ((hLocation, destination) : headers settings (Just claims.origin) "private, no-store" "same-site") ""
 
-serveFile :: GatewaySettings -> Request -> (Response -> IO ResponseReceived) -> GrantClaims -> CachedManifest -> ManifestFile -> IO ResponseReceived
-serveFile settings request respond claims cached file = do
+serveFile :: GatewaySettings -> Maybe (ArtifactView -> IO ()) -> Request -> (Response -> IO ResponseReceived) -> GrantClaims -> CachedManifest -> ManifestFile -> IO ResponseReceived
+serveFile settings observer request respond claims cached file = do
   started <- newIORef False
   let sendResponse response = writeIORef started True >> respond response
   outcome <- readBlob settings.reader file.sha256Digest $ \info pull -> do
@@ -157,13 +175,21 @@ serveFile settings request respond claims cached file = do
                 <> headers settings (Just claims.origin) policy (if asset then "cross-origin" else "same-site")
         if requestMethod request == methodHead
           then sendResponse (responseLBS status200 responseHeaders "")
-          else sendResponse $ responseStream status200 responseHeaders $ \send _ -> do
-            let stream = do
+          else sendResponse $ responseStream status200 responseHeaders $ \send flush -> do
+            let stream !remaining = do
                   chunk <- pull
                   if Bytes.null chunk
-                    then unless (Bytes.null appendix) (send (byteString appendix))
-                    else send (byteString chunk) >> stream
-            stream
+                    then do
+                      unless (Bytes.null appendix) (send (byteString appendix))
+                      when (remaining == Just 0) $ do
+                        flush
+                        forObserver observer
+                    else send (byteString chunk) >> stream (subtractChunk remaining chunk)
+                subtractChunk remaining chunk = do
+                  bytes <- remaining
+                  let sent = fromIntegral (Bytes.length chunk)
+                  if sent <= bytes then Just (bytes - sent) else Nothing
+            stream (if isEntry then info.bytes <$ observer else Nothing)
   case outcome of
     Left _ -> do
       sent <- readIORef started
@@ -171,6 +197,14 @@ serveFile settings request respond claims cached file = do
     Right response -> pure response
   where
     unavailable = failure settings (Just claims.origin) (requestMethod request) status503 "The revision bytes are unavailable."
+    forObserver = maybe (pure ()) $ \observe ->
+      void $ tryJust synchronous $ do
+        completedAt <- settings.clock
+        observe (ArtifactView claims.publication claims.revision completedAt)
+    synchronous :: SomeException -> Maybe SomeException
+    synchronous exception = case fromException @SomeAsyncException exception of
+      Just _ -> Nothing
+      Nothing -> Just exception
 
 failure :: GatewaySettings -> Maybe Text -> ByteString -> Status -> Lazy.ByteString -> Response
 failure settings origin method status detail =

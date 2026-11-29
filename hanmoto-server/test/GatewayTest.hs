@@ -3,10 +3,12 @@
 module Main (main) where
 
 import Control.Concurrent.MVar (modifyMVar_, newMVar, readMVar)
-import Control.Monad (forM)
+import Control.Exception (AsyncException (ThreadKilled), IOException, throwIO, try)
+import Control.Monad (forM, when)
 import Data.Aeson (encode, object, (.=))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as Bytes
+import Data.ByteString.Builder (toLazyByteString)
 import Data.ByteString.Lazy qualified as Lazy
 import Data.FileEmbed (embedFile, makeRelativeToProject)
 import Data.Foldable (for_)
@@ -24,8 +26,9 @@ import Hanmoto.Publication.Storage
 import Hanmoto.Publication.Storage.Filesystem
 import Hanmoto.Server.Viewer (serveViewer)
 import Network.HTTP.Types
-import Network.Wai (Application, pathInfo, requestHeaderHost, requestHeaders, requestMethod, responseLBS)
+import Network.Wai (Application, Request, pathInfo, requestHeaderHost, requestHeaders, requestMethod, responseLBS, responseToStream)
 import Network.Wai.Handler.Warp (testWithApplication)
+import Network.Wai.Internal (ResponseReceived (..))
 import Network.Wai.Test (SResponse (..), defaultRequest, request, runSession, setPath)
 import System.Environment (lookupEnv)
 import System.Exit (ExitCode (..))
@@ -40,7 +43,9 @@ main = do
   browser <- lookupEnv "HANMOTO_BROWSER_ENTRY"
   defaultMain $
     testGroup "content gateway" $
-      [testCase "binds grants, enforces key rotation and bounds withdrawal" gatewayChecks]
+      [ testCase "binds grants, enforces key rotation and bounds withdrawal" gatewayChecks,
+        testCase "observes only complete HTML entry GETs" observationChecks
+      ]
         <> [testCase "browser isolation and the selection bridge" (exerciseBrowser script) | script <- maybe [] pure browser]
 
 gatewayChecks :: IO ()
@@ -107,6 +112,104 @@ gatewayChecks = withFixture $ \fixture -> do
   writeIORef clock (addUTCTime 30 instant)
   _ <- check status404 methodGet host (path token "guide/style.css")
   pure ()
+
+observationChecks :: IO ()
+observationChecks = withFixture $ \fixture -> do
+  domain <- requireJust (contentDomain "content.test")
+  shell <- requireJust (shellOrigin "https://ui.app.test")
+  verifiers <- requireRight (newVerifiers [verificationKey fixture.active])
+  clock <- newIORef instant
+  observations <- newIORef []
+  let observe view = atomicModifyIORef' observations (\views -> (view : views, ()))
+      expect expected = (reverse <$> readIORef observations) >>= (@?= expected)
+      settings = GatewaySettings domain (pure verifiers) fixture.reader [shell] (readIORef clock) 30 10 50_000
+      host = encodeUtf8 (publicationAuthority domain fixture.publication)
+      mint subject revision lifetime = fst <$> requireRight (mintGrant fixture.active domain instant lifetime fixture.publication revision subject)
+      incoming method authority grant name = gatewayRequest method authority ("/~g/" <> encodeUtf8 grant <> "/" <> name)
+      fetch gateway inbound = runSession (request inbound) gateway
+  enabled <- mkGatewayWithObserver settings observe
+  disabled <- mkGateway settings
+  faulty <- mkGatewayWithObserver settings (const (ioError (userError "observer failed")))
+  cancelled <- mkGatewayWithObserver settings (const (throwIO ThreadKilled))
+  member <- mint (PrincipalGrant "member") fixture.revision 600
+  guest <- mint (ShareGrant "share") fixture.revision 600
+  pinned <- mint (PrincipalGrant "member") fixture.nextRevision 600
+  short <- mint (PrincipalGrant "member") fixture.revision 5
+  let entry grant = incoming methodGet host grant "guide/index.html"
+  for_ [disabled, faulty] $ \gateway -> do
+    _ <- fetch gateway (incoming methodGet host member "")
+    pure ()
+  redirect <- fetch enabled (incoming methodGet host member "")
+  redirect.simpleStatus @?= status303
+  expect []
+  entryPathUrl <- requireJust (lookup hLocation redirect.simpleHeaders)
+  -- WAI may buffer the last builder until the application flushes.
+  _ <- enabled (gatewayRequest methodGet host entryPathUrl) $ \response -> do
+    let (status, _, withBody) = responseToStream response
+    status @?= status200
+    withBody $ \body ->
+      body
+        (\builder -> Lazy.length (toLazyByteString builder) `seq` expect [])
+        (expect [] >> writeIORef clock (addUTCTime 1 instant))
+    pure ResponseReceived
+  let firstView = ArtifactView fixture.publication fixture.revision (addUTCTime 1 instant)
+      nextView = firstView {revisionId = fixture.nextRevision}
+  expect [firstView]
+  baseline <- fetch disabled (entry member)
+  lookup hContentLength baseline.simpleHeaders @?= Just (encodeUtf8 (Text.pack (show (Lazy.length baseline.simpleBody))))
+  mapM_ (\gateway -> fetch gateway (entry guest) >>= (@?= baseline)) [enabled, faulty]
+  fetch enabled (entry member) >>= (@?= baseline)
+  pin <- fetch enabled (entry pinned)
+  pin.simpleStatus @?= status200
+  let completed = [firstView, firstView, firstView, nextView]
+  expect completed
+  interruption <- try @AsyncException (fetch cancelled (entry member))
+  interruption @?= Left ThreadKilled
+  let excluded =
+        [ (status200, incoming methodHead host member "guide/index.html"),
+          (status200, incoming methodGet host member "guide/style.css"),
+          (status200, incoming methodGet host member "guide/secondary.html"),
+          (status404, incoming methodGet host member "guide/unknown"),
+          (status403, incoming methodGet "wrong.content.test" member "guide/index.html"),
+          (status410, entry short)
+        ]
+  writeIORef clock (addUTCTime 5 instant)
+  for_ excluded $ \(status, inbound) -> do
+    reply <- fetch enabled inbound
+    reply.simpleStatus @?= status
+  let entryKey = blobKey (hashBytes (Lazy.fromStrict entryHtml))
+      withEntryPull change =
+        fixture.reader
+          { openObject = \key generation use ->
+              withObject fixture.reader key generation $ \info pull ->
+                use info (if key == entryKey then change pull else pull)
+          }
+  truncated <- mkGatewayWithObserver settings {Hanmoto.Gateway.reader = withEntryPull (const (pure ""))} observe
+  _ <- fetch truncated (entry member)
+  broken <- mkGatewayWithObserver settings {Hanmoto.Gateway.reader = withEntryPull (const (ioError (userError "read interrupted")))} observe
+  result <- try @IOException (fetch broken (entry member))
+  assertBool "interrupted storage read exits the stream" (either (const True) (const False) result)
+  for_ [False, True] $ \failOnFlush -> do
+    let aborted = ioError (userError "send interrupted")
+    failure <- try @IOException $ enabled (entry member) $ \response -> do
+      let (status, _, withBody) = responseToStream response
+      status @?= status200
+      withBody $ \body ->
+        body
+          (\builder -> when (not failOnFlush && "hanmoto.selection.connect.v1" `Bytes.isInfixOf` Lazy.toStrict (toLazyByteString builder)) aborted)
+          (if failOnFlush then aborted else pure ())
+      pure ResponseReceived
+    assertBool "failed write exits the stream" (either (const True) (const False) failure)
+  expect completed
+  fixture.writer.deleteObject (manifestKey fixture.publication fixture.revision) fixture.generation >>= (@?= Right True)
+  writeIORef clock (addUTCTime 30 instant)
+  withdrawn <- fetch enabled (entry member)
+  withdrawn.simpleStatus @?= status404
+  expect completed
+
+gatewayRequest :: Method -> ByteString -> ByteString -> Request
+gatewayRequest method authority url =
+  (setPath defaultRequest url) {requestMethod = method, requestHeaders = [(hHost, authority)], requestHeaderHost = Just authority}
 
 assertHeaders :: SResponse -> IO ()
 assertHeaders response = for_ required $ \name ->
@@ -205,7 +308,7 @@ withFixture action = withSystemTempDirectory "hanmoto-gateway" $ \root -> do
   active <- requireRight (newSigner "active" (Bytes.replicate 32 8))
   previous <- requireRight (newSigner "previous" (Bytes.replicate 32 7))
   let script = "window.wasLoaded = true; window.readParent = (() => { try { return parent.document.cookie; } catch { return 'blocked'; } })(); window.localAvailability = (() => { try { localStorage.getItem('secret'); return 'available'; } catch { return 'blocked'; } })();"
-      files = [("guide/index.html", "text/html", entryHtml), ("guide/style.css", "text/css", stylesheet), ("guide/page.js", "text/javascript", script), ("guide/fixture.woff2", "font/woff2", fixtureFont)]
+      files = [("guide/index.html", "text/html", entryHtml), ("guide/secondary.html", "text/html", "<p>Secondary page</p>"), ("guide/style.css", "text/css", stylesheet), ("guide/page.js", "text/javascript", script), ("guide/fixture.woff2", "font/woff2", fixtureFont)]
   entries <- forM files (writeAsset writer)
   index <- requireJust (relativePath "guide/index.html")
   manifest <- requireRight (makeManifest defaultManifestLimits (Just index) entries)

@@ -11,6 +11,12 @@ provenance:
     model: "gpt-6.2-astra"
     harness: "codex-cli"
     at: 2026-11-28T20:40:23Z
+  revisions:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-29T21:13:23Z
+      mode: "implement"
+      note: "Implement and verify restricted entry completion observation."
 ---
 
 # Observe completed artifact entry deliveries at the content gateway
@@ -27,16 +33,20 @@ A Hanmoto deployment should be able to count a read wherever the reader came fro
 
 ## Progress
 
-- [ ] The gateway reports one restricted observation after a completed member or guest entry GET, including a direct grant request, and its existing constructor still serves with collection disabled.
-- [ ] Failure, asset and cache tests establish the counting boundary. The existing browser isolation fixture passes against the changed gateway.
+- [x] 2026-11-29. The gateway reports one restricted observation after a completed member or guest entry GET, including a direct grant request, and its existing constructor still serves with collection disabled.
+- [x] 2026-11-29. Failure, asset and cache tests establish the counting boundary. The existing browser isolation fixture passes against the changed gateway.
 
 ## Surprises & Discoveries
+
+- Warp may buffer the final builder. The enabled entry path flushes before observation so a failed final write does not count.
 
 ## Decision Log
 
 - 2026-11-28. Count each qualifying network response separately. The publication ID and the concrete revision ID suffice to group by artifact later. Neither the grant nor its subject belongs in the observation.
 
 ## Outcomes & Retrospective
+
+The gateway suite passed its recording, interrupted-body and response-equivalence checks. The Playwright isolation recipe passed all three cases with the same fixture. [ADR 006](../adr/006-bind-view-grants-to-isolated-origins.md) records the delivery boundary.
 
 ## Context and Orientation
 

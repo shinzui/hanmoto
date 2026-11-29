@@ -10,6 +10,12 @@ provenance:
     model: "gpt-6.2-astra"
     harness: "codex-cli"
     at: 2026-11-28T20:40:16Z
+  revisions:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-29T21:11:12Z
+      mode: "implement"
+      note: "Coordinate gateway observation, exporter and deployment acceptance."
 ---
 
 # Add optional Kansoku analytics for Hanmoto artifact views
@@ -37,7 +43,7 @@ Kansoku already accepts authenticated, retry-safe events, scopes writes and quer
 
 | # | Title | Path | Hard Deps | Soft Deps | Status |
 |---|-------|------|-----------|-----------|--------|
-| 19 | Observe completed artifact entry deliveries at the content gateway | [docs/plans/19-observe-completed-artifact-entry-deliveries-at-the-content-gateway.md](../plans/19-observe-completed-artifact-entry-deliveries-at-the-content-gateway.md) | None | None | Not Started |
+| 19 | Observe completed artifact entry deliveries at the content gateway | [docs/plans/19-observe-completed-artifact-entry-deliveries-at-the-content-gateway.md](../plans/19-observe-completed-artifact-entry-deliveries-at-the-content-gateway.md) | None | None | Complete |
 | 20 | Export artifact views to Kansoku from an opt-in gateway | [docs/plans/20-export-artifact-views-to-kansoku-from-an-opt-in-gateway.md](../plans/20-export-artifact-views-to-kansoku-from-an-opt-in-gateway.md) | EP-19 | None | Not Started |
 | 21 | Configure artifact analytics and verify counts in Kansoku | [docs/plans/21-configure-artifact-analytics-and-verify-counts-in-kansoku.md](../plans/21-configure-artifact-analytics-and-verify-counts-in-kansoku.md) | EP-20 | None | Not Started |
 
@@ -53,7 +59,7 @@ Complete 19 before 20 so the exporter can consume a tested stream-completion cal
 
 ## Progress
 
-Planning complete. Plan 19 is ready. The final gate is a query against a disposable Kansoku account that recovers the expected revision counts from ordinary Hanmoto reads, plus a successful artifact read with collection disabled and with the collector unavailable.
+Plan 19 passed its gateway and browser checks. Plan 20 is ready to attach the exporter. The final gate is a query against a disposable Kansoku account that recovers the expected revision counts from ordinary Hanmoto reads, plus a successful artifact read with collection disabled and with the collector unavailable.
 
 ## Surprises & Discoveries
 

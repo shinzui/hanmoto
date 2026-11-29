@@ -47,6 +47,14 @@ parent origin and authorized window. The shell binds its port to the active
 frame and authorized revision. It sends the candidate's Unicode scalar
 positions and quote to the authenticated Hanmoto API.
 
+Observe an artifact delivery only after an authorized HTML entry GET reads the
+full authored body and flushes the response including the bridge. The optional
+observer receives the publication, concrete revision and completion time.
+Grant issuance, redirects, assets, HEAD requests and interrupted streams yield
+no observation. Each completed network reload counts again. A browser cache
+hit has no gateway request. Keep these observations out of the management
+activity feed and preserve the reader's response on observer failure.
+
 The discussion source checks fresh publication authority and the owner-held
 Mori association. The descriptor uses the unpinned association for discovery
 and returns the exact revision number, authored manifest digest and grant-free
