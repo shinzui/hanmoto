@@ -44,7 +44,7 @@ Kansoku already accepts authenticated, retry-safe events, scopes writes and quer
 | # | Title | Path | Hard Deps | Soft Deps | Status |
 |---|-------|------|-----------|-----------|--------|
 | 19 | Observe completed artifact entry deliveries at the content gateway | [docs/plans/19-observe-completed-artifact-entry-deliveries-at-the-content-gateway.md](../plans/19-observe-completed-artifact-entry-deliveries-at-the-content-gateway.md) | None | None | Complete |
-| 20 | Export artifact views to Kansoku from an opt-in gateway | [docs/plans/20-export-artifact-views-to-kansoku-from-an-opt-in-gateway.md](../plans/20-export-artifact-views-to-kansoku-from-an-opt-in-gateway.md) | EP-19 | None | Not Started |
+| 20 | Export artifact views to Kansoku from an opt-in gateway | [docs/plans/20-export-artifact-views-to-kansoku-from-an-opt-in-gateway.md](../plans/20-export-artifact-views-to-kansoku-from-an-opt-in-gateway.md) | EP-19 | None | Complete |
 | 21 | Configure artifact analytics and verify counts in Kansoku | [docs/plans/21-configure-artifact-analytics-and-verify-counts-in-kansoku.md](../plans/21-configure-artifact-analytics-and-verify-counts-in-kansoku.md) | EP-20 | None | Not Started |
 
 ## Dependency Graph
@@ -59,7 +59,7 @@ Complete 19 before 20 so the exporter can consume a tested stream-completion cal
 
 ## Progress
 
-Plan 19 passed its gateway and browser checks. Plan 20 is ready to attach the exporter. The final gate is a query against a disposable Kansoku account that recovers the expected revision counts from ordinary Hanmoto reads, plus a successful artifact read with collection disabled and with the collector unavailable.
+Plans 19 and 20 passed their gateway checks. A disposable Kansoku query found one delivered fixture event. Plan 21 is ready to render the setting and prove the ordinary reading paths. The final gate is a query against a disposable Kansoku account that recovers the expected revision counts from ordinary Hanmoto reads, plus a successful artifact read with collection disabled and with the collector unavailable.
 
 ## Surprises & Discoveries
 

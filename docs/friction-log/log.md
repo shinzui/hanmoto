@@ -1,5 +1,11 @@
 # Bundle Update Log
 
+## 2026-11-29
+
+* **Update**: FRIC-23 accepted: Accepted the local fixture setup after successful HTTPS delivery and query.
+
+* **Addition**: FRIC-23 records detour environment friction with https://hackage.haskell.org/package/crypton-x509-validation-1.9.1: Disposable HTTPS fixture needs a DNS certificate name
+
 ## 2026-11-28
 
 * **Addition**: FRIC-22 records detour tooling friction with mori://shinzui/seihou: Reconfiguring a dependency-applied Seihou module reports every managed file as a conflict

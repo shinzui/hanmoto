@@ -10,6 +10,7 @@ import Data.Text.Encoding (encodeUtf8)
 import Data.Text.IO qualified as TextIO
 import Data.Time (getCurrentTime)
 import Hanmoto.Gateway
+import Hanmoto.Gateway.Kansoku
 import Hanmoto.Publication.Grant
 import Hanmoto.Publication.KeySet qualified as KeySet
 import Hanmoto.Publication.Storage.Federation (newGcsEnvironment, readOnlyStorageScope)
@@ -35,7 +36,10 @@ data Configuration = Configuration
     platformBackend :: !(Maybe Text),
     platformBucket :: !(Maybe Text),
     port :: !Int,
-    cacheSeconds :: !Int
+    cacheSeconds :: !Int,
+    kansokuUrl :: !(Maybe HttpsOrigin),
+    kansokuKey :: !(Maybe KansokuWriteKey),
+    kansokuViewer :: !(Maybe HttpsOrigin)
   }
 
 main :: IO ()
@@ -56,6 +60,7 @@ main = do
           settings <- either (reject . renderErrorsText) pure resolved.answer
           _ <- requiredStorage settings
           _ <- requiredKeys settings
+          _ <- configuredKansoku settings
           TextIO.putStr output
         DiagnosticContinue settings -> serve settings
 
@@ -72,7 +77,10 @@ environmentBindings =
       binding (EnvName "NAGARE_BUCKET_HANMOTO_PUBLICATIONS_BACKEND") (gatewayKey "platform-bucket-backend"),
       binding (EnvName "NAGARE_BUCKET_HANMOTO_PUBLICATIONS_NAME") (gatewayKey "platform-bucket-name"),
       binding (EnvName "HANMOTO_GATEWAY_PORT") (gatewayKey "port"),
-      binding (EnvName "HANMOTO_GATEWAY_CACHE_SECONDS") (gatewayKey "cache-seconds")
+      binding (EnvName "HANMOTO_GATEWAY_CACHE_SECONDS") (gatewayKey "cache-seconds"),
+      binding (EnvName "HANMOTO_KANSOKU_URL") (gatewayKey "kansoku-url"),
+      binding (EnvName "HANMOTO_KANSOKU_WRITE_KEY") (gatewayKey "kansoku-write-key"),
+      binding (EnvName "HANMOTO_KANSOKU_VIEWER_ORIGIN") (gatewayKey "kansoku-viewer-origin")
     ]
 
 reject :: Text -> IO a
@@ -92,8 +100,15 @@ requiredKeys settings = case (settings.keyFile, settings.keySet) of
   (Nothing, Just directory) -> pure (Right directory)
   _ -> reject "Set either a verification keys file or a verification key set directory"
 
+configuredKansoku :: Configuration -> IO (Maybe KansokuSettings)
+configuredKansoku settings = case (settings.kansokuUrl, settings.kansokuKey, settings.kansokuViewer) of
+  (Nothing, Nothing, Nothing) -> pure Nothing
+  (Just url, Just key, Just viewer) -> pure (Just (KansokuSettings url key viewer))
+  _ -> reject "Configure all three Kansoku settings together or leave them unset"
+
 serve :: Configuration -> IO ()
 serve settings = do
+  kansoku <- configuredKansoku settings
   storage <- requiredStorage settings
   verifiers <-
     requiredKeys settings >>= \case
@@ -113,8 +128,11 @@ serve settings = do
     Right bucket -> do
       credentials <- newGcsEnvironment [readOnlyStorageScope] :: IO GcsReadEnvironment
       pure (gcsReader credentials bucket)
-  application <- mkGateway (GatewaySettings settings.domain verifiers reader settings.origins getCurrentTime settings.cacheSeconds 512 1_000_000)
-  Warp.run settings.port application
+  let gateway = GatewaySettings settings.domain verifiers reader settings.origins getCurrentTime settings.cacheSeconds 512 1_000_000
+      run application = application >>= Warp.run settings.port
+  case kansoku of
+    Nothing -> run (mkGateway gateway)
+    Just analytics -> withKansokuExporter analytics (run . mkGatewayWithObserver gateway)
 
 configuration :: Config Configuration
 configuration =
@@ -131,7 +149,16 @@ configuration =
     <*> optional (plain "platform-bucket-name" "Name of the bucket the platform bound")
     <*> integer "port" "Listen port" 1 65_535 8081
     <*> integer "cache-seconds" "Manifest freshness in seconds" 0 30 30
+    <*> optional (origin "kansoku-url" "Kansoku collector HTTPS origin")
+    <*> optional
+      ( secretSetting (gatewayKey "kansoku-write-key") "Kansoku ingest-only write key" $
+          parsedDecoder "Kansoku write key" (maybe (Left "Expected an ingest-only Kansoku write key") Right . kansokuWriteKey)
+      )
+    <*> optional (origin "kansoku-viewer-origin" "Canonical Hanmoto viewer HTTPS origin")
   where
+    origin name description =
+      publicSetting (gatewayKey name) description $
+        parsedDecoder "HTTPS origin" (maybe (Left "Expected an HTTPS origin without credentials, path, query or fragment") Right . httpsOrigin)
     decodeDomain = maybe (Left "Invalid gateway content domain") Right . contentDomain
     decodeOrigins = maybe (Left "Invalid gateway shell origin") Right . traverse (shellOrigin . Text.strip) . Text.splitOn ","
     plain name description = publicShowSetting (gatewayKey name) description (parsedDecoder description nonempty)

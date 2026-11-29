@@ -29,6 +29,22 @@ migration user before promotion. The guest share shell stays on the API under
 its own host outside the content domain, because a content route owns every
 host of its domain.
 
+An operator can opt the gateway into Kansoku using a collector HTTPS origin,
+a canonical viewer HTTPS origin and one separately provisioned, ingest-only
+write key. Keep the query credential external to Hanmoto. Export the delivery
+from [ADR 006](006-bind-view-grants-to-isolated-origins.md) as a Kansoku page
+view with a pinned viewer route assembled from the deployment origin and the
+verified publication and revision IDs. Keep bearer paths, identity, request
+metadata and authored content outside the event. The provider's account and
+canonical page-view contracts are documented at
+`mori://shinzui/kansoku/okf/adrs/concepts/ADR-3` and
+`mori://shinzui/kansoku/okf/adrs/concepts/ADR-4`.
+
+Use an in-memory bounded queue, nonblocking admission and finite retries of
+the same encoded event. Drop observations on saturation and discard backlog
+on shutdown. Collector failures cannot change gateway readiness or a reader's
+response. When the settings are absent, the gateway starts no exporter.
+
 Read the platform's bindings under the names the platform gives them. Select
 the bound bucket with the storage backend `platform`. Accept the `gcs` backend
 and refuse any other at configuration check. Hanmoto has no S3 adapter, so a

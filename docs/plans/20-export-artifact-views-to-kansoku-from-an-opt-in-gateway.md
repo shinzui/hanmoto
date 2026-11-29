@@ -11,6 +11,12 @@ provenance:
     model: "gpt-6.2-astra"
     harness: "codex-cli"
     at: 2026-11-28T20:40:23Z
+  revisions:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-29T21:21:03Z
+      mode: "implement"
+      note: "Implement and verify opt-in Kansoku page-view export."
 ---
 
 # Export artifact views to Kansoku from an opt-in gateway
@@ -27,10 +33,12 @@ An operator of the standalone Hanmoto gateway can enable artifact analytics with
 
 ## Progress
 
-- [ ] One real gateway entry reaches a disposable Kansoku account and can be found by its pinned route. The disabled and partially configured cases pass executable configuration checks.
-- [ ] Delivery remains bounded under timeout, throttling, invalid credentials and saturation. A retry preserves the original event and a second delivery gets its own event ID.
+- [x] 2026-11-29. One real gateway entry reaches a disposable Kansoku account and can be found by its pinned route. The disabled and partially configured cases pass executable configuration checks.
+- [x] 2026-11-29. Delivery remains bounded under timeout, throttling, invalid credentials and saturation. A retry preserves the original event and a second delivery gets its own event ID.
 
 ## Surprises & Discoveries
+
+- A TLS fixture with an IP-only certificate name passed curl but failed the gateway client. The disposable acceptance endpoint now uses a DNS name and an explicit process-local CA bundle. See [FRIC-23](../friction-log/23-disposable-https-fixture-needs-a-dns-certificate-name.md).
 
 ## Decision Log
 
@@ -38,6 +46,10 @@ An operator of the standalone Hanmoto gateway can enable artifact analytics with
 - 2026-11-28. Assemble analytics URLs from a configured origin and validated identities. Request paths on the content gateway contain a signed bearer grant.
 
 ## Outcomes & Retrospective
+
+The standalone gateway sent one entry delivery over trusted HTTPS to a disposable Kansoku with PostgreSQL and ClickHouse. A separate service token queried HTTP 200 and found value one for the fixture pinned route. The executable accepted the disabled and complete configurations and rejected every incomplete combination and invalid test setting without printing the supplied write key. With collection disabled, the same artifact read successfully and the collector received zero attempts.
+
+The gateway suite passed the recording endpoint checks for exact event fields and headers, immutable retries, timeouts, throttling, terminal failures, queue saturation and discard on shutdown. [FRIC-23](../friction-log/23-disposable-https-fixture-needs-a-dns-certificate-name.md) was accepted with a DNS-named certificate and process-local trust for the fixture. [ADR 008](../adr/008-consume-platform-buckets-and-rotating-key-sets.md) records the opt-in exporter boundary.
 
 ## Context and Orientation
 

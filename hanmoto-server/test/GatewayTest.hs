@@ -25,6 +25,7 @@ import Hanmoto.Publication.Manifest
 import Hanmoto.Publication.Storage
 import Hanmoto.Publication.Storage.Filesystem
 import Hanmoto.Server.Viewer (serveViewer)
+import KansokuTest (GatewayFixture, exporterTests)
 import Network.HTTP.Types
 import Network.Wai (Application, Request, pathInfo, requestHeaderHost, requestHeaders, requestMethod, responseLBS, responseToStream)
 import Network.Wai.Handler.Warp (testWithApplication)
@@ -44,7 +45,8 @@ main = do
   defaultMain $
     testGroup "content gateway" $
       [ testCase "binds grants, enforces key rotation and bounds withdrawal" gatewayChecks,
-        testCase "observes only complete HTML entry GETs" observationChecks
+        testCase "observes only complete HTML entry GETs" observationChecks,
+        exporterTests withExporterFixture
       ]
         <> [testCase "browser isolation and the selection bridge" (exerciseBrowser script) | script <- maybe [] pure browser]
 
@@ -210,6 +212,24 @@ observationChecks = withFixture $ \fixture -> do
 gatewayRequest :: Method -> ByteString -> ByteString -> Request
 gatewayRequest method authority url =
   (setPath defaultRequest url) {requestMethod = method, requestHeaders = [(hHost, authority)], requestHeaderHost = Just authority}
+
+withExporterFixture :: (ArtifactView -> GatewayFixture -> IO ()) -> IO ()
+withExporterFixture exercise = withFixture $ \fixture -> do
+  domain <- requireJust (contentDomain "content.test")
+  shell <- requireJust (shellOrigin "https://viewer.example.test")
+  verifiers <- requireRight (newVerifiers [verificationKey fixture.active])
+  (grant, _) <- requireRight (mintGrant fixture.active domain instant 600 fixture.publication fixture.revision (PrincipalGrant "fixtureSubject"))
+  let settings = GatewaySettings domain (pure verifiers) fixture.reader [shell] (pure instant) 30 10 50_000
+      host = encodeUtf8 (publicationAuthority domain fixture.publication)
+      inbound filename =
+        let base = gatewayRequest methodGet host ("/~g/" <> encodeUtf8 grant <> "/guide/" <> filename)
+         in base {requestHeaders = (hAuthorization, "Bearer browserFixture") : (hUserAgent, "browserFixture") : (hCookie, "cookieFixture") : (hReferer, "https://secret.example.test") : ("X-Forwarded-For", "192.0.2.133") : ("X-Fixture", "inboundFixture") : requestHeaders base}
+  exercise (ArtifactView fixture.publication fixture.revision instant) $ \observe -> do
+    gateway <- mkGatewayWithObserver settings observe
+    let get filename = do
+          response <- runSession (request (inbound filename)) gateway
+          response.simpleStatus @?= status200
+    pure (get "index.html", get "style.css")
 
 assertHeaders :: SResponse -> IO ()
 assertHeaders response = for_ required $ \name ->
