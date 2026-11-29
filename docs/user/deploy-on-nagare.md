@@ -4,6 +4,7 @@ title: "Deploy Hanmoto on Nagare"
 description: "Provision the bucket, key set and database, publish the image, and deploy the API, content gateway and migration hook on a Nagare cloud context."
 docId: DOC-6
 tags: ["operations", "deployment", "nagare"]
+timestamp: 2026-11-29T21:29:42Z
 generated:
   by: claude-code/claude-fable-5-2
   at: "2026-11-26T14:50:00Z"
@@ -41,6 +42,32 @@ existing browser sessions unreadable and requires members to sign in again.
 Roll all API replicas onto the new key together. Removing the browser client ID
 from the rendered configuration disables member sign-in. Publication IDs and
 paths are stable across that change.
+
+## Enable artifact analytics
+
+For optional Kansoku collection, follow the
+[standalone analytics runbook](operate-standalone.md#count-artifact-deliveries-in-kansoku)
+to issue separate ingest and query credentials. Provision a dedicated Secret
+in the gateway's namespace with the ingest key in its
+`HANMOTO_KANSOKU_WRITE_KEY` entry. Keep it separate from the application's
+managed runtime Secret. Record the dedicated Secret as an accepted runtime
+dependency for the application review. See
+`mori://shinzui/nagare/okf/user-documentation/concepts/DOC-13`.
+
+Set the collector origin and Secret name before rendering or reviewing the app.
+Add `--env-secret-resource RESOURCE-ID` for that dedicated Secret alongside
+the database runtime credential when preparing the application review.
+
+```bash
+export HANMOTO_NAGARE_KANSOKU_URL=https://analytics.example.org
+export HANMOTO_NAGARE_KANSOKU_SECRET=hanmoto-analytics-ingest
+```
+
+The renderer derives the reporting origin from `HANMOTO_NAGARE_VIEWER_HOST`
+and injects the write key through one runtime Secret reference on the gateway.
+The API and migration hook receive no analytics settings. Keep the query
+credential in the operator's environment. To disable collection, unset both
+planning variables and apply a new application review to restart the gateway.
 
 ## Provision the resources
 

@@ -4,6 +4,7 @@ title: "Operate standalone Hanmoto"
 description: "Configure and verify the standalone API, viewer, and content gateway with Shomei and En."
 docId: DOC-2
 tags: ["operations", "deployment", "configuration"]
+timestamp: 2026-11-29T21:29:42Z
 generated:
   by: codex-cli/gpt-6.2-sol
   at: "2026-11-25T18:25:08Z"
@@ -42,6 +43,91 @@ list of exact browser UI origins, including the scheme and any non-default
 port. An empty list disables cross-origin management requests. Nagare sets
 the same variable through `HANMOTO_NAGARE_UI_ORIGINS`.
 [Interface guide](build-a-management-interface.md) · [Nagare runbook](deploy-on-nagare.md)
+
+## Count artifact deliveries in Kansoku
+
+Collection is disabled by default. To enable it, issue a write key (`ksk_w_…`)
+and a separate service token (`ksk_s_…`) in the same Kansoku account. Give only
+the write key to the gateway process. Keep the service token in the operator's
+environment for queries. See
+`mori://shinzui/kansoku/okf/guides/concepts/DOC-11` and
+`mori://shinzui/kansoku/okf/guides/concepts/DOC-10`.
+
+| Gateway setting | Value |
+| --- | --- |
+| `HANMOTO_KANSOKU_URL` | The collector HTTPS origin. |
+| `HANMOTO_KANSOKU_WRITE_KEY` | The account's ingest-only key from its dedicated secret. |
+| `HANMOTO_KANSOKU_VIEWER_ORIGIN` | The canonical viewer HTTPS origin used in reported links. |
+
+Supply all three settings and restart the gateway. Use origins without user
+information, paths, trailing slashes, queries or fragments. The gateway must
+trust the collector's TLS certificate. Run `hanmoto-gateway --check-config` to
+validate the settings without contacting Kansoku. To disable collection, unset
+all three and restart. Revoke the dedicated write key when retiring the integration.
+
+A view is one authorized HTML entry GET that the gateway finished streaming.
+Already-published revisions count on their next qualifying delivery. Reloads
+that reach the gateway and authorized crawlers can count again. Browser cache
+hits with no network request, redirects, assets, and interrupted deliveries add
+zero. These are delivery counts. They measure neither unique readers nor reading
+time. Events contain a pinned viewer URL with publication and revision IDs.
+They carry no reader identity or bearer grant.
+
+The gateway queues up to 256 deliveries and drops new ones at capacity. The
+sender makes up to three attempts per event, with a two-second deadline per
+attempt and a 30-second total age budget from queue admission. Retry delays
+start at 250 and 500 milliseconds. A longer `Retry-After` must fit within the
+age budget. A restart discards the remaining queue.
+At most once per minute, the gateway reports aggregate `queued`, `sent`,
+`dropped` and `failed` counts for intervals with activity. Dropped and failed
+deliveries have no backfill. Previously accepted events follow the Kansoku
+account's retention settings. Withdrawing or erasing a publication in Hanmoto
+does not delete analytics in Kansoku.
+
+From an operator shell, set `FROM` and `TO` to UTC dates for the half-open
+reporting window and `VIEWER_HOST` to the viewer hostname. Query with the service
+token and group by the pinned path.
+
+```bash
+curl --fail --silent --show-error --get "$KANSOKU_URL/metrics/page-views" \
+  -H "Authorization: Bearer $KANSOKU_SERVICE_TOKEN" \
+  --data-urlencode "from=$FROM" --data-urlencode "to=$TO" \
+  --data-urlencode 'filter=source_service:eq:hanmoto' \
+  --data-urlencode "filter=host:eq:$VIEWER_HOST" \
+  --data-urlencode 'groupBy=route' --data-urlencode 'timeGrain=day' > views.json
+```
+
+The response has `metric=page_views`. Add `points[].value` across the selected
+days for each exact `group.route`. To get the publication total, sum only routes
+whose publication path segment exactly equals `PUBLICATION_ID`.
+
+```bash
+jq --arg publication "$PUBLICATION_ID" '
+  [.points[]
+    | select(.group.route | split("/") as $path
+        | ($path | length) == 5 and $path[1] == "publications"
+          and $path[2] == $publication and $path[3] == "revisions")
+    | .value] | add // 0
+' views.json
+```
+
+For a disposable check, supply the Shomei and En binaries from the Verify
+section, a trusted HTTPS Kansoku instance with its writer running, and an empty
+test account. Set `KANSOKU_URL`, `KANSOKU_WRITE_KEY` and
+`KANSOKU_SERVICE_TOKEN`. Set `KANSOKU_CA_FILE` to the fixture CA bundle if the
+instance uses a private CA. The certificate should name the collector's DNS host.
+Run `just artifact-analytics-test`. It publishes two revisions of one artifact
+and a second artifact before enabling collection.
+
+| Fixture revision | Deliveries |
+| --- | ---: |
+| First artifact, current revision | 2 |
+| First artifact, earlier pinned revision | 1 |
+| Second artifact | 1 |
+
+The publication totals are 3 and 1. The fixture also verifies that authorized
+reads succeed during a collector outage and after the gateway returns to
+disabled operation.
 
 ## Publish integration events
 

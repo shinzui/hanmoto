@@ -1,9 +1,12 @@
 module Main (main) where
 
+import Control.Monad (when)
 import Data.Aeson (eitherDecodeStrict')
 import Data.ByteString qualified as Bytes
 import Data.ByteString.Base64.URL qualified as Base64
+import Data.Foldable (for_)
 import Data.List.NonEmpty (NonEmpty)
+import Data.Maybe (isNothing)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
@@ -52,6 +55,12 @@ main = do
     DiagnosticRendered output -> TextIO.putStr output
     DiagnosticNeedsRuntime runtime -> do
       environment <- getEnvironment
+      -- A malformed public origin can contain user information. Reject it before
+      -- Settei builds diagnostics that include public candidates verbatim.
+      for_ [kansokuUrlEnv, kansokuViewerEnv] $ \name ->
+        for_ (lookup (Text.unpack name) environment) $ \raw ->
+          when (isNothing (httpsOrigin (Text.pack raw))) $
+            reject ("Set " <> name <> " to an HTTPS origin without credentials, path, query or fragment")
       let snapshot = envSnapshot [(Text.pack name, Text.pack value) | (name, value) <- environment]
           resolved = resolve (ResolveOptions RejectUnknownKeys) [environmentSource declarations snapshot] configuration
       case resolutionDiagnostic runtime resolved of
@@ -78,10 +87,14 @@ environmentBindings =
       binding (EnvName "NAGARE_BUCKET_HANMOTO_PUBLICATIONS_NAME") (gatewayKey "platform-bucket-name"),
       binding (EnvName "HANMOTO_GATEWAY_PORT") (gatewayKey "port"),
       binding (EnvName "HANMOTO_GATEWAY_CACHE_SECONDS") (gatewayKey "cache-seconds"),
-      binding (EnvName "HANMOTO_KANSOKU_URL") (gatewayKey "kansoku-url"),
+      binding (EnvName kansokuUrlEnv) (gatewayKey "kansoku-url"),
       binding (EnvName "HANMOTO_KANSOKU_WRITE_KEY") (gatewayKey "kansoku-write-key"),
-      binding (EnvName "HANMOTO_KANSOKU_VIEWER_ORIGIN") (gatewayKey "kansoku-viewer-origin")
+      binding (EnvName kansokuViewerEnv) (gatewayKey "kansoku-viewer-origin")
     ]
+
+kansokuUrlEnv, kansokuViewerEnv :: Text
+kansokuUrlEnv = "HANMOTO_KANSOKU_URL"
+kansokuViewerEnv = "HANMOTO_KANSOKU_VIEWER_ORIGIN"
 
 reject :: Text -> IO a
 reject message = TextIO.hPutStrLn stderr message >> exitWith (ExitFailure 4)

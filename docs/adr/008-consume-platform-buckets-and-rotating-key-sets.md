@@ -45,6 +45,12 @@ the same encoded event. Drop observations on saturation and discard backlog
 on shutdown. Collector failures cannot change gateway readiness or a reader's
 response. When the settings are absent, the gateway starts no exporter.
 
+On Nagare, the gateway's managed environment stays disabled. The deployment
+maps the opt-in to a reference for one key in a dedicated runtime Secret.
+The API and migration work do not receive the analytics settings. Derive the
+reporting origin from the configured viewer host. Kansoku's account retention
+applies to accepted analytics independently of Hanmoto withdrawal and erasure.
+
 Read the platform's bindings under the names the platform gives them. Select
 the bound bucket with the storage backend `platform`. Accept the `gcs` backend
 and refuse any other at configuration check. Hanmoto has no S3 adapter, so a

@@ -45,7 +45,7 @@ Kansoku already accepts authenticated, retry-safe events, scopes writes and quer
 |---|-------|------|-----------|-----------|--------|
 | 19 | Observe completed artifact entry deliveries at the content gateway | [docs/plans/19-observe-completed-artifact-entry-deliveries-at-the-content-gateway.md](../plans/19-observe-completed-artifact-entry-deliveries-at-the-content-gateway.md) | None | None | Complete |
 | 20 | Export artifact views to Kansoku from an opt-in gateway | [docs/plans/20-export-artifact-views-to-kansoku-from-an-opt-in-gateway.md](../plans/20-export-artifact-views-to-kansoku-from-an-opt-in-gateway.md) | EP-19 | None | Complete |
-| 21 | Configure artifact analytics and verify counts in Kansoku | [docs/plans/21-configure-artifact-analytics-and-verify-counts-in-kansoku.md](../plans/21-configure-artifact-analytics-and-verify-counts-in-kansoku.md) | EP-20 | None | Not Started |
+| 21 | Configure artifact analytics and verify counts in Kansoku | [docs/plans/21-configure-artifact-analytics-and-verify-counts-in-kansoku.md](../plans/21-configure-artifact-analytics-and-verify-counts-in-kansoku.md) | EP-20 | None | Complete |
 
 ## Dependency Graph
 
@@ -59,7 +59,7 @@ Complete 19 before 20 so the exporter can consume a tested stream-completion cal
 
 ## Progress
 
-Plans 19 and 20 passed their gateway checks. A disposable Kansoku query found one delivered fixture event. Plan 21 is ready to render the setting and prove the ordinary reading paths. The final gate is a query against a disposable Kansoku account that recovers the expected revision counts from ordinary Hanmoto reads, plus a successful artifact read with collection disabled and with the collector unavailable.
+All three child plans and the final integration gate are complete. The isolated deployment verified member and guest reads, both render modes, and continued operation during a collector outage and after disabling export.
 
 ## Surprises & Discoveries
 
@@ -70,3 +70,7 @@ Plans 19 and 20 passed their gateway checks. A disposable Kansoku query found on
 - 2026-11-28. Use a bounded in-memory exporter. Preserving the ability to read private artifacts during collector outages takes precedence over complete accounting across crashes or saturated queues.
 
 ## Outcomes & Retrospective
+
+A deployment can enable best-effort artifact delivery counts using a dedicated Kansoku ingest key on the gateway. Publication authors and existing revisions need no changes. The disposable Kansoku query returned 2 views for the current revision, 1 for the earlier pinned revision, and 1 for the separate artifact. The corresponding publication totals were 3 and 1. The outage and disable checks preserved artifact reads and left those counts unchanged.
+
+The gateway and browser isolation checks, both Nagare configuration renders, and documentation profile checks passed. [ADR 006](../adr/006-bind-view-grants-to-isolated-origins.md) records the observation boundary. [ADR 008](../adr/008-consume-platform-buckets-and-rotating-key-sets.md) records the credential, failure isolation, and retention boundaries. The [standalone runbook](../user/operate-standalone.md#count-artifact-deliveries-in-kansoku) covers enabling, querying, and disabling the integration.

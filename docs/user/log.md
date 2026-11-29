@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-11-29
+* **Documentation**: Document optional Kansoku gateway credentials, delivery counts, and disposable verification.
+
 ## 2026-11-28
 
 * **Documentation**: Describe Mori project associations in the API reference, publishing guide and standalone runbook.

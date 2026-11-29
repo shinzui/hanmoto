@@ -182,6 +182,23 @@ browser-isolation-test:
     .dev/hanmoto-browser/node_modules/.bin/playwright install --only-shell chromium
     HANMOTO_PLAYWRIGHT_MODULE="$PWD/.dev/hanmoto-browser/node_modules/playwright/index.mjs" HANMOTO_BROWSER_ENTRY="$PWD/hanmoto-server/test/browser-isolation.mjs" cabal test hanmoto-server:hanmoto-server-gateway
 
+# Verify member and guest artifact delivery against a disposable Kansoku account.
+artifact-analytics-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    : "${KANSOKU_URL:?Set the disposable Kansoku HTTPS origin}"
+    : "${KANSOKU_WRITE_KEY:?Set its ingest-only key}"
+    : "${KANSOKU_SERVICE_TOKEN:?Set its metrics service token}"
+    cabal build exe:hanmoto-server exe:hanmoto-gateway exe:hanmoto-migrate exe:hanmoto
+    export HANMOTO_SERVER="$(cabal list-bin exe:hanmoto-server)"
+    export HANMOTO_GATEWAY="$(cabal list-bin exe:hanmoto-gateway)"
+    export HANMOTO_MIGRATE="$(cabal list-bin exe:hanmoto-migrate)"
+    export HANMOTO_CLI="$(cabal list-bin exe:hanmoto)"
+    npm install --prefix .dev/hanmoto-browser --no-save --package-lock=false playwright@1.65.1
+    .dev/hanmoto-browser/node_modules/.bin/playwright install --only-shell chromium
+    export HANMOTO_PLAYWRIGHT_MODULE="$PWD/.dev/hanmoto-browser/node_modules/playwright/index.mjs"
+    python3 -B tests/acceptance/artifact-analytics.py
+
 # Render nagare/Config.hs with nagarectl 0.29.0 or later and validate both executables against it.
 # Needs no Nagare context. Set NAGARECTL when nagarectl is not on PATH.
 deployment-render-test:

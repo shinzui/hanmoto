@@ -35,6 +35,8 @@
 --   HANMOTO_NAGARE_NAMESPACE     namespace (default: personal)
 --
 --   HANMOTO_NAGARE_BROWSER_CLIENT_ID  enables browser sign-in when set
+--   HANMOTO_NAGARE_KANSOKU_URL        collector HTTPS origin (optional)
+--   HANMOTO_NAGARE_KANSOKU_SECRET     dedicated runtime Secret name (with collector origin)
 --
 -- Application credentials are set once per context:
 --
@@ -49,7 +51,9 @@
 module Main (main) where
 
 import Control.Lens ((&), (.~), (?~))
+import Control.Monad (unless)
 import Data.Bifunctor (first)
+import Data.Char (isAsciiLower, isDigit, isSpace)
 import Data.Generics.Labels ()
 import Data.Map qualified as Map
 import Data.Maybe (fromMaybe)
@@ -104,12 +108,33 @@ data Settings = Settings
     browserClientId :: Maybe Text,
     agentScope :: Text,
     enUrl :: Text,
-    uiOrigins :: Text
+    uiOrigins :: Text,
+    kansokuUrl :: Maybe Text,
+    kansokuSecret :: Maybe Text
   }
 
 literals :: [(Text, Text)] -> Either Text (Map.Map Types.EnvName ScopedEnvVar)
 literals pairs =
   Map.fromList <$> traverse (\(name, value) -> (,runtimeScoped (EnvLiteral value)) <$> mkEnvName name) pairs
+
+kansokuEnv :: Settings -> Text -> Either Text (Map.Map Types.EnvName ScopedEnvVar)
+kansokuEnv settings viewerOrigin = case (kansokuUrl settings, kansokuSecret settings) of
+  (Nothing, Nothing) -> pure Map.empty
+  (Just collector, Just secret) -> do
+    let validOrigin authority =
+          not (Text.null authority) && not (Text.any (\c -> isSpace c || c `elem` ("/?#@" :: String)) authority)
+        dedicatedName =
+          secret `notElem` ["nagare-secret-hanmoto-runtime", "hanmoto-pg-runtime"]
+            && Text.all (\c -> isAsciiLower c || isDigit c || c == '-' || c == '.') secret
+    unless (maybe False validOrigin (Text.stripPrefix "https://" collector)) $
+      Left "Set HANMOTO_NAGARE_KANSOKU_URL to a collector HTTPS origin"
+    unless dedicatedName $
+      Left "Set HANMOTO_NAGARE_KANSOKU_SECRET to a dedicated Secret name"
+    reference <- mkSecretName secret
+    key <- mkEnvName "HANMOTO_KANSOKU_WRITE_KEY"
+    public <- literals [("HANMOTO_KANSOKU_URL", collector), ("HANMOTO_KANSOKU_VIEWER_ORIGIN", viewerOrigin)]
+    pure (Map.insert key (runtimeScoped (EnvSecretRef reference)) public)
+  _ -> Left "Set both HANMOTO_NAGARE_KANSOKU_URL and HANMOTO_NAGARE_KANSOKU_SECRET or leave them unset"
 
 applicationConfig :: Settings -> Either Text Application
 applicationConfig settings = do
@@ -185,13 +210,14 @@ applicationConfig settings = do
         ("HANMOTO_CONTENT_DOMAIN", content),
         ("HANMOTO_SHELL_ORIGINS", viewerOrigin <> "," <> shareOrigin)
       ]
+  analyticsEnv <- kansokuEnv settings viewerOrigin
   worker <- first Text.pack (webWorker "hanmoto-gateway" (imageName settings))
   let gateway =
         worker
           & #namespace .~ ns
           & #build .~ PrebuiltImage tag
           & #command ?~ gatewayCommand
-          & #env .~ gatewayEnv
+          & #env .~ (gatewayEnv <> analyticsEnv)
           & #managedEnv .~ NoManagedEnv
           & #buckets .~ [publications]
           & #keySets .~ [KeySetBinding viewGrants Verify]
@@ -269,4 +295,6 @@ main = do
       <*> optional "HANMOTO_NAGARE_AGENT_SCOPE" "hanmoto:publish"
       <*> required "HANMOTO_NAGARE_EN_URL"
       <*> (Text.strip <$> optional "HANMOTO_NAGARE_UI_ORIGINS" "")
+      <*> (fmap Text.pack <$> lookupEnv "HANMOTO_NAGARE_KANSOKU_URL")
+      <*> (fmap Text.pack <$> lookupEnv "HANMOTO_NAGARE_KANSOKU_SECRET")
   either (ioError . userError . Text.unpack) emitApplication (applicationConfig settings)

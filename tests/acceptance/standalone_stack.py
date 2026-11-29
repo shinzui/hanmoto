@@ -141,6 +141,8 @@ class StandaloneStack:
     server: subprocess.Popen
     en: subprocess.Popen
     shomei: subprocess.Popen
+    gateway: subprocess.Popen
+    gateway_env: dict
 
     def add_person(self, email):
         password = secrets.token_urlsafe(28)
@@ -221,10 +223,11 @@ def start_stack(
         server_env.update(browser_fixture.configure(admin, shomei_port, server_port, gateway_port))
     server_name = "HANMOTO_PREVIOUS_SERVER" if previous else "HANMOTO_SERVER"
     server = boot(stack, server_name, server_port, server_env)
-    boot(stack, "HANMOTO_GATEWAY", gateway_port, {
+    gateway_env = {
         "HANMOTO_GATEWAY_PORT": str(gateway_port), "HANMOTO_GATEWAY_FS_ROOT": str(storage),
         "HANMOTO_CONTENT_DOMAIN": content_domain, "HANMOTO_SHELL_ORIGINS": (browser_fixture.viewer if browser_fixture else "https://app.hanmoto.test") + "," + share_origin,
         "HANMOTO_VIEW_VERIFY_KEYS_FILE": str(verifiers),
-    })
+    }
+    gateway = boot(stack, "HANMOTO_GATEWAY", gateway_port, gateway_env)
     return StandaloneStack(server_port, gateway_port, en_port, shomei_port, en_key,
-                           connection["hanmoto"], server_env, introspector, admin, server, en, shomei)
+                           connection["hanmoto"], server_env, introspector, admin, server, en, shomei, gateway, gateway_env)

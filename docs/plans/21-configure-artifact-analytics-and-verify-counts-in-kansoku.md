@@ -11,6 +11,12 @@ provenance:
     model: "gpt-6.2-astra"
     harness: "codex-cli"
     at: 2026-11-28T20:40:23Z
+  revisions:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-29T21:31:40Z
+      mode: "implement"
+      note: "Render the dedicated gateway Secret and verify real member and guest analytics."
 ---
 
 # Configure artifact analytics and verify counts in Kansoku
@@ -27,10 +33,13 @@ An operator can turn on artifact analytics once for a deployed Hanmoto gateway a
 
 ## Progress
 
-- [ ] Disabled and enabled deployment renders pass executable configuration checks. Only the opted-in gateway receives the dedicated analytics write key.
-- [ ] A disposable deployment proves counts for current, pinned and guest links, successful reads during a collector outage, and a return to disabled operation. The operator guide reproduces the query.
+- [x] 2026-11-29. Disabled and enabled deployment renders pass executable configuration checks. Only the opted-in gateway receives the dedicated analytics write key.
+- [x] 2026-11-29. A disposable deployment proves counts for current, pinned and guest links, successful reads during a collector outage, and a return to disabled operation. The operator guide reproduces the query.
 
 ## Surprises & Discoveries
+
+- Settei diagnostics can show a rejected public value. Validate Kansoku origins before rendering diagnostics so an invalid origin with embedded user information is rejected without echoing it. The deployment render regression test verifies that boundary.
+- The earlier pinned fixture revision needs a label to stay readable by the ordinary viewer after another revision becomes current. The fixture now establishes that label through the normal API before enabling analytics.
 
 ## Decision Log
 
@@ -38,6 +47,12 @@ An operator can turn on artifact analytics once for a deployed Hanmoto gateway a
 - 2026-11-28. Read analytics with an operator's Kansoku credential. Hanmoto publication management permissions and activity feeds are separate from access to account-wide analytics.
 
 ## Outcomes & Retrospective
+
+`just deployment-render-test` passed with Nagare 0.29.0. The gateway receives one dedicated runtime Secret reference and the two public origins. The API and migration settings are identical in both renders. The executable refused partial and invalid settings with redacted output.
+
+`just artifact-analytics-test` completed with Chromium, real Shomei and En, the Hanmoto executables, and real Kansoku backed by disposable PostgreSQL and ClickHouse. Current, earlier pinned, and separate artifact routes returned 2, 1, and 1 views. Their publication totals were 3 and 1. Asset, HEAD, denied and grant-only operations made zero ingest attempts. The write key could not query, and the enabled browser response matched the disabled entry bytes and isolation headers. Blocking the collector and restarting disabled both preserved access and kept the totals stable. Stored manifests and blobs were identical across the switch.
+
+`just docs-check` passed. The standalone runbook covers the credentials, delivery and retention semantics, test setup, and operator query. The Nagare runbook and [ADR 008](../adr/008-consume-platform-buckets-and-rotating-key-sets.md) record the dedicated gateway credential boundary.
 
 ## Context and Orientation
 
