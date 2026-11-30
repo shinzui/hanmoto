@@ -2,12 +2,13 @@
 type: Improvement Request
 title: List share links across publications, for their creators and for administrators
 description: Hanmoto lists share links only per publication; add a "links I created" listing and an administrator listing of every link, so consoles need not fan out one request per publication.
-timestamp: "2026-11-30T00:11:22Z"
+timestamp: "2026-11-30T06:04:03Z"
 generated:
   by: claude-code/claude-opus-5-5
   at: "2026-11-30T00:11:22Z"
 requestId: IR-1
 status: proposed
+targetPlan: mori://shinzui/hanmoto/plans/22-list-share-links-across-publications-for-creators-and-administrators
 origin: mori://shinzui/hanmoto-ui/plans/4-share-publications-and-manage-who-can-open-them
 acceptanceCriteria:
   - id: AC-1

@@ -2,12 +2,13 @@
 type: Improvement Request
 title: Control analytics per publication and tag page views with their publication
 description: The Kansoku export is all or nothing and page views carry the publication only inside the URL; add an owner-controlled per-publication analytics flag and publication and revision properties on exported page views.
-timestamp: "2026-11-30T00:11:22Z"
+timestamp: "2026-11-30T06:04:03Z"
 generated:
   by: claude-code/claude-opus-5-5
   at: "2026-11-30T00:11:22Z"
 requestId: IR-2
 status: proposed
+targetPlan: mori://shinzui/hanmoto/plans/23-control-publication-analytics-and-identify-publications-and-revisions-in-page-views
 origin: mori://shinzui/hanmoto-ui/plans/6-show-kansoku-view-analytics-for-publications
 acceptanceCriteria:
   - id: AC-1
