@@ -4,6 +4,7 @@ title: "Build a publication management interface"
 description: "Use the Hanmoto API to list, publish, share, and administer publications from a browser."
 docId: DOC-7
 tags: ["api", "browser", "administration"]
+timestamp: 2026-11-30T21:23:02Z
 generated:
   by: codex-cli/gpt-6.2-sol
   at: "2026-11-27T15:00:00Z"
@@ -135,6 +136,23 @@ return the share ID and lifecycle metadata. If the creation response is lost,
 retry with its key to get the share ID, revoke it, and issue a new link.
 [Share a publication with a guest](share-a-publication.md)
 
+Use `GET /v1/shares?creator=me&status=active&first=20` for a cross-publication
+list of links the caller created on active publications where they still have
+`share_internal`. Omitting `creator` selects `me`, and other values return
+`403 permission_denied`. The publication-specific share list is also available
+at `GET /v1/publications/{publication}/shares`.
+
+Both cross-publication listings return `publication` and the current `title`
+alongside the share ID and lifecycle fields on each `edges[].node`. An erased
+publication has a null title in the administrator listing. Pages sort by
+`createdAt` descending and share ID ascending. Use `endCursor` with `after` or
+`startCursor` with `before`, preserving the filters between requests. Both
+routes default to 20 results and accept up to 100 per page.
+
+`status` accepts `active`, `revoked`, `expired`, or `any` (the default).
+Hanmoto evaluates expiry at request time. A revoked link keeps that status
+after its expiry passes.
+
 ## Build the administrator area
 
 Operators grant the administrator relationship in En. An administrator can
@@ -145,6 +163,14 @@ content, transfer ownership, revoke links, or erase a publication.
 Publishing requires its own publication permission. Activity entries with
 `administrative: true` identify actions that relied on inherited authority.
 [Provision deployment administrators](operate-standalone.md#deployment-administrators)
+
+Use `GET /v1/admin/shares?status=active&owner=<subject>&audience=External&first=20`
+to page through an owner's active external links. The route requires
+`can_administer` on `publication_policy:hanmoto` and defaults to all issued
+links. The optional `owner`, `publication`, `audience`, and `status` filters
+combine with AND. `owner` is the publication's current owner, while each
+result's `creator` records who issued the link. `publication` accepts the
+publication ID, and `audience` accepts `Internal` or `External`.
 
 ## Configure the browser origin
 

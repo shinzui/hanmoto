@@ -109,8 +109,9 @@ def exercise(stack, directory, shares):
                  "SELECT agent_user_id, represented_user_id FROM hanmoto.delegated_sessions"]).decode().strip()
     assert audit == agent["sub"] + "|" + person["sub"]
     if shares:
-        exercise_shares(server_port, gateway_port, en_port, en_key, services.database,
-                        reports, report, person_token, machine, browser_port)
+        erased_shares = exercise_shares(server_port, gateway_port, en_port, en_key, services.database,
+                                        reports, report, person_token, machine, browser_port)
+        exercise_share_listings(services, report, person_fixture, administrator_fixture, erased_shares)
     oracle(shomei_port, agent_client, "revoke", {"token": machine})
     request(server_port, "GET", reports[1], token=machine, expected=401)
     stop(server)
@@ -242,6 +243,159 @@ def exercise_shares(server, gateway, en_port, en_key, connection, reports, sourc
     assert run(["psql", connection, "-Atc",
                 "SELECT count(*) FROM hanmoto.share_links WHERE note IS NOT NULL OR token_digest IS NOT NULL"]).strip() == b"0"
     assert any(b"Too many share requests" in guest(invalid, (404, 429)) for _ in range(122))
+    return {entry["share"] for entry in (pinned, follow, internal, expiry, expired, final)}
+
+
+def exercise_share_listings(services, source, creator, administrator, erased_shares):
+    server = services.server_port
+    other = services.add_person("standalone-second-creator@example.test")
+    policy = en_object("publication_policy", "hanmoto")
+    services.seed(en_tuple(policy, "member", "person", other.subject),
+                  en_tuple(policy, "creator", "person", other.subject))
+
+    def listing(caller, path="/v1/shares", expected=200, **filters):
+        query = urllib.parse.urlencode(filters)
+        return request(server, "GET", f"{path}?{query}", token=caller.token, expected=expected)
+
+    def nodes(page):
+        result = [edge["node"] for edge in page["edges"]]
+        fields = {"publication", "title", "share", "audience", "revision", "followCurrent",
+                  "note", "creator", "createdAt", "expiresAt", "status", "revokedAt"}
+        assert all(node.keys() == fields for node in result)
+        return result
+
+    def share_ids(page):
+        return [node["share"] for node in nodes(page)]
+
+    def admin_ids(**filters):
+        return set(share_ids(listing(administrator, "/v1/admin/shares", first=100, **filters)))
+
+    def publication_route(publication):
+        return f"/v1/publications/{publication}"
+
+    def issue(caller, publication, audience):
+        issued = request(server, "POST", publication_route(publication) + "/shares", token=caller.token,
+                         headers={"Idempotency-Key": "listing"}, data={"audience": audience})
+        assert issued["url"]
+        return issued["share"]
+
+    source.write_text("<p>Cross-publication share listing</p>")
+    by_share = {}
+    for index in range(30):
+        title = f"Share listing {index}"
+        published = json.loads(run(
+            [os.environ["HANMOTO_CLI"], "publish", str(source), "--title", title],
+            {"HANMOTO_ENDPOINT": origin(server), "HANMOTO_TOKEN": creator.token},
+        ))
+        publication = published["publication"]
+        audience = "External" if index % 2 == 0 else "Internal"
+        by_share[issue(creator, publication, audience)] = (publication, title, audience)
+
+    issued = list(by_share)
+    shared_publication = by_share[issued[0]][0]
+    assert share_ids(listing(other)) == []
+    request(server, "PUT", publication_route(shared_publication) + "/roles", token=creator.token,
+            headers={"Idempotency-Key": "listing-manager"},
+            data={"principal": other.subject, "role": "Manager", "present": True})
+    other_share = issue(other, shared_publication, "Internal")
+
+    # Make ties span page boundaries and add a reservation that must stay invisible.
+    run(["psql", services.database, "-v", "ON_ERROR_STOP=1", "-v", "ids=" + ",".join(issued),
+         "-v", "publication=" + shared_publication, "-v", "creator=" + creator.subject], data=b"""
+        UPDATE hanmoto.share_links AS link
+        SET created_at = '2026-01-01T00:00:00Z'::timestamptz + (fixture.ordinality / 16) * interval '1 second'
+        FROM unnest(string_to_array(:'ids', ',')) WITH ORDINALITY AS fixture(share_id, ordinality)
+        WHERE link.share_id = fixture.share_id;
+        INSERT INTO hanmoto.share_links
+          (share_id, publication_id, creator, operation_key, request_digest, audience, expires_at, status)
+        VALUES ('listing-pending', :'publication', :'creator', 'listing-pending',
+                'fixture', 'External', now() + interval '1 hour', 'pending');
+    """)
+    expected = sorted(issued[15:]) + sorted(issued[:15])
+    first = listing(creator, creator="me", status="active", first=7)
+    page = first
+    active = nodes(first)
+    while page["pageInfo"]["hasNextPage"]:
+        page = listing(creator, creator="me", status="active", first=7, after=page["pageInfo"]["endCursor"])
+        active.extend(nodes(page))
+    assert [node["share"] for node in active] == expected
+    assert all(node["creator"] == creator.subject and node["status"] == "active" for node in active)
+    assert [(node["publication"], node["title"], node["audience"]) for node in active] == [
+        by_share[share] for share in expected
+    ]
+    last = listing(creator, status="active", last=7)
+    assert share_ids(last) == expected[-7:]
+    previous = listing(creator, status="active", last=7, before=last["pageInfo"]["startCursor"])
+    assert share_ids(previous) == expected[-14:-7]
+    assert share_ids(listing(other)) == [other_share]
+    for filters, code in [
+        ({"first": 101}, "page_size_too_large"),
+        ({"first": "unrecognized"}, "invalid_integer"),
+        ({"first": 7, "after": "invalid"}, "invalid_cursor"),
+        ({"status": "pending"}, "invalid_filter"),
+    ]:
+        assert listing(creator, expected=400, **filters)["code"] == code
+    assert listing(creator, expected=403, creator=other.subject)["code"] == "permission_denied"
+    assert listing(creator, "/v1/admin/shares", expected=403)["code"] == "permission_denied"
+    error = listing(administrator, "/v1/admin/shares", expected=400, audience="Guest")
+    assert (error["code"], error["parameter"]) == ("invalid_filter", "audience")
+
+    request(server, "POST", publication_route(shared_publication) + "/archive", token=creator.token,
+            headers={"Idempotency-Key": "listing-archive"})
+    assert share_ids(listing(other)) == []
+    assert admin_ids(publication=shared_publication) == {issued[0], other_share}
+    request(server, "POST", publication_route(shared_publication) + "/restore", token=creator.token,
+            headers={"Idempotency-Key": "listing-restore"})
+
+    # Transfer a publication whose link would be on the next page.
+    transferred = expected[7]
+    transferred_publication = by_share[transferred][0]
+    request(server, "PUT", publication_route(transferred_publication) + "/owner", token=creator.token,
+            headers={"Idempotency-Key": "listing-transfer"}, data={"owner": other.subject})
+    next_page = listing(creator, status="active", first=7, after=first["pageInfo"]["endCursor"])
+    assert share_ids(next_page) == expected[8:15]
+    assert share_ids(listing(other)) == [other_share]
+
+    revoked, expired = [share for share in issued if share != transferred][:2]
+    request(server, "DELETE", publication_route(by_share[revoked][0]) + "/shares/" + revoked,
+            token=creator.token, headers={"Idempotency-Key": "listing-revoke"})
+    run(["psql", services.database, "-v", "ON_ERROR_STOP=1", "-v", "revoked=" + revoked,
+         "-v", "expired=" + expired], data=b"""
+        UPDATE hanmoto.share_links SET expires_at = now() - interval '1 second'
+        WHERE share_id IN (:'revoked', :'expired');
+    """)
+    visible = [share for share in expected if share != transferred]
+    assert share_ids(listing(creator, first=100, status="active")) == [
+        share for share in visible if share not in {revoked, expired}
+    ]
+    assert share_ids(listing(creator, status="revoked")) == [revoked]
+    assert share_ids(listing(creator, status="expired")) == [expired]
+    assert share_ids(listing(creator, first=100)) == visible
+    assert share_ids(listing(creator, first=100, status="any")) == visible
+
+    admin = listing(administrator, "/v1/admin/shares", first=100)
+    assert set(share_ids(admin)) == set(issued) | {other_share} | erased_shares
+    assert {node["share"] for node in nodes(admin) if node["title"] is None} == erased_shares
+    assert [share for share in share_ids(admin) if share in by_share] == expected
+    assert admin_ids(owner=other.subject) == {transferred}
+    assert admin_ids(owner=creator.subject) == set(issued) - {transferred} | {other_share}
+    assert admin_ids(publication=shared_publication) == {issued[0], other_share}
+    page = listing(administrator, "/v1/admin/shares", first=1, publication=shared_publication)
+    assert share_ids(page) == [other_share] and page["pageInfo"]["hasNextPage"]
+    page = listing(administrator, "/v1/admin/shares", first=1, publication=shared_publication,
+                   after=page["pageInfo"]["endCursor"])
+    assert share_ids(page) == [issued[0]] and not page["pageInfo"]["hasNextPage"]
+    internal = {share for share, (_, _, audience) in by_share.items() if audience == "Internal"}
+    # The original erased fixture has three internal links.
+    assert admin_ids(audience="Internal") - erased_shares == internal | {other_share}
+    assert len(admin_ids(audience="Internal") & erased_shares) == 3
+    assert admin_ids(status="active") == set(issued) - {revoked, expired} | {other_share}
+    assert admin_ids(status="active", owner=creator.subject, audience="External") == (
+        set(issued) - internal - {revoked, expired, transferred}
+    )
+    filters = {"status": "active", "publication": transferred_publication, "audience": by_share[transferred][2]}
+    assert admin_ids(owner=other.subject, **filters) == {transferred}
+    assert admin_ids(owner=creator.subject, **filters) == set()
 
 
 if __name__ == "__main__":

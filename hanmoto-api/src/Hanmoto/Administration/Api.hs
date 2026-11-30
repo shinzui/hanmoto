@@ -17,6 +17,7 @@ import Data.Time (UTCTime)
 import GHC.Generics (Generic)
 import Hanmoto.Api.Page (Paged)
 import Hanmoto.Api.Publication (Credentials, CurrentRevisionSummary)
+import Hanmoto.Api.Publication.Access (PublicationShareView, ShareAudience, ShareStatusFilter)
 import Relay.Pagination.Servant (RelayPage)
 import Servant.API (Lenient, Optional, QueryParam', StdMethod (GET), (:-), (:>))
 import Web.HttpApiData (FromHttpApiData (..), ToHttpApiData (..))
@@ -31,6 +32,17 @@ data AdministrationRoutes mode = AdministrationRoutes
                    :> QueryParam' '[Optional, Lenient] "owner" Text
                    :> QueryParam' '[Optional, Lenient] "q" Text
                    :> Paged 'GET "Every publication in the deployment" AdminPublicationSummary
+               ),
+    shares ::
+      mode
+        :- "shares"
+          :> Credentials
+               ( RelayPage 20 100
+                   :> QueryParam' '[Optional, Lenient] "status" ShareStatusFilter
+                   :> QueryParam' '[Optional, Lenient] "owner" Text
+                   :> QueryParam' '[Optional, Lenient] "publication" Text
+                   :> QueryParam' '[Optional, Lenient] "audience" ShareAudience
+                   :> Paged 'GET "Every issued share link in the deployment" PublicationShareView
                ),
     administrators ::
       mode :- "administrators" :> Credentials (RelayPage 20 100 :> Paged 'GET "Deployment administrators" AdministratorView)

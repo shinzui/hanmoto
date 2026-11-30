@@ -7,7 +7,7 @@ import Hanmoto.Indexing.Handler (indexingServer)
 import Hanmoto.Server.BrowserSession (BrowserSession, browserRoutes, memberPage)
 import Hanmoto.Server.Cors (managementCors)
 import Hanmoto.Server.GuestShell (guestShell)
-import Hanmoto.Server.Management (Management (..), ViewGrantConfig (..), managementServer)
+import Hanmoto.Server.Management (Management (..), ViewGrantConfig (..), creatorShares, managementServer)
 import Hanmoto.Server.MemberUi (serveMemberUi)
 import Hanmoto.Server.Problem (problemFormatters, problemMiddleware)
 import Hanmoto.Server.Viewer (serveMemberViewer, serveViewer)
@@ -25,6 +25,7 @@ serveRoutes settings liveCheck readyCheck =
   ServiceApi
     { health = healthServer liveCheck readyCheck,
       management = managementServer settings,
+      shares = creatorShares settings,
       session = sessionServer settings,
       administration = administrationServer settings,
       indexing = indexingServer settings,

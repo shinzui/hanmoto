@@ -9,12 +9,15 @@ module Hanmoto.Server.ShareStore
     lookupShare,
     activeFollowCount,
     listShares,
+    listCreatorShares,
+    listAdminShares,
   )
 where
 
 import Control.Monad (forM_, void)
 import Data.Aeson (Value, object, (.=))
 import Data.Int (Int64)
+import Data.KindID qualified as KindID
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -23,6 +26,7 @@ import Effectful (Eff, (:>))
 import Hanmoto.Api.Publication.Access qualified as Api
 import Hanmoto.Integration.Events qualified as Integration
 import Hanmoto.Publication.Activity qualified as Activity
+import Hanmoto.Publication.Identity (PublicationId)
 import Hasql.Decoders qualified as Dec
 import Hasql.DynamicStatements.Snippet qualified as Snippet
 import Hasql.Encoders qualified as Enc
@@ -32,6 +36,7 @@ import Kiroku.Store.Effect (Store)
 import Kiroku.Store.Transaction (runTransaction)
 import Relay.Pagination (Connection, CursorError, PageRequest)
 import Relay.Pagination.Hasql (KeyColumn (..), SortDirection (..), SortSpec (..), paginate, textKey, timestamptzKey)
+import Servant.API (parseUrlPiece, toUrlPiece)
 
 data ShareStatus = Pending | Active | Revoked
   deriving stock (Eq)
@@ -173,51 +178,79 @@ activeFollowCount publication instant =
 
 listShares :: (Store :> es) => Text -> UTCTime -> Api.ShareStatusFilter -> PageRequest -> Either CursorError (Eff es (Connection Api.ShareView))
 listShares publication instant status page =
-  runTransaction . Tx.statement () <$> paginate sortSpec page base shareViewDecoder
+  sharePage (.createdAt) (.share) page base shareViewDecoder
   where
-    sortSpec = SortSpec (KeyColumn "created_at" Desc (.createdAt) timestamptzKey :| [KeyColumn "share_id" Asc (.share) textKey])
-    base =
-      """
-      SELECT share_id, audience, revision_id, revision_id IS NULL, note, creator,
-             created_at, expires_at, state.effective_status, revoked_at
-      FROM hanmoto.share_links
-      CROSS JOIN LATERAL (
-        SELECT CASE WHEN status = 'revoked' THEN 'revoked' WHEN expires_at >
-      """
-        <> " "
-        <> Snippet.param instant
-        <> " THEN 'active' ELSE 'expired' END AS effective_status) state"
-        <> " WHERE publication_id = "
-        <> Snippet.param publication
-        <> " AND created_at IS NOT NULL AND status <> 'pending'"
-        <> case status of
-          Api.AnyShareStatus -> mempty
-          Api.FilterShareStatus selected -> " AND state.effective_status = " <> Snippet.param (statusName selected)
-    statusName = \case
-      Api.ShareLinkActive -> "active" :: Text
-      Api.ShareLinkExpired -> "expired"
-      Api.ShareLinkRevoked -> "revoked"
-    shareViewDecoder =
-      Api.ShareView
-        <$> column Dec.text
-        <*> column (Dec.refine audienceName Dec.text)
-        <*> Dec.column (Dec.nullable Dec.text)
-        <*> column Dec.bool
-        <*> Dec.column (Dec.nullable Dec.text)
-        <*> column Dec.text
-        <*> column Dec.timestamptz
-        <*> column Dec.timestamptz
-        <*> column (Dec.refine statusValue Dec.text)
-        <*> Dec.column (Dec.nullable Dec.timestamptz)
-    audienceName = \case
-      "Internal" -> Right Api.Internal
-      "External" -> Right Api.External
-      _ -> Left "Unknown share audience"
-    statusValue = \case
-      "active" -> Right Api.ShareLinkActive
-      "expired" -> Right Api.ShareLinkExpired
-      "revoked" -> Right Api.ShareLinkRevoked
-      _ -> Left "Unknown share status"
+    base = shareListing "" "" instant status <> " AND link.publication_id = " <> Snippet.param publication
+
+listCreatorShares :: (Store :> es) => Text -> [PublicationId] -> UTCTime -> Api.ShareStatusFilter -> PageRequest -> Either CursorError (Eff es (Connection Api.PublicationShareView))
+listCreatorShares creator publications instant status page =
+  publicationSharePage page (publicationShareListing instant status <> visible <> " AND link.creator = " <> Snippet.param creator)
+  where
+    visible =
+      " AND c.status = 'active' AND c.publication_id = ANY ("
+        <> Snippet.encoderAndParam (Enc.nonNullable (Enc.array (Enc.dimension foldl' (Enc.element (Enc.nonNullable Enc.text))))) (map KindID.toText publications)
+        <> ")"
+
+listAdminShares :: (Store :> es) => Maybe Text -> Maybe Text -> Maybe Api.ShareAudience -> UTCTime -> Api.ShareStatusFilter -> PageRequest -> Either CursorError (Eff es (Connection Api.PublicationShareView))
+listAdminShares owner publication audience instant status page =
+  publicationSharePage page $
+    publicationShareListing instant status
+      <> foldMap ((" AND c.owner = " <>) . Snippet.param) owner
+      <> foldMap ((" AND link.publication_id = " <>) . Snippet.param) publication
+      <> foldMap ((" AND link.audience = " <>) . Snippet.param . toUrlPiece) audience
+
+publicationSharePage :: (Store :> es) => PageRequest -> Snippet.Snippet -> Either CursorError (Eff es (Connection Api.PublicationShareView))
+publicationSharePage page base = sharePage (.createdAt) (.share) page base decoder
+  where
+    decoder = extend <$> shareViewDecoder <*> column Dec.text <*> Dec.column (Dec.nullable Dec.text)
+    extend view publication title =
+      Api.PublicationShareView publication title view.share view.audience view.revision view.followCurrent view.note view.creator view.createdAt view.expiresAt view.status view.revokedAt
+
+sharePage :: (Store :> es) => (a -> UTCTime) -> (a -> Text) -> PageRequest -> Snippet.Snippet -> Dec.Row a -> Either CursorError (Eff es (Connection a))
+sharePage createdAt identifier page base decoder =
+  runTransaction . Tx.statement () <$> paginate sortSpec page base decoder
+  where
+    sortSpec = SortSpec (KeyColumn "created_at" Desc createdAt timestamptzKey :| [KeyColumn "share_id" Asc identifier textKey])
+
+publicationShareListing :: UTCTime -> Api.ShareStatusFilter -> Snippet.Snippet
+publicationShareListing =
+  shareListing ", link.publication_id, c.title" " LEFT JOIN hanmoto.publication_catalog c ON c.publication_id = link.publication_id"
+
+shareListing :: Snippet.Snippet -> Snippet.Snippet -> UTCTime -> Api.ShareStatusFilter -> Snippet.Snippet
+shareListing fields joins instant status =
+  """
+  SELECT link.share_id, link.audience, link.revision_id, link.revision_id IS NULL, link.note,
+         link.creator, link.created_at, link.expires_at, state.effective_status, link.revoked_at
+  """
+    <> fields
+    <> " FROM hanmoto.share_links link"
+    <> joins
+    <> """
+
+       CROSS JOIN LATERAL (
+         SELECT CASE WHEN link.status = 'revoked' THEN 'revoked' WHEN link.expires_at >
+       """
+    <> " "
+    <> Snippet.param instant
+    <> " THEN 'active' ELSE 'expired' END AS effective_status) state"
+    <> " WHERE link.created_at IS NOT NULL AND link.status <> 'pending'"
+    <> case status of
+      Api.AnyShareStatus -> mempty
+      Api.FilterShareStatus selected -> " AND state.effective_status = " <> Snippet.param (toUrlPiece selected)
+
+shareViewDecoder :: Dec.Row Api.ShareView
+shareViewDecoder =
+  Api.ShareView
+    <$> column Dec.text
+    <*> column (Dec.refine parseUrlPiece Dec.text)
+    <*> Dec.column (Dec.nullable Dec.text)
+    <*> column Dec.bool
+    <*> Dec.column (Dec.nullable Dec.text)
+    <*> column Dec.text
+    <*> column Dec.timestamptz
+    <*> column Dec.timestamptz
+    <*> column (Dec.refine parseUrlPiece Dec.text)
+    <*> Dec.column (Dec.nullable Dec.timestamptz)
 
 shareRow :: Dec.Row Share
 shareRow =

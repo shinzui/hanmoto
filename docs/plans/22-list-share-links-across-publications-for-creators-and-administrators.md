@@ -10,6 +10,12 @@ provenance:
     model: "gpt-6.2-astra"
     harness: "codex-cli"
     at: 2026-11-30T06:00:12Z
+  revisions:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-11-30T21:19:33Z
+      mode: "implement"
+      note: "Implement and verify the creator and administrator share collections"
 ---
 
 # List share links across publications for creators and administrators
@@ -26,17 +32,40 @@ A console can page through the caller’s share links in one request per page, e
 
 ## Progress
 
-- [ ] A creator can page through their authorized links across publications with the existing status and ordering semantics.
-- [ ] An administrator can list every issued link and combine owner, publication, audience and status filters.
-- [ ] The documented API passes cross-publication HTTP acceptance with two creators, an administrator, and more than 25 publications.
+- [x] 2026-11-30. The creator collection passed forward and backward pagination over 30 publications with tied timestamps, creator isolation on a shared publication, and loss of access between pages.
+- [x] 2026-11-30. The administrator collection passed deployment-wide listing, single and combined filters, filtered cursor pagination, current-owner changes, and archived and erased publication cases.
+- [x] 2026-11-30. The documented API passed `just share-test` with two creators and an administrator, all 13 pagination tests, all 14 OpenAPI tests, `just openapi-check`, and `just docs-check`.
 
 ## Surprises & Discoveries
+
+2026-11-30. The standalone test showed that the En lookup can still include
+erased publications. The per-publication listing checks for an active publication
+after checking En, so the creator collection also filters by active publication
+in PostgreSQL. The administrator collection still includes issued links from
+archived and erased publications.
+
+2026-11-30. PostgreSQL 18.6 used a bounded sort for the creator and unfiltered
+administrator pages on a disposable fixture with 30 publications, tied activation
+times, and 32 share rows. The fully filtered administrator query reduced to a
+single row before sorting. All three executed in under 0.1 ms on that fixture.
 
 ## Decision Log
 
 2026-11-30. Interpret the administrator’s `owner` filter as the current publication owner, consistent with the administrator publication catalog. The member route selects the recorded link creator. Test with different people in those roles and with a transferred publication.
 
+2026-11-30. Keep the existing indexes for this change. The fixture supports the
+acceptance workload with the current schema. A deployment-scale workload would
+be needed to justify and measure a global index.
+
 ## Outcomes & Retrospective
+
+Both collections return publication IDs and current titles with the existing
+share metadata. The standalone HTTP journey covers all four IR-1 criteria and
+checks response fields for bearer material. The pagination suite also verifies
+that both collections use the server clock at the exact expiry boundary and
+preserve revoked status after expiry. The management guide and generated
+OpenAPI schema describe the consumer contract. ADR 011 records authorization,
+publication lifecycle, and current-owner semantics.
 
 ## Context and Orientation
 
@@ -46,7 +75,7 @@ In `hanmoto-api/src/Hanmoto/Api.hs`, the management routes sit under `/v1/public
 
 ## Plan of Work
 
-**Milestone 1 — Creator listing.** Add a sibling route in `hanmoto-api/src/Hanmoto/Api.hs` for `GET /v1/shares?creator=me&status=active` and wire it in `hanmoto-server/src/Hanmoto/Server/App.hs`. Define its response using the share fields in `hanmoto-api/src/Hanmoto/Api/Publication/Access.hs` plus `publication` and `title` on each node. Preserve the existing publication-specific response contract. Default an omitted creator to the verified caller. Reject a different creator with 403 before querying. Resolve the caller’s full `share_internal` publication set through the authority lookup. Intersect it with the recorded creator and the catalog in one paged database query. Reuse the effective-status calculation, sort keys, cursor handling and row decoding of the existing share listing. Apply every restriction before ordering and limiting. Test two pages with ties, a link created by a second caller on the same publication, and loss of share permission between requests.
+**Milestone 1 — Creator listing.** Add a sibling route in `hanmoto-api/src/Hanmoto/Api.hs` for `GET /v1/shares?creator=me&status=active` and wire it in `hanmoto-server/src/Hanmoto/Server/App.hs`. Define its response using the share fields in `hanmoto-api/src/Hanmoto/Api/Publication/Access.hs` plus `publication` and `title` on each node. Preserve the existing publication-specific response contract. Default an omitted creator to the verified caller. Reject a different creator with 403 before querying. Resolve the caller’s full `share_internal` publication set through the authority lookup. Intersect it with the recorded creator and active catalog publications in one paged database query. Reuse the effective-status calculation, sort keys, cursor handling and row decoding of the existing share listing. Apply every restriction before ordering and limiting. Test two pages with ties, a link created by a second caller on the same publication, and loss of share permission between requests.
 
 **Milestone 2 — Administrator listing.** Add `GET /v1/admin/shares` in `hanmoto-api/src/Hanmoto/Administration/Api.hs` and wire it in `hanmoto-server/src/Hanmoto/Administration/Handler.hs`. Use the administrator publications handler’s verified policy check for `can_administer` on `publication_policy:hanmoto`. Start from all issued links and apply each supplied filter with AND. Reuse the creator route’s ordering, row shape and paging. Preserve nullable title after erasure and use the catalog’s current owner for comparisons. In both routes accept statuses active, revoked, expired and any, defaulting to any. Use one server timestamp per request. A revoked link stays revoked even after its expiry. Test the proposed SQL against the fixture with tied keys and review its query plan before adding an index. The existing index in `hanmoto-migrations/migrations/application/0010-share-link-times.sql` leads with publication ID.
 
@@ -58,13 +87,17 @@ From the repository root in the development shell, use the pagination suite whil
 
 ```bash
 nix develop
-cabal test hanmoto-server:hanmoto-server-pagination
+cabal test hanmoto-api:hanmoto-api-openapi hanmoto-server:hanmoto-server-pagination
 just openapi
 just openapi-check
 just share-test
+just docs-check
 ```
 
-The suite and recipes must exit zero. The generated spec should expose both collection paths, all filters and the publication fields on each result.
+Set the provider binary paths before running `just share-test` as described in
+[Operate standalone Hanmoto](../user/operate-standalone.md#verify). The suites
+and recipes must exit zero. The generated spec should expose both collection
+paths, all filters and the publication fields on each result.
 
 ## Validation and Acceptance
 

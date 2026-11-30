@@ -8,6 +8,8 @@ module Hanmoto.Server.Management
     redeemShare,
     DatabaseEffects,
     managementServer,
+    creatorShares,
+    shareListingTime,
     authorizedRevision,
     route,
     routePage,
@@ -145,6 +147,21 @@ managementServer settings =
       publication = \publication -> publicationServer settings publication
     }
 
+creatorShares :: Maybe Management -> Maybe Text -> Maybe Text -> PageRequest -> Maybe (Either Text Text) -> Maybe (Either Text ShareStatusFilter) -> Handler (PageOutcome PublicationShareView)
+creatorShares settings bearer proof page creator status =
+  routePage settings bearer proof $ \environment caller -> do
+    unless (fromMaybe (Right "me") creator == Right "me") (throwError PermissionDenied)
+    case parseFilter "status" status of
+      Left rejected -> pure (Left rejected)
+      Right selected -> do
+        allowed <- provider (Auth.visiblePublicationsWith environment.authority caller Auth.ShareInternal)
+        now <- liftIO (shareListingTime environment)
+        readPage environment page id $
+          Shares.listCreatorShares (subjectText (Auth.callerPrincipal caller).subject) (Set.toList allowed) now (fromMaybe AnyShareStatus selected) page
+
+shareListingTime :: Management -> IO UTCTime
+shareListingTime environment = maybe getCurrentTime (.clock) environment.viewGrants
+
 publicationServer :: Maybe Management -> Text -> PublicationRoutes (AsServerT Handler)
 publicationServer settings raw =
   PublicationRoutes
@@ -222,7 +239,7 @@ publicationServer settings raw =
           case parseFilter "status" status of
             Left rejected -> pure (Left rejected)
             Right parsed -> do
-              now <- liftIO getCurrentTime
+              now <- liftIO (shareListingTime environment)
               readPage environment page id (Shares.listShares (KindID.toText publication) now (fromMaybe AnyShareStatus parsed) page),
       activity = \bearer proof page kinds ->
         routePage settings bearer proof $ \environment caller -> do

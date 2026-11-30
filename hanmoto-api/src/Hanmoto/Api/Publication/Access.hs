@@ -8,6 +8,7 @@ module Hanmoto.Api.Publication.Access
     ShareStatus (..),
     ShareStatusFilter (..),
     ShareView (..),
+    PublicationShareView (..),
     LabelView (..),
   )
 where
@@ -82,8 +83,23 @@ data RoleAssignment = RoleAssignment
   deriving anyclass (FromJSON, ToJSON, ToSchema)
 
 data ShareAudience = Internal | External
-  deriving stock (Eq, Show, Generic)
+  deriving stock (Bounded, Enum, Eq, Show, Generic)
   deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+instance ToHttpApiData ShareAudience where
+  toUrlPiece Internal = "Internal"
+  toUrlPiece External = "External"
+
+instance FromHttpApiData ShareAudience where
+  parseUrlPiece "Internal" = Right Internal
+  parseUrlPiece "External" = Right External
+  parseUrlPiece _ = Left "Expected Internal or External"
+
+instance ToParamSchema ShareAudience where
+  toParamSchema _ =
+    mempty
+      & type_ ?~ OpenApiTypeSingle OpenApiString
+      & enum_ ?~ map toJSON ([minBound .. maxBound] :: [ShareAudience])
 
 data ShareStatus = ShareLinkActive | ShareLinkRevoked | ShareLinkExpired
   deriving stock (Eq, Show, Enum, Bounded, Generic)
@@ -152,6 +168,23 @@ instance FromJSON ShareView where
 
 instance ToSchema ShareView where
   declareNamedSchema = genericDeclareNamedSchema (fromAesonOptions shareOptions)
+
+data PublicationShareView = PublicationShareView
+  { publication :: !Text,
+    title :: !(Maybe Text),
+    share :: !Text,
+    audience :: !ShareAudience,
+    revision :: !(Maybe Text),
+    followCurrent :: !Bool,
+    note :: !(Maybe Text),
+    creator :: !Text,
+    createdAt :: !UTCTime,
+    expiresAt :: !UTCTime,
+    status :: !ShareStatus,
+    revokedAt :: !(Maybe UTCTime)
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
 
 data LabelView = LabelView
   { label :: !Text,

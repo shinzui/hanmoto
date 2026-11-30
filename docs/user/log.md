@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-11-30
+* **Documentation**: Document paginated creator and administrator share listings and their filters.
+
 ## 2026-11-29
 * **Documentation**: Document optional Kansoku gateway credentials, delivery counts, and disposable verification.
 

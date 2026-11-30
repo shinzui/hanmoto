@@ -40,6 +40,19 @@ main =
           mapM_ checkErrorMedia operations,
         testCase "paginated operations expose Relay arguments and a single 400 body" $
           mapM_ checkPagination [operation | (_, operation) <- operations, at "operationId" operation `elem` pageOperations],
+        testCase "cross-publication share listings expose their filters and nullable publication title" $ do
+          let get path = at "get" (at path (at "paths" doc))
+              filters operation = case at "parameters" operation of
+                Array values -> [at "name" value | value <- foldr (:) [] values, at "in" value == "query"]
+                _ -> []
+              schema = at "PublicationShareView" (at "schemas" (at "components" doc))
+              properties = at "properties" schema
+          sort (filters (get "/v1/shares")) @?= ["after", "before", "creator", "first", "last", "status"]
+          sort (filters (get "/v1/admin/shares")) @?= ["after", "audience", "before", "first", "last", "owner", "publication", "status"]
+          at "type" (at "publication" properties) @?= "string"
+          assertBool "title permits null" (containsNull (at "title" properties))
+          sort (map fst (entries properties))
+            @?= ["audience", "createdAt", "creator", "expiresAt", "followCurrent", "note", "publication", "revision", "revokedAt", "share", "status", "title"],
         testCase "management operations require a documented Shomei bearer token" $ do
           let scheme = at "shomeiBearer" (at "securitySchemes" (at "components" doc))
           at "type" scheme @?= "http"
@@ -60,6 +73,7 @@ main =
           validate "PublicationDetail" (Publication.PublicationDetail view ["view"])
           validate "RoleAssignment" (Publication.RoleAssignment "person" Publication.PersonKind Publication.OwnerRole)
           validate "ShareView" (Publication.ShareView "share_test" Publication.Internal Nothing True Nothing "owner" time time Publication.ShareLinkExpired Nothing)
+          validate "PublicationShareView" (Publication.PublicationShareView "pub_test" Nothing "share_test" Publication.Internal Nothing True Nothing "owner" time time Publication.ShareLinkRevoked (Just time))
           validate "LabelView" (Publication.LabelView "latest" "rev_test" 1)
           validate "SessionView" (SessionView "person" "person" Nothing ["create_publication"])
           validate "MutationResult" (Publication.MutationResult "pub_test" Nothing Nothing True False)
@@ -137,7 +151,7 @@ nonProblemErrorOperations :: [Value]
 nonProblemErrorOperations = ["getLiveness", "getReadiness"]
 
 pageOperations :: [Value]
-pageOperations = ["listPublications", "listRevisions", "listPublicationRoles", "listPublicationShares", "listPublicationLabels", "listPublicationActivity", "listAdministrativePublications", "listAdministrators", "listAssociationChanges", "listPublicationEvents"]
+pageOperations = ["listPublications", "listRevisions", "listPublicationRoles", "listPublicationShares", "listCreatorShares", "listPublicationLabels", "listPublicationActivity", "listAdministrativePublications", "listAdministrativeShares", "listAdministrators", "listAssociationChanges", "listPublicationEvents"]
 
 checkErrorMedia :: (Key, Value) -> IO ()
 checkErrorMedia (path, operation) = do
@@ -215,6 +229,7 @@ servedPaths =
     "/health/ready",
     "/v1/admin/administrators",
     "/v1/admin/publications",
+    "/v1/admin/shares",
     "/v1/associations",
     "/v1/associations/resolve",
     "/v1/events",
@@ -242,7 +257,8 @@ servedPaths =
     "/v1/publications/{publication}/shares/{share}",
     "/v1/publications/{publication}/uploads",
     "/v1/publications/{publication}/uploads/{upload}/{digest}",
-    "/v1/session"
+    "/v1/session",
+    "/v1/shares"
   ]
 
 containsNull :: Value -> Bool

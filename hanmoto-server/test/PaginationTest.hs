@@ -4,6 +4,7 @@ module Main (main) where
 
 import Control.Monad (replicateM)
 import Data.Aeson (Value, eitherDecode, object, toJSON, (.=))
+import Data.ByteString qualified as Bytes
 import Data.ByteString.Lazy.Char8 qualified as Lazy
 import Data.Int (Int64)
 import Data.KindID qualified as KindID
@@ -12,13 +13,14 @@ import Data.Ord (Down (..))
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Time (UTCTime, addUTCTime, getCurrentTime)
+import Data.Time (UTCTime, addUTCTime)
 import Hanmoto.Administration.Api qualified as Admin
 import Hanmoto.Api (ServiceApi (..))
 import Hanmoto.Api.Page (PageOutcome (..))
 import Hanmoto.Api.Publication
 import Hanmoto.Client (publicationClient, serviceClient)
 import Hanmoto.Migrations.TestSupport (withHanmotoSuite)
+import Hanmoto.Publication.Grant qualified as Grant
 import Hanmoto.Publication.Identity (PublicationId)
 import Hanmoto.Publication.Manifest (defaultManifestLimits)
 import Hanmoto.Publication.Revision (CommandActor (..), PublicationMetadata (..), PublicationMutation (..), operationKey)
@@ -27,7 +29,7 @@ import Hanmoto.Publication.Storage.Publish (Publisher (..))
 import Hanmoto.Publication.Store (submitPublication)
 import Hanmoto.Server.App (mkAppWithManagement)
 import Hanmoto.Server.Authority qualified as Auth
-import Hanmoto.Server.Management (AssociationLookup (..), Management (..))
+import Hanmoto.Server.Management (AssociationLookup (..), Management (..), ViewGrantConfig (..))
 import Hanmoto.Server.Mori (unavailableMori)
 import Hasql.Connection.Settings qualified as Settings
 import Hasql.Decoders qualified as Dec
@@ -61,6 +63,8 @@ main =
         ids <- replicateM 45 (KindID.genKindID @"pub")
         history <- KindID.genKindID @"pub"
         key <- maybe (assertFailure "invalid fixture operation key") pure (operationKey "pagination")
+        signer <- either (assertFailure . show) pure (Grant.newSigner "fixture" (Bytes.replicate 32 1))
+        domain <- maybe (assertFailure "invalid fixture content domain") pure (Grant.contentDomain "content.fixture")
         let time = read "2026-11-27 12:00:00 UTC" :: UTCTime
             stamp index = addUTCTime (fromIntegral (index `div` 23)) time
             title index | index `mod` 3 == 0 = "Needle% title" :: Text
@@ -73,9 +77,10 @@ main =
               Auth.unavailableAuthority
                 { Auth.authenticate = \token -> pure (if token == "fixture" then Right principal else Left Auth.InvalidCredentials),
                   Auth.check = \_ _ _ -> pure (Right ()),
-                  Auth.lookup = \_ _ -> pure (Right (Set.fromList ids))
+                  Auth.lookup = \_ permission -> pure (Right (Set.fromList (if permission == Auth.ShareInternal then history : ids else ids)))
                 }
-            settings = Management authority publisher runStore "https://shell.test" Nothing Nothing Nothing (const (pure AssociationUnavailable)) [] unavailableMori
+            grants = ViewGrantConfig (pure signer) domain 600 (pure time)
+            settings = Management authority publisher runStore "https://shell.test" Nothing (Just grants) Nothing (const (pure AssociationUnavailable)) [] unavailableMori
         must (runStore (submitPublication history (CommandActor "fixture" Nothing) key (CreatePublication "fixture" (PublicationMetadata "History" Nothing)))) >>= either (assertFailure . show) (const (pure ()))
         must (runStore (runTransaction (Tx.statement (toJSON catalogValues) seedCatalog)))
         revisions <- replicateM 105 (KindID.genKindID @"rev")
@@ -90,7 +95,6 @@ main =
               | (sequenceNumber, revision) <- zip ([1 ..] :: [Int64]) revisions
               ]
         must (runStore (runTransaction (Tx.statement (toJSON historyRows) seedRevisions)))
-        now <- getCurrentTime
         let shareRows =
               [ (index, "share-" <> Text.pack (show index), stamp index, shareStatus index)
               | index <- [1 :: Int .. 36]
@@ -99,17 +103,21 @@ main =
               0 -> ShareLinkActive
               1 -> ShareLinkExpired
               _ -> ShareLinkRevoked
+            expiry = \case
+              ShareLinkActive -> addUTCTime 3600 time
+              ShareLinkExpired -> time
+              ShareLinkRevoked -> addUTCTime (-60) time
             shareValues =
               [ object
                   [ "id" .= identifier,
                     "publication" .= KindID.toText history,
                     "created" .= Just created,
-                    "expires" .= addUTCTime (if status == ShareLinkExpired then -60 else 3600) now,
+                    "expires" .= expiry status,
                     "status" .= (if status == ShareLinkRevoked then "revoked" else "active" :: Text)
                   ]
               | (_, identifier, created, status) <- shareRows
               ]
-                <> [object ["id" .= ("pending" :: Text), "publication" .= KindID.toText history, "expires" .= now, "status" .= ("pending" :: Text)]]
+                <> [object ["id" .= ("pending" :: Text), "publication" .= KindID.toText history, "expires" .= time, "status" .= ("pending" :: Text)]]
             labels =
               [ (index, "label-" <> Text.pack (show index), KindID.toText revision)
               | (index, revision) <- zip ([1 .. 36] :: [Int]) revisions
@@ -134,6 +142,8 @@ main =
               actual row = (Down row.updatedAt, row.publication)
               api = publicationClient (KindID.toText history)
               shares page status = must (runClientM (api.listShares token Nothing page status) client) >>= pageSuccess
+              creatorShares page status = must (runClientM (serviceClient.shares token Nothing page Nothing status) client) >>= pageSuccess
+              adminShares page status = must (runClientM (serviceClient.administration.shares token Nothing page status Nothing Nothing Nothing) client) >>= pageSuccess
               labelPage page = must (runClientM (api.listLabels token Nothing page) client) >>= pageSuccess
               activities page = must (runClientM (api.activity token Nothing page []) client) >>= pageSuccess
               adminPage page status owner query = must (runClientM (serviceClient.administration.publications token Nothing page status owner query) client) >>= pageSuccess
@@ -186,6 +196,15 @@ main =
                           @?= [(identifier, status) | (_, identifier, _, _) <- expected]
                     )
                     [ShareLinkActive, ShareLinkExpired, ShareLinkRevoked],
+                testCase "both share collections use the server clock and preserve revocation after expiry" $
+                  mapM_
+                    ( \(collection, status) -> do
+                        response <- collection (forwardPage 100 Nothing) (Just (FilterShareStatus status))
+                        let expected = sortOn shareOrder [row | row@(_, _, _, value) <- shareRows, value == status]
+                        map (\edge -> (edge.node.share, edge.node.status)) response.edges
+                          @?= [(identifier, status) | (_, identifier, _, _) <- expected]
+                    )
+                    [(collection, status) | collection <- [creatorShares, adminShares], status <- [ShareLinkActive, ShareLinkExpired, ShareLinkRevoked]],
                 testConformance
                   "labels page in name order and hide withdrawn revisions"
                   (defaultConformanceConfig 7)
