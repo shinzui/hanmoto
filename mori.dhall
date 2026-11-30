@@ -76,6 +76,14 @@ in  Schema.Project::{
         , description = Some "Friction encountered while implementing plans"
         }
       , Schema.OkfBundle::{
+        , name = "improvement-requests"
+        , path = "docs/improvement-requests"
+        , okfVersion = "0.2"
+        , profile = Some "docs/improvement-requests/profile.dhall"
+        , description = Some
+            "Proposed improvements with stable IR handles and verifiable acceptance criteria"
+        }
+      , Schema.OkfBundle::{
         , name = "user-documentation"
         , path = "docs/user"
         , okfVersion = "0.2"
