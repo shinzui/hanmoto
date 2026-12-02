@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-12-02
+* **Update**: Reconcile IR-1 status `proposed` → `completed` (completedAt 2026-11-30T21:19:33Z): ExecPlan 22 (`mori://shinzui/hanmoto/plans/22-list-share-links-across-publications-for-creators-and-administrators`, commit `0952d1a`) verifies all four criteria in `tests/acceptance/standalone-management.py` and `hanmoto-server/test/PaginationTest.hs`. Reconcile IR-2 status `proposed` → `completed` (completedAt 2026-12-02T01:45:28Z): ExecPlan 23 (`mori://shinzui/hanmoto/plans/23-control-publication-analytics-and-identify-publications-and-revisions-in-page-views`, commit `f00d4c3`, Kansoku `page_view` v2 in `mori://shinzui/kansoku` commit `9bbbe10`) verifies all four criteria in `hanmoto-server/test/ManagementTest.hs` and `tests/acceptance/artifact-analytics.py`; production rollout pending. Plan links unchanged. Audit date 2026-12-02.
+
 ## 2026-11-30
 
 * **Update**: Linked IR-1 to ExecPlan 22 for cross-publication share listings and IR-2 to ExecPlan 23 for publication analytics controls and page-view properties.

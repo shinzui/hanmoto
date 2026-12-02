@@ -7,7 +7,9 @@ generated:
   by: claude-code/claude-opus-5-5
   at: "2026-11-30T00:11:22Z"
 requestId: IR-1
-status: proposed
+status: completed
+completedAt: "2026-11-30T21:19:33Z"
+resolution: "Delivered by mori://shinzui/hanmoto/plans/22-list-share-links-across-publications-for-creators-and-administrators in commit 0952d1a. GET /v1/shares?creator=me and GET /v1/admin/shares return Relay pages of ShareView nodes with publication ID and title. tests/acceptance/standalone-management.py walks 30 publications newest first (AC-1), refuses another creator and non-administrators with 403 permission_denied (AC-3), and checks the administrator owner, publication and audience filters (AC-4); hanmoto-server/test/PaginationTest.hs checks server-clock status filtering at the expiry boundary and revoked status after expiry (AC-2). Verified with disposable services; no deployment rollout is recorded."
 targetPlan: mori://shinzui/hanmoto/plans/22-list-share-links-across-publications-for-creators-and-administrators
 origin: mori://shinzui/hanmoto-ui/plans/4-share-publications-and-manage-who-can-open-them
 acceptanceCriteria:
@@ -59,3 +61,20 @@ that combine.
 ## Current workaround
 
 The bounded fan-out described above, which the console will replace with these listings.
+
+## Resolution
+
+Completed on 2026-11-30 by
+`mori://shinzui/hanmoto/plans/22-list-share-links-across-publications-for-creators-and-administrators`
+(commit `0952d1a`). Evidence by criterion:
+
+- AC-1: `tests/acceptance/standalone-management.py` creates links on 30 publications and walks
+  `GET /v1/shares?creator=me&status=active` forward in pages of 7, newest first.
+- AC-2: `hanmoto-server/test/PaginationTest.hs` checks both listings against the server clock at
+  the exact expiry boundary and keeps revoked links revoked after expiry.
+- AC-3: the same journey answers `403 permission_denied` for another creator's subject and for a
+  member calling `/v1/admin/shares`.
+- AC-4: the journey checks `/v1/admin/shares` with owner, publication and audience filters, alone
+  and combined, including `status=active&owner=…&audience=External`.
+
+The checks ran against disposable services. This request records no deployment rollout.
