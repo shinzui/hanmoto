@@ -3,24 +3,25 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hanmoto · Publications</title>
+<link rel="stylesheet" href="/viewer/theme.css">
 <link rel="stylesheet" href="/viewer/member.css">
-<nav aria-label="Hanmoto">
+<nav class="bar" aria-label="Hanmoto">
   <a class="brand" id="home" href="/">Hanmoto</a>
   <button id="sign-out" type="button" hidden>Sign out</button>
 </nav>
 <main id="main">
   <header id="heading">
-    <a id="back" href="/" hidden>Publications</a>
+    <a id="back" class="back" href="/" hidden>Publications</a>
     <h1 id="title">Publications</h1>
     <div id="publication-actions" class="actions"></div>
   </header>
   <p id="status" role="status" tabindex="-1">Loading…</p>
-  <a id="renew-session" hidden>Sign in with Labs</a>
+  <a id="renew-session" class="button primary" hidden>Sign in with Labs</a>
   <button id="retry" type="button" hidden>Retry</button>
   <section id="catalog" hidden>
     <form id="search" class="actions" role="search">
-      <label for="query">Search publications</label>
-      <input id="query" name="q" maxlength="120" type="search">
+      <label for="query" class="sr-only">Search publications</label>
+      <input id="query" name="q" maxlength="120" type="search" placeholder="Search publications">
       <button type="submit">Search</button>
       <button type="button" id="clear-search" hidden>Clear search</button>
     </form>
@@ -60,10 +61,10 @@
       <div id="conflict" hidden>
         <p id="conflict-message"></p>
         <p id="conflict-link"></p>
-        <button id="accept-current" type="button">Use this as the current revision</button>
+        <button id="accept-current" class="primary" type="button">Use this as the current revision</button>
       </div>
       <div class="actions">
-        <button id="publish" type="submit" disabled>Publish</button>
+        <button id="publish" class="primary" type="submit" disabled>Publish</button>
         <button id="discard-intent" type="button" hidden>Discard pending upload</button>
       </div>
     </form>
@@ -71,7 +72,7 @@
       <h2 id="published-heading">Revision published</h2>
       <p id="external-follow-count" hidden></p>
       <div class="actions">
-        <a id="open-revision">Open revision</a>
+        <a id="open-revision" class="primary">Open revision</a>
         <button id="copy-revision" type="button">Copy revision link</button>
         <a id="open-latest">Latest revision</a>
         <a id="publication-detail">Publication details</a>
@@ -101,7 +102,7 @@
       <p>Anyone with the link can open the selected revision until the link expires.</p>
       <label for="guest-expiry">Expiry in hours</label>
       <input id="guest-expiry" type="number" min="1" step="1" placeholder="Default expiry">
-      <p><button id="create-guest" type="button">Create guest link</button></p>
+      <p><button id="create-guest" class="primary" type="button">Create guest link</button></p>
       <div id="guest-result" hidden>
         <p id="guest-result-expiry"></p>
         <p>Copy the link now. You can see its expiry in Active links later.</p>
@@ -118,12 +119,12 @@
       <button id="retry-active-links" type="button" hidden>Retry active links</button>
     </section>
     <p id="share-feedback" role="status" tabindex="-1"></p>
-    <a id="share-sign-in" hidden>Sign in with Labs</a>
+    <a id="share-sign-in" class="button primary" hidden>Sign in with Labs</a>
     <div id="revoke-confirmation" hidden>
       <p id="revoke-target"></p>
       <p>Revocation blocks new visits. Content already opened may remain available until its access expires.</p>
       <div class="actions">
-        <button id="confirm-revoke" type="button">Revoke link</button>
+        <button id="confirm-revoke" class="destructive" type="button">Revoke link</button>
         <button id="cancel-revoke" type="button">Cancel</button>
       </div>
     </div>

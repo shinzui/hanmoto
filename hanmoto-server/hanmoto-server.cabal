@@ -23,6 +23,9 @@ extra-source-files:
   viewer/member.css
   viewer/member.html
   viewer/member.js
+  viewer/paper-mono-OFL.txt
+  viewer/paper-mono.woff2
+  viewer/theme.css
   viewer/viewer.css
   viewer/viewer.js
 
@@ -71,6 +74,7 @@ library
     Hanmoto.Events.Handler
     Hanmoto.Indexing.Handler
     Hanmoto.Server.BrowserSessionStore
+    Hanmoto.Server.Chrome
     Hanmoto.Server.GuestShell
     Hanmoto.Server.MemberUi
     Hanmoto.Server.ProviderHttp

@@ -6,6 +6,7 @@ import Data.ByteString (ByteString)
 import Data.ByteString.Lazy qualified as Lazy
 import Data.FileEmbed (embedFile, makeRelativeToProject)
 import Data.KindID qualified as KindID
+import Hanmoto.Server.Chrome (serveFont, themeStyle)
 import Network.HTTP.Types
 import Network.Wai
 
@@ -21,6 +22,8 @@ serveMemberUi authenticate application request respond =
     ["viewer", "member-publish.js"] -> asset memberPublish
     ["viewer", "member-share.js"] -> asset memberShare
     ["viewer", "member.css"] -> serve "text/css; charset=utf-8" memberStyle request respond
+    ["viewer", "theme.css"] -> serve "text/css; charset=utf-8" themeStyle request respond
+    ["viewer", "paper-mono.woff2"] -> serveFont request respond
     _ -> application request respond
   where
     page = authenticate (serve "text/html; charset=utf-8" memberHtml) request respond
@@ -40,7 +43,7 @@ serve contentType bytes request respond
         ("X-Content-Type-Options", "nosniff"),
         ("Cross-Origin-Opener-Policy", "same-origin"),
         ("Cross-Origin-Resource-Policy", "same-origin"),
-        ("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+        ("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
       ]
 
 memberHtml, memberScript, memberApi, memberPublish, memberShare, memberStyle :: ByteString
