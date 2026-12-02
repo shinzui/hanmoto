@@ -22,6 +22,16 @@
               }
             ]
           },
+          "analyticsEnabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "audience": {
             "anyOf": [
               {
@@ -201,7 +211,8 @@
           "erased",
           "view_granted",
           "associated",
-          "dissociated"
+          "dissociated",
+          "analytics_changed"
         ],
         "type": "string"
       },
@@ -1512,8 +1523,22 @@
         ],
         "type": "object"
       },
+      "PublicationAnalytics": {
+        "properties": {
+          "analyticsEnabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "analyticsEnabled"
+        ],
+        "type": "object"
+      },
       "PublicationDetail": {
         "properties": {
+          "analyticsEnabled": {
+            "type": "boolean"
+          },
           "capabilities": {
             "items": {
               "type": "string"
@@ -1526,7 +1551,8 @@
         },
         "required": [
           "summary",
-          "capabilities"
+          "capabilities",
+          "analyticsEnabled"
         ],
         "type": "object"
       },
@@ -4159,7 +4185,8 @@
                   "erased",
                   "view_granted",
                   "associated",
-                  "dissociated"
+                  "dissociated",
+                  "analytics_changed"
                 ],
                 "type": "string"
               },
@@ -4227,6 +4254,148 @@
               }
             },
             "description": "`publication` or Publication or revision unavailable"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal fault"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Dependency unavailable"
+          }
+        },
+        "security": [
+          {
+            "shomeiBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/publications/{publication}/analytics": {
+      "put": {
+        "operationId": "setPublicationAnalytics",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "publication",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-En-Biscuit",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json;charset=utf-8": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicationAnalytics"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicationAnalytics"
+                }
+              },
+              "application/json;charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicationAnalytics"
+                }
+              }
+            },
+            "description": "Publication analytics preference recorded"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or `body` or `Idempotency-Key` or `X-En-Biscuit` or `Authorization`"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Permission required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`publication` or Publication or revision unavailable"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Publication limit exceeded"
           },
           "500": {
             "content": {

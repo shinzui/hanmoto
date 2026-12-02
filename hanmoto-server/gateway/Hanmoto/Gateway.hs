@@ -25,6 +25,7 @@ import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8', encodeUtf8)
 import Data.Time (UTCTime, addUTCTime, diffUTCTime)
 import Data.Word (Word64)
+import GHC.Clock (getMonotonicTimeNSec)
 import Hanmoto.Gateway.Selection (selectionBridge)
 import Hanmoto.Publication.Grant
 import Hanmoto.Publication.Identity (PublicationId, RevisionId)
@@ -68,7 +69,8 @@ data CachedManifest = CachedManifest
 data ArtifactView = ArtifactView
   { publicationId :: !PublicationId,
     revisionId :: !RevisionId,
-    completedAt :: !UTCTime
+    completedAt :: !UTCTime,
+    startedTick :: !Word64
   }
   deriving stock (Eq, Show)
 
@@ -176,6 +178,7 @@ serveFile settings observer request respond claims cached file = do
         if requestMethod request == methodHead
           then sendResponse (responseLBS status200 responseHeaders "")
           else sendResponse $ responseStream status200 responseHeaders $ \send flush -> do
+            observation <- traverse (\observe -> (observe,) <$> getMonotonicTimeNSec) (if isEntry then observer else Nothing)
             let stream !remaining = do
                   chunk <- pull
                   if Bytes.null chunk
@@ -183,13 +186,13 @@ serveFile settings observer request respond claims cached file = do
                       unless (Bytes.null appendix) (send (byteString appendix))
                       when (remaining == Just 0) $ do
                         flush
-                        forObserver observer
+                        forObserver observation
                     else send (byteString chunk) >> stream (subtractChunk remaining chunk)
                 subtractChunk remaining chunk = do
                   bytes <- remaining
                   let sent = fromIntegral (Bytes.length chunk)
                   if sent <= bytes then Just (bytes - sent) else Nothing
-            stream (if isEntry then info.bytes <$ observer else Nothing)
+            stream (info.bytes <$ observation)
   case outcome of
     Left _ -> do
       sent <- readIORef started
@@ -197,10 +200,10 @@ serveFile settings observer request respond claims cached file = do
     Right response -> pure response
   where
     unavailable = failure settings (Just claims.origin) (requestMethod request) status503 "The revision bytes are unavailable."
-    forObserver = maybe (pure ()) $ \observe ->
+    forObserver = maybe (pure ()) $ \(observe, tick) ->
       void $ tryJust synchronous $ do
         completedAt <- settings.clock
-        observe (ArtifactView claims.publication claims.revision completedAt)
+        observe (ArtifactView claims.publication claims.revision completedAt tick)
     synchronous :: SomeException -> Maybe SomeException
     synchronous exception = case fromException @SomeAsyncException exception of
       Just _ -> Nothing

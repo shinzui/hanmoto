@@ -124,7 +124,7 @@ delivered database brokers =
           mori = MoriProjects (\reference -> pure (if reference == "mori://fixture/kikan" then ProjectCanonical reference else ProjectUnknown))
           grants = ViewGrantConfig (pure signer) domain 600 getCurrentTime
           shares = ShareConfig "https://guest.fixture" "guest.fixture" 600 3_600
-          settings = Management (fixtureAuthority roles publishers) publisher runStore "https://shell.fixture" Nothing (Just grants) (Just shares) (storedAssociation runStore) [] mori
+          settings = Management (fixtureAuthority roles publishers) publisher runStore "https://shell.fixture" Nothing (Just grants) (Just shares) (storedAssociation runStore) [] mori Nothing
           kafka = KafkaSettings (Text.splitOn "," brokers) ("hanmoto-test-" <> Text.replace "_" "-" suffix <> ".")
           topic = kafka.topicPrefix <> "hanmoto.publications.v1"
           outbox = OutboxSettings 32 10 0 300 1 60 86_400 7

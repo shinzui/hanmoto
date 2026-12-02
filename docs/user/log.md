@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-12-02
+* **Documentation**: Describe publication analytics controls, the policy reader credential, rollout order and property-based metrics queries.
+
 ## 2026-11-30
 * **Documentation**: Document paginated creator and administrator share listings and their filters.
 

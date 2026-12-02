@@ -4,7 +4,7 @@ title: "Operate standalone Hanmoto"
 description: "Configure and verify the standalone API, viewer, and content gateway with Shomei and En."
 docId: DOC-2
 tags: ["operations", "deployment", "configuration"]
-timestamp: 2026-11-29T21:29:42Z
+timestamp: 2026-12-02T01:55:49Z
 generated:
   by: codex-cli/gpt-6.2-sol
   at: "2026-11-25T18:25:08Z"
@@ -46,10 +46,18 @@ the same variable through `HANMOTO_NAGARE_UI_ORIGINS`.
 
 ## Count artifact deliveries in Kansoku
 
-Collection is disabled by default. To enable it, issue a write key (`ksk_w_…`)
-and a separate service token (`ksk_s_…`) in the same Kansoku account. Give only
-the write key to the gateway process. Keep the service token in the operator's
-environment for queries. See
+Collection is disabled by default. Issue an ingest-only write key (`ksk_w_…`)
+for the gateway and a service token (`ksk_s_…`) for metrics queries in the
+same Kansoku account. Keep the service token in the operator's environment.
+Provision a separate policy reader token for the API and the gateway using
+32 random bytes encoded as unpadded base64url. The API accepts it only for
+reading the current preference on its workload endpoint.
+
+```bash
+openssl rand -base64 32 | tr '+/' '\055_' | tr -d '=\n'
+```
+
+See
 `mori://shinzui/kansoku/okf/guides/concepts/DOC-11` and
 `mori://shinzui/kansoku/okf/guides/concepts/DOC-10`.
 
@@ -58,20 +66,48 @@ environment for queries. See
 | `HANMOTO_KANSOKU_URL` | The collector HTTPS origin. |
 | `HANMOTO_KANSOKU_WRITE_KEY` | The account's ingest-only key from its dedicated secret. |
 | `HANMOTO_KANSOKU_VIEWER_ORIGIN` | The canonical viewer HTTPS origin used in reported links. |
+| `HANMOTO_ANALYTICS_MANAGEMENT_ORIGIN` | The management HTTPS origin accepting the gateway's policy reads. |
+| `HANMOTO_ANALYTICS_POLICY_TOKEN` | The policy reader token. Set the same secret on the API and gateway. |
 
-Supply all three settings and restart the gateway. Use origins without user
+Apply the Hanmoto database migration and deploy the Kansoku catalog with
+`page_view` v2 first. Verify both versions at the collector's `GET /v1/schemas`.
+Keep export disabled while rolling out the API and gateway. Configure the
+policy reader on the API and deploy all gateways with publication policy
+enforcement before enabling collection or presenting the toggle to managers.
+
+Supply all five gateway settings together. Use HTTPS origins without user
 information, paths, trailing slashes, queries or fragments. The gateway must
-trust the collector's TLS certificate. Run `hanmoto-gateway --check-config` to
-validate the settings without contacting Kansoku. To disable collection, unset
-all three and restart. Revoke the dedicated write key when retiring the integration.
+trust both services' TLS certificates. Run `hanmoto-gateway --check-config`
+to validate the settings. To disable collection, clear all five gateway
+settings and restart the gateway. Do this before rolling back to a gateway
+that predates the policy check. Revoke the dedicated credentials when retiring
+the integration.
 
 A view is one authorized HTML entry GET that the gateway finished streaming.
 Already-published revisions count on their next qualifying delivery. Reloads
 that reach the gateway and authorized crawlers can count again. Browser cache
 hits with no network request, redirects, assets, and interrupted deliveries add
 zero. These are delivery counts. They measure neither unique readers nor reading
-time. Events contain a pinned viewer URL with publication and revision IDs.
-They carry no reader identity or bearer grant.
+time. Hanmoto sends `page_view` v2 with a pinned URL and string properties `publication`
+and `revision`. The URL remains in both the top-level event and `properties.url`.
+The event carries no reader identity or bearer grant.
+
+A publication manager can set `analyticsEnabled` to `false` through the
+[publication API](publication-api.md#publication-analytics). Content delivery
+continues, including with existing grants. Before each attempt, the background
+sender makes a fresh policy lookup with a one-second deadline within the
+total delivery budget. It drops a view when policy is disabled, missing, or
+unavailable. One successful lookup authorizes one immediate attempt. A
+collector can still acknowledge an attempt that was in flight when the policy
+changed.
+
+After an enable, PostgreSQL records a confirmation using its own clock.
+The gateway compares the reported enabled duration with elapsed monotonic
+time since streaming began. Deliveries that began near the transition can
+be dropped if the sender cannot establish their order. The gateway's UTC
+completion timestamp still supplies the event time. Keep the PostgreSQL
+clock stable across confirmation, reads and failover, since forward wall-clock
+steps would overstate the confirmed duration.
 
 The gateway queues up to 256 deliveries and drops new ones at capacity. The
 sender makes up to three attempts per event, with a two-second deadline per
@@ -86,48 +122,44 @@ does not delete analytics in Kansoku.
 
 From an operator shell, set `FROM` and `TO` to UTC dates for the half-open
 reporting window and `VIEWER_HOST` to the viewer hostname. Query with the service
-token and group by the pinned path.
+token. Use `groupBy=prop:publication` for publication totals or filter by one
+publication and group by its revision IDs.
 
 ```bash
+PUBLICATION_FILTER="$(jq -cn --arg id "$PUBLICATION_ID" \
+  '{dimension:"prop:publication",op:"eq",value:$id}')"
 curl --fail --silent --show-error --get "$KANSOKU_URL/metrics/page-views" \
   -H "Authorization: Bearer $KANSOKU_SERVICE_TOKEN" \
   --data-urlencode "from=$FROM" --data-urlencode "to=$TO" \
   --data-urlencode 'filter=source_service:eq:hanmoto' \
   --data-urlencode "filter=host:eq:$VIEWER_HOST" \
-  --data-urlencode 'groupBy=route' --data-urlencode 'timeGrain=day' > views.json
+  --data-urlencode "filter=$PUBLICATION_FILTER" \
+  --data-urlencode 'groupBy=prop:revision' --data-urlencode 'timeGrain=none'
 ```
 
-The response has `metric=page_views`. Add `points[].value` across the selected
-days for each exact `group.route`. To get the publication total, sum only routes
-whose publication path segment exactly equals `PUBLICATION_ID`.
-
-```bash
-jq --arg publication "$PUBLICATION_ID" '
-  [.points[]
-    | select(.group.route | split("/") as $path
-        | ($path | length) == 5 and $path[1] == "publications"
-          and $path[2] == $publication and $path[3] == "revisions")
-    | .value] | add // 0
-' views.json
-```
+The response has `metric=page_views`, revision IDs in
+`points[].group["prop:revision"]` and counts in `points[].value`.
+Historical v1 events can appear in a null property group. Use `groupBy=route`
+for reports that combine old and new events by pinned viewer paths.
 
 For a disposable check, supply the Shomei and En binaries from the Verify
 section, a trusted HTTPS Kansoku instance with its writer running, and an empty
 test account. Set `KANSOKU_URL`, `KANSOKU_WRITE_KEY` and
 `KANSOKU_SERVICE_TOKEN`. Set `KANSOKU_CA_FILE` to the fixture CA bundle if the
 instance uses a private CA. The certificate should name the collector's DNS host.
-Run `just artifact-analytics-test`. It publishes two revisions of one artifact
-and a second artifact before enabling collection.
+Run `just artifact-analytics-test`. It publishes two revisions of publication A
+and one revision of publication B. It verifies that existing member and guest
+grants still serve A after opt-out, that B continues to count, and that a fresh
+read of A counts after it is re-enabled.
 
-| Fixture revision | Deliveries |
+| Fixture revision | Final deliveries |
 | --- | ---: |
-| First artifact, current revision | 2 |
-| First artifact, earlier pinned revision | 1 |
-| Second artifact | 1 |
+| A, current revision | 3 |
+| A, earlier pinned revision | 1 |
+| B, current revision | 2 |
 
-The publication totals are 3 and 1. The fixture also verifies that authorized
-reads succeed during a collector outage and after the gateway returns to
-disabled operation.
+The final publication totals are 4 and 2. An outage and a disabled gateway
+restart both preserve content delivery and these totals.
 
 ## Publish integration events
 

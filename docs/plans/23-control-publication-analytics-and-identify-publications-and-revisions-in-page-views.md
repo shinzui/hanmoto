@@ -22,6 +22,11 @@ provenance:
       at: 2026-12-01T08:18:28Z
       mode: "update"
       note: "Apply review findings on page_view v2 rollout, activity migration, receipt replay, policy enforcement and acceptance."
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-12-02T01:45:28Z
+      mode: "implement"
+      note: "Implement the page-view schema and publication analytics policy across collector, management, gateway and deployment."
 ---
 
 # Control publication analytics and identify publications and revisions in page views
@@ -38,13 +43,13 @@ A publication manager can switch view analytics off, confirm the setting on the 
 
 ## Progress
 
-- [ ] Kansoku accepts a representative Hanmoto page view and returns both identifiers as queryable string properties.
-- [ ] A manager can read and change the setting, and each change has one attributable activity entry.
-- [ ] The gateway exporter honors the publication setting for member and guest deliveries, including previously issued grants, and the real metrics test distinguishes enabled and disabled publications.
+- [x] 2026-12-01. The generated Kansoku contract and live schema endpoint expose both page-view versions. A disposable PostgreSQL and ClickHouse stack accepted v2, explicit v1 and versionless events. Its metrics returned the supplied publication and revision IDs, including under a publication equality filter.
+- [x] 2026-12-01. `just management-test` verified the enabled default, owner changes, viewer denial, inherited authority, filtered activity, receipt replay and key conflicts. The disposable fixture compared the persisted cutoff before and after a no-op and verified erasure of the private rows.
+- [x] 2026-12-01. `just gateway-test` verified lookup failures, the monotonic cutoff and fresh policy checks on retries. `just artifact-analytics-test` reused member and guest content URLs issued before opt-out and observed full responses with zero collector posts for those deliveries. Kansoku measured publication totals of four and two after re-enable, and the three pinned routes counted three, one and two deliveries. The fixture verified enable confirmation recovery after API restart.
 
 ## Surprises & Discoveries
 
-2026-12-01. Kansoku treats even an optional property addition as a new event schema version. The tagged catalog for `mori://shinzui/kansoku/packages/kansoku-api` at `kansoku-api-0.3.0.0` already includes the shared URL-only `page_view` v1. Hanmoto’s [previous acceptance run](21-configure-artifact-analytics-and-verify-counts-in-kansoku.md) used a disposable deployment. Hanmoto currently pins version 1 in both `encodeView` and its exact-payload test. The provider must publish version 2 before a Hanmoto rollout can emit the two identifiers. See `mori://shinzui/kansoku/okf/adrs/concepts/ADR-7`.
+2026-12-01. Kansoku treats even an optional property addition as a new event schema version. The tagged catalog for `mori://shinzui/kansoku/packages/kansoku-api` at `kansoku-api-0.3.0.0` already includes the shared URL-only `page_view` v1. Hanmoto’s [previous acceptance run](21-configure-artifact-analytics-and-verify-counts-in-kansoku.md) used a disposable deployment. Hanmoto originally pinned version 1 in both `encodeView` and its exact-payload test. The provider must publish version 2 before a Hanmoto rollout can emit the two identifiers. See `mori://shinzui/kansoku/okf/adrs/concepts/ADR-7`.
 
 ## Decision Log
 
@@ -52,7 +57,27 @@ A publication manager can switch view analytics off, confirm the setting on the 
 
 2026-11-30. Check the current policy in the asynchronous sender before export. A signed setting captured at grant issuance can outlive an owner’s opt-out. Keep policy storage in management and give the sender only a narrowly authorized read.
 
+2026-12-01. Retitling is permitted for archived publications. The analytics
+setter follows the same lifecycle and keeps the workload policy readable
+until erasure. The management test exercises the archived setter and
+checks the erased publication's policy returns HTTP 404.
+
 ## Outcomes & Retrospective
+
+The API exposes the preference in publication detail and commits changes
+with attributable activity and an idempotent receipt. The gateway reads
+the policy over HTTPS before each attempt. The live fixture verified
+policy credential isolation, continued content access during opt-out and
+a collector outage, and the removal of private preference and audit rows
+on erasure.
+
+Kansoku's live schema check, generation drift check and representative
+ingest and query proof passed. Hanmoto's OpenAPI and documentation checks
+passed. The Nagare 0.29.0 render validated the disabled and enabled
+configurations, the policy-reader binding and redacted failures. The
+implementation was exercised with disposable services. Production rollout
+requires the Kansoku v2 catalog and the Hanmoto migration before enabling
+the new gateway exporter.
 
 ## Context and Orientation
 
@@ -76,7 +101,7 @@ Follow the operation identity in `hanmoto-core/src/Hanmoto/Publication/Store.hs`
 
 Configure the API-side verifier in `hanmoto-server/app/Standalone.hs` and the handler in `hanmoto-server/src/Hanmoto/Server/App.hs`. Bind a dedicated policy-reader secret to the API and gateway, keep the ingest key gateway-only, and exercise missing and invalid credentials at the real handler. Disable redirects on the credentialed client. Wire the lookup only on enabled exporters in `hanmoto-server/gateway-app/Main.hs`, `nagare/Config.hs` and the standalone fixture. The gateway needs neither a database credential nor an end-user token. Deny export on lookup error, missing publication, erasure or a disabled value.
 
-After re-enabling, skip queued observations completed before the last enable transition. Use a conservative cutoff. Capture a gateway monotonic tick immediately before streaming the entry. Attach it to the observation only on successful completion, alongside the UTC completion time. Its age is an upper bound on the age of the completed view. Have management report the elapsed time since it confirmed the enable transaction committed, using a single database time base for confirmation and lookup across replicas. Until it can confirm the transition, suppress export. Persist the confirmation against that specific transition before acknowledging the enable command, and finish a pending confirmation on recovery under the publication lock. At lookup response time, allow a post-transition view only if its monotonic age is strictly less than the reported enabled duration. This proves order even if the gateway and management UTC clocks have different offsets. Drop ambiguous boundary samples or invalid durations. Preserve UTC for the Kansoku payload and document clock stability and boundary drops in the operator guide.
+After re-enabling, skip queued observations completed before the last enable transition. Use a conservative cutoff. Capture a gateway monotonic tick immediately before streaming the entry. Attach it to the observation only on successful completion, alongside the UTC completion time. Its age is an upper bound on the age of the completed view. Have management report the elapsed time since it confirmed the enable transaction committed, using a single database time base for confirmation and lookup across replicas. Until it can confirm the transition, suppress export. Persist the confirmation against that specific transition before acknowledging the enable command. The API retries pending confirmations under the publication lock when it starts and periodically while the policy reader is configured. At lookup response time, allow a post-transition view only if its monotonic age is strictly less than the reported enabled duration. This proves order even if the gateway and management UTC clocks have different offsets. Drop ambiguous boundary samples or invalid durations. Preserve UTC for the Kansoku payload and document clock stability and boundary drops in the operator guide.
 
 Check before each send attempt, including retries, with bounded timeouts inside the existing delivery budget. A successful policy read authorizes one immediate attempt. A toggle can commit between that decision and the collector acknowledgement. A subsequent attempt always needs a fresh decision. Never place lookup or collector latency on the content response thread.
 

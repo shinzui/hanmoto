@@ -18,6 +18,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
 import Data.Time (UTCTime, addUTCTime)
+import GHC.Clock (getMonotonicTimeNSec)
 import Hanmoto.Gateway
 import Hanmoto.Publication.Grant
 import Hanmoto.Publication.Identity (PublicationId, RevisionId, newRevisionId, revisionIdText)
@@ -122,7 +123,11 @@ observationChecks = withFixture $ \fixture -> do
   verifiers <- requireRight (newVerifiers [verificationKey fixture.active])
   clock <- newIORef instant
   observations <- newIORef []
-  let observe view = atomicModifyIORef' observations (\views -> (view : views, ()))
+  before <- getMonotonicTimeNSec
+  let observe view = do
+        now <- getMonotonicTimeNSec
+        assertBool "stream start precedes successful delivery" (before <= view.startedTick && view.startedTick <= now)
+        atomicModifyIORef' observations (\views -> (view {startedTick = 0} : views, ()))
       expect expected = (reverse <$> readIORef observations) >>= (@?= expected)
       settings = GatewaySettings domain (pure verifiers) fixture.reader [shell] (readIORef clock) 30 10 50_000
       host = encodeUtf8 (publicationAuthority domain fixture.publication)
@@ -154,7 +159,7 @@ observationChecks = withFixture $ \fixture -> do
         (\builder -> Lazy.length (toLazyByteString builder) `seq` expect [])
         (expect [] >> writeIORef clock (addUTCTime 1 instant))
     pure ResponseReceived
-  let firstView = ArtifactView fixture.publication fixture.revision (addUTCTime 1 instant)
+  let firstView = ArtifactView fixture.publication fixture.revision (addUTCTime 1 instant) 0
       nextView = firstView {revisionId = fixture.nextRevision}
   expect [firstView]
   baseline <- fetch disabled (entry member)
@@ -224,7 +229,7 @@ withExporterFixture exercise = withFixture $ \fixture -> do
       inbound filename =
         let base = gatewayRequest methodGet host ("/~g/" <> encodeUtf8 grant <> "/guide/" <> filename)
          in base {requestHeaders = (hAuthorization, "Bearer browserFixture") : (hUserAgent, "browserFixture") : (hCookie, "cookieFixture") : (hReferer, "https://secret.example.test") : ("X-Forwarded-For", "192.0.2.133") : ("X-Fixture", "inboundFixture") : requestHeaders base}
-  exercise (ArtifactView fixture.publication fixture.revision instant) $ \observe -> do
+  exercise (ArtifactView fixture.publication fixture.revision instant 0) $ \observe -> do
     gateway <- mkGatewayWithObserver settings observe
     let get filename = do
           response <- runSession (request (inbound filename)) gateway

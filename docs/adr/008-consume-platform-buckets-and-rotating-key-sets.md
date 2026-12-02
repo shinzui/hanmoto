@@ -30,11 +30,11 @@ its own host outside the content domain, because a content route owns every
 host of its domain.
 
 An operator can opt the gateway into Kansoku using a collector HTTPS origin,
-a canonical viewer HTTPS origin and one separately provisioned, ingest-only
-write key. Keep the query credential external to Hanmoto. Export the delivery
+a canonical viewer HTTPS origin, a management HTTPS origin and two dedicated
+credentials. Keep the query credential external to Hanmoto. Export the delivery
 from [ADR 006](006-bind-view-grants-to-isolated-origins.md) as a Kansoku page
-view with a pinned viewer route assembled from the deployment origin and the
-verified publication and revision IDs. Keep bearer paths, identity, request
+view v2 with the pinned viewer route and explicit publication and revision
+properties from the verified grant. Keep bearer paths, identity, request
 metadata and authored content outside the event. The provider's account and
 canonical page-view contracts are documented at
 `mori://shinzui/kansoku/okf/adrs/concepts/ADR-3` and
@@ -45,11 +45,24 @@ the same encoded event. Drop observations on saturation and discard backlog
 on shutdown. Collector failures cannot change gateway readiness or a reader's
 response. When the settings are absent, the gateway starts no exporter.
 
+Management owns the erasable publication preference. Its store commits changes
+with their receipts and activity rows under the publication lock. The gateway
+checks the current policy before each attempt using a dedicated read-only
+bearer on the management HTTPS origin. This request runs outside the content
+response path. A policy error suppresses the event. PostgreSQL confirms the
+enable after its commit and supplies the elapsed duration so that the gateway
+can exclude older deliveries with a monotonic clock. The API recovers pending
+confirmations under the publication lock. See
+[ADR 013](013-project-erasable-publication-activity-with-source-facts.md) for
+activity storage and erasure.
+
 On Nagare, the gateway's managed environment stays disabled. The deployment
-maps the opt-in to a reference for one key in a dedicated runtime Secret.
-The API and migration work do not receive the analytics settings. Derive the
-reporting origin from the configured viewer host. Kansoku's account retention
-applies to accepted analytics independently of Hanmoto withdrawal and erasure.
+binds the ingest key only to the gateway and the policy reader Secret to
+the gateway and the API. The release hook receives migration credentials.
+The configured viewer host supplies the canonical reporting and management
+origins. Deploy Kansoku's v2 catalog and the Hanmoto migration before enabling
+updated exporters. Kansoku's retention applies to events that the collector
+accepted.
 
 Read the platform's bindings under the names the platform gives them. Select
 the bound bucket with the storage backend `platform`. Accept the `gcs` backend

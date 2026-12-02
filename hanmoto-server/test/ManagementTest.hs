@@ -2,9 +2,12 @@ module Main (main) where
 
 import CliAcceptance (exerciseCli)
 import Control.Monad (forM_)
+import Data.Aeson (Value, decode, object, withObject, (.:), (.=))
+import Data.Aeson.Types (parseEither)
 import Data.ByteString qualified as Bytes
 import Data.ByteString.Lazy qualified as Lazy
 import Data.IORef (atomicModifyIORef', newIORef, readIORef, writeIORef)
+import Data.Int (Int64)
 import Data.KindID qualified as KindID
 import Data.List (sort, sortOn)
 import Data.List.NonEmpty (NonEmpty (..))
@@ -22,6 +25,7 @@ import Hanmoto.Api.Publication
 import Hanmoto.Api.Result (Outcome (..), Problem (..))
 import Hanmoto.Client (publicationClient, serviceClient)
 import Hanmoto.Migrations.TestSupport (withHanmotoSuite)
+import Hanmoto.Publication.Analytics (policyAuthorization, policyReaderToken)
 import Hanmoto.Publication.Grant qualified as Grant
 import Hanmoto.Publication.Manifest (defaultManifestLimits, digestText, hashBytes)
 import Hanmoto.Publication.Storage.Filesystem (filesystemReader, filesystemWriter)
@@ -35,6 +39,8 @@ import Hanmoto.Session.Api qualified as Session
 import Hasql.Connection.Settings qualified as Settings
 import Keiro.Test.Postgres (StoreRunner (..), withFreshResourceStoresSameDatabaseWithConnection)
 import Network.HTTP.Client (defaultManagerSettings, newManager)
+import Network.HTTP.Client qualified as Http
+import Network.HTTP.Types (hAuthorization, status200, status401, status404)
 import Network.Wai.Handler.Warp (testWithApplication)
 import Relay.Pagination (Connection (..), Direction (..), Edge (..), PageInfo (..), PageRequest (..))
 import Relay.Pagination.Conformance (checkConformance, conformancePassed, defaultConformanceConfig, renderConformanceReport)
@@ -68,6 +74,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
           orphan <- KindID.genKindID @"pub"
           domain <- maybe (assertFailure "bad fixture domain") pure (Grant.contentDomain "content.fixture")
           signer <- requireRight (Grant.newSigner "fixture" (Bytes.replicate 32 1))
+          readerToken <- maybe (assertFailure "invalid fixture policy credential") pure (policyReaderToken (Text.replicate 43 "A"))
           roles <- newIORef Map.empty
           failProvision <- newIORef True
           outage <- newIORef False
@@ -172,7 +179,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                       if identifier == publication
                         then Associated reference
                         else AssociationMissing
-              settings = Management authority publisher runStore "https://shell.fixture" Nothing (Just (ViewGrantConfig (pure signer) domain 600 getCurrentTime)) Nothing association [] unavailableMori
+              settings = Management authority publisher runStore "https://shell.fixture" Nothing (Just (ViewGrantConfig (pure signer) domain 600 getCurrentTime)) Nothing association [] unavailableMori (Just readerToken)
           testWithApplication (mkAppWithManagement settings (pure Healthy) (pure Healthy)) $ \port -> do
             manager <- newManager defaultManagerSettings
             let environment = mkClientEnv manager (BaseUrl Http "127.0.0.1" port "")
@@ -209,6 +216,56 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
             writeIORef failProvision False
             granted <- call grantTeam >>= success
             call grantTeam >>= (@?= Success granted)
+
+            let preference subject target key enabled = call (target.analytics subject Nothing (Just key) (PublicationAnalytics enabled))
+                readPolicy target auth expected = do
+                  request <- Http.parseRequest ("http://127.0.0.1:" <> show port <> "/internal/publications/" <> Text.unpack target <> "/analytics")
+                  response <- Http.httpLbs request {Http.requestHeaders = [(hAuthorization, token) | Just token <- [auth]]} manager
+                  Http.responseStatus response @?= expected
+                  lookup "Cache-Control" (Http.responseHeaders response) @?= Just "no-store"
+                  pure (decode @Value (Http.responseBody response))
+                policy target = readPolicy (KindID.toText target) (Just (policyAuthorization readerToken))
+                duration body = do
+                  value <- maybe (assertFailure "expected policy JSON") pure body
+                  micros <- requireRight (parseEither (withObject "policy" (.: "enabledForMicros")) value :: Either String Int64)
+                  assertBool "confirmed enable has a positive duration" (micros > 0)
+                  pure micros
+                analyticsHistory target = call (target.activity owner Nothing noPageArgs [ActivityKindParam "analytics_changed"]) >>= pageSuccess
+            _ <- readPolicy (KindID.toText publication) Nothing status401
+            _ <- readPolicy "invalid" (Just "Bearer wrong") status401
+            _ <- policy orphan status404
+            policy publication status200 >>= (@?= Just (object ["analyticsEnabled" .= True, "enabledForMicros" .= (Nothing :: Maybe Int64)]))
+            call (api.detail owner Nothing) >>= success >>= ((@?= True) . (.analyticsEnabled))
+            preference member api "denied" False >>= assertProblem "permission_denied"
+            call (api.detail owner Nothing) >>= success >>= ((@?= True) . (.analyticsEnabled))
+            analyticsHistory api >>= ((@?= []) . (.edges))
+            preference owner api "opt-out" False >>= (@?= Success (PublicationAnalytics False))
+            call (api.detail owner Nothing) >>= success >>= ((@?= False) . (.analyticsEnabled))
+            preference owner api "opt-in" True >>= (@?= Success (PublicationAnalytics True))
+            call (api.detail owner Nothing) >>= success >>= ((@?= True) . (.analyticsEnabled))
+            confirmed <- policy publication status200 >>= duration
+            preference owner api "opt-out" False >>= (@?= Success (PublicationAnalytics False))
+            call (api.detail owner Nothing) >>= success >>= ((@?= True) . (.analyticsEnabled))
+            preference owner api "opt-out" True >>= assertProblem "operation_key_conflict"
+            call (api.retitle owner Nothing (Just "opt-out") (PublicationDraft "Receipt conflict" Nothing)) >>= assertProblem "operation_key_conflict"
+            preference owner api "opt-in-again" True >>= (@?= Success (PublicationAnalytics True))
+            afterNoOp <- policy publication status200 >>= duration
+            assertBool "a no-op preserves the enable cutoff" (afterNoOp >= confirmed)
+            history <- analyticsHistory api
+            map (\edge -> (edge.node.actor, edge.node.administrative, edge.node.analyticsEnabled)) history.edges
+              @?= [("owner", False, Just True), ("owner", False, Just False)]
+            preference administrator hiddenApi "admin-opt-out" False >>= (@?= Success (PublicationAnalytics False))
+            adminHistory <- analyticsHistory hiddenApi
+            map (\edge -> (edge.node.actor, edge.node.administrative, edge.node.analyticsEnabled)) adminHistory.edges
+              @?= [("administrator", True, Just False)]
+            archivedCheck <- call (hiddenApi.archive owner Nothing (Just "archive-analytics-fixture")) >>= success
+            assertBool "publication archived before testing management lifecycle" archivedCheck.changed
+            preference owner hiddenApi "archived-opt-in" True >>= (@?= Success (PublicationAnalytics True))
+            _ <- call (hiddenApi.erase owner Nothing (Just "erase-analytics-fixture")) >>= success
+            _ <- policy hidden status404
+            call (hiddenApi.activity owner Nothing noPageArgs [ActivityKindParam "analytics_changed"]) >>= \case
+              PageNotFound _ -> pure ()
+              _ -> assertFailure "erased analytics history is inaccessible"
 
             call (api.detail member (Just "forged")) >>= assertProblem "invalid_credentials"
             details <- call (api.detail member (Just "member-proof")) >>= success

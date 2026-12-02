@@ -14,6 +14,7 @@ import Data.Text.IO qualified as TextIO
 import Data.Time (getCurrentTime)
 import Hanmoto.Gateway
 import Hanmoto.Gateway.Kansoku
+import Hanmoto.Publication.Analytics (PolicyReaderToken, policyReaderToken)
 import Hanmoto.Publication.Grant
 import Hanmoto.Publication.KeySet qualified as KeySet
 import Hanmoto.Publication.Storage.Federation (newGcsEnvironment, readOnlyStorageScope)
@@ -42,7 +43,9 @@ data Configuration = Configuration
     cacheSeconds :: !Int,
     kansokuUrl :: !(Maybe HttpsOrigin),
     kansokuKey :: !(Maybe KansokuWriteKey),
-    kansokuViewer :: !(Maybe HttpsOrigin)
+    kansokuViewer :: !(Maybe HttpsOrigin),
+    analyticsManagement :: !(Maybe HttpsOrigin),
+    analyticsReader :: !(Maybe PolicyReaderToken)
   }
 
 main :: IO ()
@@ -57,7 +60,7 @@ main = do
       environment <- getEnvironment
       -- A malformed public origin can contain user information. Reject it before
       -- Settei builds diagnostics that include public candidates verbatim.
-      for_ [kansokuUrlEnv, kansokuViewerEnv] $ \name ->
+      for_ [kansokuUrlEnv, kansokuViewerEnv, analyticsManagementEnv] $ \name ->
         for_ (lookup (Text.unpack name) environment) $ \raw ->
           when (isNothing (httpsOrigin (Text.pack raw))) $
             reject ("Set " <> name <> " to an HTTPS origin without credentials, path, query or fragment")
@@ -89,12 +92,15 @@ environmentBindings =
       binding (EnvName "HANMOTO_GATEWAY_CACHE_SECONDS") (gatewayKey "cache-seconds"),
       binding (EnvName kansokuUrlEnv) (gatewayKey "kansoku-url"),
       binding (EnvName "HANMOTO_KANSOKU_WRITE_KEY") (gatewayKey "kansoku-write-key"),
-      binding (EnvName kansokuViewerEnv) (gatewayKey "kansoku-viewer-origin")
+      binding (EnvName kansokuViewerEnv) (gatewayKey "kansoku-viewer-origin"),
+      binding (EnvName analyticsManagementEnv) (gatewayKey "analytics-management-origin"),
+      binding (EnvName "HANMOTO_ANALYTICS_POLICY_TOKEN") (gatewayKey "analytics-policy-token")
     ]
 
-kansokuUrlEnv, kansokuViewerEnv :: Text
+kansokuUrlEnv, kansokuViewerEnv, analyticsManagementEnv :: Text
 kansokuUrlEnv = "HANMOTO_KANSOKU_URL"
 kansokuViewerEnv = "HANMOTO_KANSOKU_VIEWER_ORIGIN"
+analyticsManagementEnv = "HANMOTO_ANALYTICS_MANAGEMENT_ORIGIN"
 
 reject :: Text -> IO a
 reject message = TextIO.hPutStrLn stderr message >> exitWith (ExitFailure 4)
@@ -113,11 +119,12 @@ requiredKeys settings = case (settings.keyFile, settings.keySet) of
   (Nothing, Just directory) -> pure (Right directory)
   _ -> reject "Set either a verification keys file or a verification key set directory"
 
-configuredKansoku :: Configuration -> IO (Maybe KansokuSettings)
-configuredKansoku settings = case (settings.kansokuUrl, settings.kansokuKey, settings.kansokuViewer) of
-  (Nothing, Nothing, Nothing) -> pure Nothing
-  (Just url, Just key, Just viewer) -> pure (Just (KansokuSettings url key viewer))
-  _ -> reject "Configure all three Kansoku settings together or leave them unset"
+configuredKansoku :: Configuration -> IO (Maybe (KansokuSettings, HttpsOrigin, PolicyReaderToken))
+configuredKansoku settings =
+  case (settings.kansokuUrl, settings.kansokuKey, settings.kansokuViewer, settings.analyticsManagement, settings.analyticsReader) of
+    (Nothing, Nothing, Nothing, Nothing, Nothing) -> pure Nothing
+    (Just url, Just key, Just viewer, Just management, Just reader) -> pure (Just (KansokuSettings url key viewer, management, reader))
+    _ -> reject "Configure the Kansoku and analytics policy reader settings together or leave them unset"
 
 serve :: Configuration -> IO ()
 serve settings = do
@@ -145,7 +152,7 @@ serve settings = do
       run application = application >>= Warp.run settings.port
   case kansoku of
     Nothing -> run (mkGateway gateway)
-    Just analytics -> withKansokuExporter analytics (run . mkGatewayWithObserver gateway)
+    Just (analytics, management, token) -> withKansokuExporter analytics management token (run . mkGatewayWithObserver gateway)
 
 configuration :: Config Configuration
 configuration =
@@ -168,6 +175,11 @@ configuration =
           parsedDecoder "Kansoku write key" (maybe (Left "Expected an ingest-only Kansoku write key") Right . kansokuWriteKey)
       )
     <*> optional (origin "kansoku-viewer-origin" "Canonical Hanmoto viewer HTTPS origin")
+    <*> optional (origin "analytics-management-origin" "Hanmoto management HTTPS origin for policy reads")
+    <*> optional
+      ( secretSetting (gatewayKey "analytics-policy-token") "Gateway analytics policy reader token" $
+          parsedDecoder "32 random base64url-encoded bytes" (maybe (Left "Invalid analytics policy reader token") Right . policyReaderToken)
+      )
   where
     origin name description =
       publicSetting (gatewayKey name) description $

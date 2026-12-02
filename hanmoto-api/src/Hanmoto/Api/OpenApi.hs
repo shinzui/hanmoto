@@ -134,6 +134,7 @@ operationIds =
     ((Post, "/v1/publications/{publication}/revisions/{revision}/withdraw"), "withdrawRevision"),
     ((Put, "/v1/publications/{publication}/roles"), "setPublicationRole"),
     ((Put, "/v1/publications/{publication}/owner"), "transferPublicationOwner"),
+    ((Put, "/v1/publications/{publication}/analytics"), "setPublicationAnalytics"),
     ((Post, "/v1/publications/{publication}/archive"), "archivePublication"),
     ((Post, "/v1/publications/{publication}/restore"), "restorePublication"),
     ((Put, "/v1/publications/{publication}/association"), "associatePublication"),

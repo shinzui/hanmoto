@@ -44,6 +44,7 @@ library
     Hanmoto.Integration.Events
     Hanmoto.Prelude
     Hanmoto.Publication.Activity
+    Hanmoto.Publication.Analytics
     Hanmoto.Publication.Association
     Hanmoto.Publication.Catalog
     Hanmoto.Publication.Grant

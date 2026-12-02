@@ -80,7 +80,7 @@ main =
                   Auth.lookup = \_ permission -> pure (Right (Set.fromList (if permission == Auth.ShareInternal then history : ids else ids)))
                 }
             grants = ViewGrantConfig (pure signer) domain 600 (pure time)
-            settings = Management authority publisher runStore "https://shell.test" Nothing (Just grants) Nothing (const (pure AssociationUnavailable)) [] unavailableMori
+            settings = Management authority publisher runStore "https://shell.test" Nothing (Just grants) Nothing (const (pure AssociationUnavailable)) [] unavailableMori Nothing
         must (runStore (submitPublication history (CommandActor "fixture" Nothing) key (CreatePublication "fixture" (PublicationMetadata "History" Nothing)))) >>= either (assertFailure . show) (const (pure ()))
         must (runStore (runTransaction (Tx.statement (toJSON catalogValues) seedCatalog)))
         revisions <- replicateM 105 (KindID.genKindID @"rev")

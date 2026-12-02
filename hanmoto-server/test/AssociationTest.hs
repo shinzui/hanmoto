@@ -118,7 +118,7 @@ exerciseAssociations database root runStore = do
               "mori://fixture/kikan-alias" -> ProjectCanonical "mori://fixture/kikan"
               "mori://fixture/other" -> ProjectCanonical "mori://fixture/other"
               _ -> ProjectUnknown
-      settings = Management (fixtureAuthority roles publishers) publisher runStore "https://shell.fixture" Nothing Nothing Nothing (storedAssociation runStore) [] mori
+      settings = Management (fixtureAuthority roles publishers) publisher runStore "https://shell.fixture" Nothing Nothing Nothing (storedAssociation runStore) [] mori Nothing
   testWithApplication (mkAppWithManagement settings (pure Healthy) (pure Healthy)) $ \port -> do
     manager <- newManager defaultManagerSettings
     let environment = mkClientEnv manager (BaseUrl Http "127.0.0.1" port "")

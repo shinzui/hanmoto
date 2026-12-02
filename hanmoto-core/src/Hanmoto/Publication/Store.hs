@@ -7,6 +7,10 @@ module Hanmoto.Publication.Store
     lookupPublicationReceipt,
     PublicationEffects,
     readPublication,
+    AnalyticsPolicy (..),
+    readAnalytics,
+    setAnalytics,
+    recoverAnalyticsConfirmations,
     claimPublicationProvisioning,
     readRevisionMetadata,
     readAssociation,
@@ -73,7 +77,7 @@ type PublicationEffects es =
 data Snapshot = Snapshot
   { version :: !Int64,
     state :: !(Maybe PublicationState),
-    receipt :: !(Maybe (Text, PublicationResult)),
+    receipt :: !(Maybe (Text, Value)),
     label :: !(Maybe Text),
     association :: !(Maybe ProjectAssociation),
     -- | The publication holding the requested project and slug, if any.
@@ -230,10 +234,12 @@ requestValue publication actor key mutation =
       AssociateProject _ association -> Just association
       _ -> Nothing
 
-replayReceipt :: Text -> (Text, PublicationResult) -> Either PublicationFailure PublicationResult
+replayReceipt :: (FromJSON a) => Text -> (Text, Value) -> Either PublicationFailure a
 replayReceipt fingerprint (previous, result)
-  | fingerprint == previous = Right result
-  | otherwise = Left OperationKeyConflict
+  | fingerprint /= previous = Left OperationKeyConflict
+  | otherwise = case Json.fromJSON result of
+      Json.Success decoded -> Right decoded
+      Json.Error _ -> Left PublicationStreamFailure
 
 intentFingerprint :: CommandActor -> PublicationMutation -> Text
 intentFingerprint actor mutation =
@@ -419,12 +425,14 @@ claimAssociation publication mutation event = case (mutation, event) of
   _ -> pure True
 
 lockAndRead :: Text -> Value -> Tx.Transaction Snapshot
-lockAndRead publication request = do
+lockAndRead publication request = lockPublication publication >> readSnapshot request
+
+lockPublication :: Text -> Tx.Transaction ()
+lockPublication publication =
   Tx.statement publication $
     textStatement
       "SELECT 1 FROM hanmoto.publication_state WHERE publication_id = $1 FOR UPDATE"
       Dec.noResult
-  readSnapshot request
 
 writeProjection :: Text -> Int64 -> PublicationState -> Tx.Transaction ()
 writeProjection publication version state =
@@ -445,7 +453,7 @@ updateRevisionCatalog publication event state = case event of
   where
     upsert revision = mapM_ (Catalog.writeRevision publication) (Map.lookup (revisionIdText revision) state.revisions)
 
-writeReceipt :: Text -> CommandActor -> OperationKey -> Text -> PublicationResult -> Tx.Transaction ()
+writeReceipt :: (Json.ToJSON a) => Text -> CommandActor -> OperationKey -> Text -> a -> Tx.Transaction ()
 writeReceipt publication actor key fingerprint result =
   writeJson
     """
@@ -485,6 +493,7 @@ writePrivateData publication mutation event = case mutation of
       (object ["publication" .= publication, "revision" .= revisionIdText revision, "reason" .= reason])
   ErasePublication -> do
     Activity.eraseActivity publication
+    deletePublicationRows publication "DELETE FROM hanmoto.publication_analytics WHERE publication_id = $1"
     deletePublicationRows publication "DELETE FROM hanmoto.publication_metadata WHERE publication_id = $1"
     deletePublicationRows publication "DELETE FROM hanmoto.revision_metadata WHERE publication_id = $1"
     deletePublicationRows publication "DELETE FROM hanmoto.label_names WHERE publication_id = $1"
@@ -634,6 +643,117 @@ publicationKeys =
         "SELECT publication_id FROM hanmoto.publication_state ORDER BY publication_id"
         Enc.noParams
         (Dec.rowList (Dec.column (Dec.nonNullable Dec.text)))
+
+data AnalyticsPolicy = AnalyticsPolicy
+  { enabled :: !Bool,
+    -- Nothing means there has never been a transition. Zero denies delivery
+    -- until an enable is confirmed or the database clock passes that time.
+    enabledForMicros :: !(Maybe Int64)
+  }
+
+readAnalytics :: (Store :> es) => PublicationId -> Eff es (Maybe AnalyticsPolicy)
+readAnalytics publication = runTransaction (readAnalyticsTx (KindID.toText publication))
+
+readAnalyticsTx :: Text -> Tx.Transaction (Maybe AnalyticsPolicy)
+readAnalyticsTx publication =
+  Tx.statement publication $
+    textStatement
+      """
+      SELECT COALESCE(analytics.enabled, true),
+             CASE WHEN analytics.publication_id IS NOT NULL THEN
+               GREATEST(0, floor(EXTRACT(epoch FROM statement_timestamp() - enabled_confirmed_at) * 1000000))::bigint
+             END
+      FROM hanmoto.publication_state AS state
+      LEFT JOIN hanmoto.publication_analytics AS analytics USING (publication_id)
+      WHERE state.publication_id = $1 AND state.state->>'status' <> 'Erased'
+      """
+      (Dec.rowMaybe (AnalyticsPolicy <$> Dec.column (Dec.nonNullable Dec.bool) <*> Dec.column (Dec.nullable Dec.int8)))
+
+setAnalytics ::
+  (Store :> es) =>
+  Bool ->
+  PublicationId ->
+  CommandActor ->
+  OperationKey ->
+  Bool ->
+  Eff es (Either PublicationFailure Bool)
+setAnalytics administrative publication actor key enabled = do
+  recorded <- runTransaction $ do
+    lockPublication publicationKey
+    policy <- readAnalyticsTx publicationKey
+    case policy of
+      Nothing -> pure (Left PublicationMissing)
+      Just current -> do
+        snapshot <- readSnapshot request
+        case snapshot.receipt of
+          Just receipt -> pure (replayReceipt fingerprint receipt)
+          Nothing -> do
+            when (current.enabled /= enabled) $ do
+              changedAt <- writePreference
+              void $
+                Activity.recordActivity $
+                  Activity.ActivityRecord
+                    publicationKey
+                    source
+                    changedAt
+                    Activity.AnalyticsChanged
+                    actor.principal
+                    actor.agentSession
+                    Nothing
+                    Nothing
+                    administrative
+                    (object ["analyticsEnabled" .= enabled])
+            writeReceipt publicationKey actor key fingerprint enabled
+            pure (Right enabled)
+  -- A separate transaction can see the change only after it committed.
+  forM_ recorded $ \_ -> runTransaction (confirmAnalytics publicationKey)
+  pure recorded
+  where
+    publicationKey = KindID.toText publication
+    fingerprint = digestText (hashBytes (Json.encode (actor, ("set-analytics" :: Text, enabled))))
+    -- An encoded pair gives unambiguous boundaries even when keys contain colons.
+    source = "analytics:" <> digestText (hashBytes (Json.encode (actor.principal, operationKeyText key)))
+    request = object ["publication" .= publicationKey, "actor" .= actor.principal, "operation" .= operationKeyText key]
+    writePreference =
+      Tx.statement (object ["publication" .= publicationKey, "enabled" .= enabled]) $
+        jsonStatement
+          """
+          INSERT INTO hanmoto.publication_analytics (publication_id, enabled, changed_at)
+          SELECT publication, enabled, clock_timestamp()
+          FROM jsonb_to_record($1) AS request(publication text, enabled boolean)
+          ON CONFLICT (publication_id) DO UPDATE
+          SET enabled = excluded.enabled, changed_at = excluded.changed_at, enabled_confirmed_at = NULL
+          RETURNING changed_at
+          """
+          (Dec.singleRow (Dec.column (Dec.nonNullable Dec.timestamptz)))
+
+-- All policy writers lock the publication row before updating its preference.
+-- This also lets a different management replica recover a committed transition.
+confirmAnalytics :: Text -> Tx.Transaction ()
+confirmAnalytics publication = do
+  lockPublication publication
+  Tx.statement publication $
+    textStatement
+      """
+      UPDATE hanmoto.publication_analytics
+      SET enabled_confirmed_at = clock_timestamp()
+      WHERE publication_id = $1 AND enabled AND enabled_confirmed_at IS NULL
+      """
+      Dec.noResult
+
+recoverAnalyticsConfirmations :: (Store :> es) => Eff es ()
+recoverAnalyticsConfirmations = do
+  pending <-
+    runTransaction $
+      Tx.statement () $
+        preparable
+          """
+          SELECT publication_id FROM hanmoto.publication_analytics
+          WHERE enabled AND enabled_confirmed_at IS NULL
+          """
+          Enc.noParams
+          (Dec.rowList (Dec.column (Dec.nonNullable Dec.text)))
+  forM_ pending (runTransaction . confirmAnalytics)
 
 readPublication :: (Store :> es) => PublicationId -> Eff es (Maybe (PublicationState, Maybe PublicationMetadata))
 readPublication publication =

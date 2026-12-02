@@ -22,6 +22,7 @@ class MemberFrontend:
         self.operations = {}
         self.issuer_sessions = {}
         self.token_outage = False
+        self.policy_requests = None
         self.hold_callback = False
         self.lose_publish = False
         self.lose_share = False
@@ -94,7 +95,10 @@ class MemberFrontend:
         body = request.rfile.read(length) if length else None
         if host != "app.hanmoto.test" and "__Host-hanmoto=" in request.headers.get("Cookie", ""):
             self.observed_cookies.add(host)
-        if host == "localhost":
+        if host == "localhost" and path.startswith("/internal/") and self.policy_requests is not None:
+            self.policy_requests += 1
+            self.forward(request, self.app, body)
+        elif host == "localhost":
             self.issuer_request(request, path, body)
         elif host == "app.hanmoto.test" and path == "/_fixture/session" and request.command == "POST":
             self.session_control(request, (body or b"").decode())

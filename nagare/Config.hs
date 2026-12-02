@@ -36,7 +36,8 @@
 --
 --   HANMOTO_NAGARE_BROWSER_CLIENT_ID  enables browser sign-in when set
 --   HANMOTO_NAGARE_KANSOKU_URL        collector HTTPS origin (optional)
---   HANMOTO_NAGARE_KANSOKU_SECRET     dedicated runtime Secret name (with collector origin)
+--   HANMOTO_NAGARE_KANSOKU_SECRET     dedicated ingest Secret name (with collector origin)
+--   HANMOTO_NAGARE_ANALYTICS_POLICY_SECRET  dedicated policy reader Secret name
 --
 -- Application credentials are set once per context:
 --
@@ -110,31 +111,43 @@ data Settings = Settings
     enUrl :: Text,
     uiOrigins :: Text,
     kansokuUrl :: Maybe Text,
-    kansokuSecret :: Maybe Text
+    kansokuSecret :: Maybe Text,
+    analyticsPolicySecret :: Maybe Text
   }
 
 literals :: [(Text, Text)] -> Either Text (Map.Map Types.EnvName ScopedEnvVar)
 literals pairs =
   Map.fromList <$> traverse (\(name, value) -> (,runtimeScoped (EnvLiteral value)) <$> mkEnvName name) pairs
 
-kansokuEnv :: Settings -> Text -> Either Text (Map.Map Types.EnvName ScopedEnvVar)
-kansokuEnv settings viewerOrigin = case (kansokuUrl settings, kansokuSecret settings) of
-  (Nothing, Nothing) -> pure Map.empty
-  (Just collector, Just secret) -> do
-    let validOrigin authority =
-          not (Text.null authority) && not (Text.any (\c -> isSpace c || c `elem` ("/?#@" :: String)) authority)
-        dedicatedName =
-          secret `notElem` ["nagare-secret-hanmoto-runtime", "hanmoto-pg-runtime"]
-            && Text.all (\c -> isAsciiLower c || isDigit c || c == '-' || c == '.') secret
-    unless (maybe False validOrigin (Text.stripPrefix "https://" collector)) $
-      Left "Set HANMOTO_NAGARE_KANSOKU_URL to a collector HTTPS origin"
-    unless dedicatedName $
-      Left "Set HANMOTO_NAGARE_KANSOKU_SECRET to a dedicated Secret name"
-    reference <- mkSecretName secret
-    key <- mkEnvName "HANMOTO_KANSOKU_WRITE_KEY"
-    public <- literals [("HANMOTO_KANSOKU_URL", collector), ("HANMOTO_KANSOKU_VIEWER_ORIGIN", viewerOrigin)]
-    pure (Map.insert key (runtimeScoped (EnvSecretRef reference)) public)
-  _ -> Left "Set both HANMOTO_NAGARE_KANSOKU_URL and HANMOTO_NAGARE_KANSOKU_SECRET or leave them unset"
+kansokuEnv :: Settings -> Text -> Either Text (Map.Map Types.EnvName ScopedEnvVar, Map.Map Types.EnvName ScopedEnvVar)
+kansokuEnv settings viewerOrigin =
+  case (kansokuUrl settings, kansokuSecret settings, analyticsPolicySecret settings) of
+    (Nothing, Nothing, Nothing) -> pure (Map.empty, Map.empty)
+    (Just collector, Just ingestSecret, Just policySecret) -> do
+      let validOrigin authority =
+            not (Text.null authority) && not (Text.any (\c -> isSpace c || c `elem` ("/?#@" :: String)) authority)
+          dedicatedName secret =
+            secret `notElem` ["nagare-secret-hanmoto-runtime", "hanmoto-pg-runtime"]
+              && Text.all (\c -> isAsciiLower c || isDigit c || c == '-' || c == '.') secret
+      unless (maybe False validOrigin (Text.stripPrefix "https://" collector)) $
+        Left "Set HANMOTO_NAGARE_KANSOKU_URL to a collector HTTPS origin"
+      unless (dedicatedName ingestSecret && dedicatedName policySecret && ingestSecret /= policySecret) $
+        Left "Set a distinct dedicated Secret name for each analytics credential"
+      ingest <- secretBinding "HANMOTO_KANSOKU_WRITE_KEY" ingestSecret
+      reader <- secretBinding "HANMOTO_ANALYTICS_POLICY_TOKEN" policySecret
+      public <-
+        literals
+          [ ("HANMOTO_KANSOKU_URL", collector),
+            ("HANMOTO_KANSOKU_VIEWER_ORIGIN", viewerOrigin),
+            ("HANMOTO_ANALYTICS_MANAGEMENT_ORIGIN", viewerOrigin)
+          ]
+      pure (reader, reader <> ingest <> public)
+    _ -> Left "Set the collector URL and both analytics Secret names together or leave them unset"
+  where
+    secretBinding variable name = do
+      key <- mkEnvName variable
+      reference <- mkSecretName name
+      pure (Map.singleton key (runtimeScoped (EnvSecretRef reference)))
 
 applicationConfig :: Settings -> Either Text Application
 applicationConfig settings = do
@@ -152,6 +165,7 @@ applicationConfig settings = do
       content = contentDomainText domain
 
   -- The management API, the viewer shell and the guest share shell.
+  (analyticsApiEnv, analyticsGatewayEnv) <- kansokuEnv settings viewerOrigin
   apiPort <- mkPort 8080
   apiEnv <-
     literals $
@@ -194,7 +208,7 @@ applicationConfig settings = do
           & #namespace .~ ns
           & #build .~ PrebuiltImage tag
           & #port .~ apiPort
-          & #env .~ Map.insert databaseUrl (runtimeScoped (EnvSecretRef runtimeCredential)) apiEnv
+          & #env .~ Map.insert databaseUrl (runtimeScoped (EnvSecretRef runtimeCredential)) (apiEnv <> analyticsApiEnv)
           & #domains .~ domains
           & #scale ?~ always
           & #probes ?~ readinessOnly ready
@@ -210,14 +224,13 @@ applicationConfig settings = do
         ("HANMOTO_CONTENT_DOMAIN", content),
         ("HANMOTO_SHELL_ORIGINS", viewerOrigin <> "," <> shareOrigin)
       ]
-  analyticsEnv <- kansokuEnv settings viewerOrigin
   worker <- first Text.pack (webWorker "hanmoto-gateway" (imageName settings))
   let gateway =
         worker
           & #namespace .~ ns
           & #build .~ PrebuiltImage tag
           & #command ?~ gatewayCommand
-          & #env .~ (gatewayEnv <> analyticsEnv)
+          & #env .~ (gatewayEnv <> analyticsGatewayEnv)
           & #managedEnv .~ NoManagedEnv
           & #buckets .~ [publications]
           & #keySets .~ [KeySetBinding viewGrants Verify]
@@ -297,4 +310,5 @@ main = do
       <*> (Text.strip <$> optional "HANMOTO_NAGARE_UI_ORIGINS" "")
       <*> (fmap Text.pack <$> lookupEnv "HANMOTO_NAGARE_KANSOKU_URL")
       <*> (fmap Text.pack <$> lookupEnv "HANMOTO_NAGARE_KANSOKU_SECRET")
+      <*> (fmap Text.pack <$> lookupEnv "HANMOTO_NAGARE_ANALYTICS_POLICY_SECRET")
   either (ioError . userError . Text.unpack) emitApplication (applicationConfig settings)

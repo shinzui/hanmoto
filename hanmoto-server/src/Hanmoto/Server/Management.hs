@@ -52,6 +52,7 @@ import Hanmoto.Api.Publication
 import Hanmoto.Api.Result (Outcome (..), Problem (actualCurrent), ProblemSpec)
 import Hanmoto.Api.Result qualified as Problems
 import Hanmoto.Publication.Activity qualified as Activity
+import Hanmoto.Publication.Analytics (PolicyReaderToken)
 import Hanmoto.Publication.Catalog qualified as Catalog
 import Hanmoto.Publication.Grant qualified as Grant
 import Hanmoto.Publication.Identity
@@ -91,7 +92,8 @@ data Management = Management
     publicationAssociation :: !(PublicationId -> IO AssociationLookup),
     allowedOrigins :: ![Text],
     -- | Normalizes a project reference when a publication is associated.
-    moriProjects :: !MoriProjects
+    moriProjects :: !MoriProjects,
+    analyticsReader :: !(Maybe PolicyReaderToken)
   }
 
 -- The owner supplies the unpinned, normalized Mori reference for this publication.
@@ -168,6 +170,15 @@ publicationServer settings raw =
     { create = write Auth.Create Auth.NewPublication $ \environment caller publication key draft ->
         createPublication environment caller publication key draft,
       detail = readRoute Auth.View publicationDetail,
+      analytics = \bearer proof rawKey request ->
+        route settings bearer proof $ \environment caller -> do
+          publication <- parsePublication raw
+          withRoleFence environment publication $ do
+            authorize environment True caller Auth.Manage (Auth.ExistingPublication publication)
+            key <- parseOperationKey rawKey
+            administrative <- inheritedAuthority environment caller publication [Auth.Manage]
+            PublicationAnalytics
+              <$> (db environment (Store.setAnalytics administrative publication (actor caller) key request.analyticsEnabled) >>= liftEither domainFailure),
       retitle = write Auth.Manage Auth.ExistingPublication $ \environment caller publication key draft ->
         mutate environment caller publication key (Domain.RetitlePublication (metadata draft)),
       prepare = write Auth.Publish Auth.ExistingPublication prepare,
@@ -306,8 +317,11 @@ publicationServer settings raw =
       route settings bearer proof $ \environment caller -> do
         publication <- parsePublication raw
         authorize environment True caller permission (resource publication)
-        key <- maybe (throwError (Failed Problems.idempotencyKey "An Idempotency-Key of 1 to 256 characters is required")) pure (rawKey >>= Domain.operationKey)
+        key <- parseOperationKey rawKey
         command environment caller publication key payload
+
+    parseOperationKey rawKey =
+      maybe (throwError (Failed Problems.idempotencyKey "An Idempotency-Key of 1 to 256 characters is required")) pure (rawKey >>= Domain.operationKey)
 
     readRoute :: Auth.Permission -> (Management -> Auth.VerifiedCaller -> PublicationId -> Operation result) -> Maybe Text -> Maybe Text -> Handler (Outcome result)
     readRoute permission query bearer proof =
@@ -821,6 +835,7 @@ activityEntry row =
         <*> (fmap (mapMaybe roleChange) <$> details .:? "changes")
         <*> details .:? "project"
         <*> details .:? "slug"
+        <*> details .:? "analyticsEnabled"
     roleChange = \case
       Auth.PutRelation subject relation -> Just (RoleChangeView (subjectText subject) (roleText relation) True)
       Auth.RemoveRelation subject relation -> Just (RoleChangeView (subjectText subject) (roleText relation) False)
@@ -908,7 +923,8 @@ publicationDetail environment caller publication = do
   when (row.status == "erased") (throwError Hidden)
   when (row.status == "archived") (authorize environment False caller Auth.Manage target)
   decisions <- provider (environment.authority.checkMany (Auth.callerPrincipal caller) [(permission, target) | (permission, _) <- capabilities])
-  pure (PublicationDetail (publicationSummary environment row) [name | ((_, name), True) <- zip capabilities decisions])
+  policy <- db environment (Store.readAnalytics publication) >>= maybe (throwError Hidden) pure
+  pure (PublicationDetail (publicationSummary environment row) [name | ((_, name), True) <- zip capabilities decisions] policy.enabled)
   where
     target = Auth.ExistingPublication publication
     capabilities =

@@ -70,7 +70,8 @@ main =
               view = Publication.PublicationSummary "pub_test" "Example" Nothing "active" Nothing time time Nothing 0 Nothing
           validate "Problem" (Problems.problem Problems.badRequest "Example")
           validate "PublicationSummary" view
-          validate "PublicationDetail" (Publication.PublicationDetail view ["view"])
+          validate "PublicationDetail" (Publication.PublicationDetail view ["view"] True)
+          validate "PublicationAnalytics" (Publication.PublicationAnalytics False)
           validate "RoleAssignment" (Publication.RoleAssignment "person" Publication.PersonKind Publication.OwnerRole)
           validate "ShareView" (Publication.ShareView "share_test" Publication.Internal Nothing True Nothing "owner" time time Publication.ShareLinkExpired Nothing)
           validate "PublicationShareView" (Publication.PublicationShareView "pub_test" Nothing "share_test" Publication.Internal Nothing True Nothing "owner" time time Publication.ShareLinkRevoked (Just time))
@@ -236,6 +237,7 @@ servedPaths =
     "/v1/publications",
     "/v1/publications/{publication}",
     "/v1/publications/{publication}/activity",
+    "/v1/publications/{publication}/analytics",
     "/v1/publications/{publication}/archive",
     "/v1/publications/{publication}/association",
     "/v1/publications/{publication}/current",

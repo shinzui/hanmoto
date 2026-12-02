@@ -64,7 +64,7 @@ main = withHanmotoSuite $ \database ->
           let publisher = Publisher (filesystemReader root) (filesystemWriter root) (Settings.connectionString connection) defaultManifestLimits 100_000
               grants = ViewGrantConfig (pure signer) domain 600 getCurrentTime
               shares = ShareConfig "https://guest.fixture" "guest.fixture" 600 3_600
-              settings = Management (fixtureAuthority roles publishers) publisher runStore "https://shell.fixture" Nothing (Just grants) (Just shares) (storedAssociation runStore) [] unavailableMori
+              settings = Management (fixtureAuthority roles publishers) publisher runStore "https://shell.fixture" Nothing (Just grants) (Just shares) (storedAssociation runStore) [] unavailableMori Nothing
               count :: Text -> IO Int64
               count table = runStore (runTransaction (Tx.statement () (preparable ("SELECT count(*) FROM " <> table) Enc.noParams (Dec.singleRow (Dec.column (Dec.nonNullable Dec.int8)))))) >>= either (assertFailure . show) pure
           testWithApplication (mkAppWithManagement settings (pure Healthy) (pure Healthy)) $ \port -> do

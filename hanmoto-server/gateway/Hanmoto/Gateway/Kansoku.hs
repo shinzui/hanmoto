@@ -4,6 +4,8 @@ module Hanmoto.Gateway.Kansoku
     KansokuWriteKey,
     kansokuWriteKey,
     KansokuSettings (..),
+    PolicyLookup,
+    ExportPolicy (..),
     withKansokuExporter,
     withKansokuSender,
   )
@@ -21,6 +23,7 @@ import Data.ByteString qualified as Bytes
 import Data.ByteString.Char8 qualified as Char8
 import Data.ByteString.Lazy qualified as Lazy
 import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
+import Data.Int (Int64)
 import Data.KindID qualified as KindID
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -32,10 +35,11 @@ import Data.UUID.V4 qualified as UUID.V4
 import Data.Word (Word64)
 import GHC.Clock (getMonotonicTimeNSec)
 import Hanmoto.Gateway (ArtifactView (..))
-import Hanmoto.Publication.Identity (revisionIdText)
+import Hanmoto.Publication.Analytics (PolicyReaderToken, policyAuthorization)
+import Hanmoto.Publication.Identity (PublicationId, revisionIdText)
 import Network.HTTP.Client qualified as HTTP
 import Network.HTTP.Client.TLS (tlsManagerSettings)
-import Network.HTTP.Types (hAccept, hAuthorization, hContentType, hUserAgent, methodPost, statusCode)
+import Network.HTTP.Types (hAccept, hAuthorization, hContentType, hUserAgent, methodGet, methodPost, statusCode)
 import Network.URI (URI (..), URIAuth (..), parseURI)
 import System.IO (stderr)
 import System.Timeout (timeout)
@@ -70,14 +74,41 @@ kansokuWriteKey value = do
 
 data KansokuSettings = KansokuSettings !HttpsOrigin !KansokuWriteKey !HttpsOrigin
 
-withKansokuExporter :: KansokuSettings -> ((ArtifactView -> IO ()) -> IO a) -> IO a
-withKansokuExporter settings@(KansokuSettings (HttpsOrigin collector) _ _) use = do
+data ExportPolicy = ExportPolicy !Bool !(Maybe Int64)
+
+type PolicyLookup = PublicationId -> IO (Maybe ExportPolicy)
+
+withKansokuExporter :: KansokuSettings -> HttpsOrigin -> PolicyReaderToken -> ((ArtifactView -> IO ()) -> IO a) -> IO a
+withKansokuExporter settings@(KansokuSettings (HttpsOrigin collector) _ _) (HttpsOrigin management) policyToken use = do
   endpoint <- HTTP.parseRequest (Text.unpack collector)
+  policyEndpoint <- HTTP.parseRequest (Text.unpack management)
   let managerSettings =
         HTTP.managerSetProxy HTTP.noProxy $
           tlsManagerSettings {HTTP.managerRetryableException = const False}
   manager <- HTTP.newManager managerSettings
-  withKansokuSender manager endpoint settings (60 * 1_000_000, TextIO.hPutStrLn stderr) use
+  withKansokuSender manager endpoint settings (lookupPolicy manager policyEndpoint policyToken) (60 * 1_000_000, TextIO.hPutStrLn stderr) use
+
+lookupPolicy :: HTTP.Manager -> HTTP.Request -> PolicyReaderToken -> PolicyLookup
+lookupPolicy manager endpoint token publication = do
+  let request =
+        endpoint
+          { HTTP.method = methodGet,
+            HTTP.path = "/internal/publications/" <> encodeUtf8 (KindID.toText publication) <> "/analytics",
+            HTTP.requestHeaders = [(hAuthorization, policyAuthorization token), (hAccept, "application/json")],
+            HTTP.redirectCount = 0,
+            HTTP.decompress = const False,
+            HTTP.checkResponse = \_ _ -> pure (),
+            HTTP.responseTimeout = HTTP.responseTimeoutMicro policyTimeout
+          }
+  HTTP.withResponse request manager $ \response ->
+    if statusCode (HTTP.responseStatus response) == 200
+      then do
+        body <- readBounded (HTTP.responseBody response)
+        pure (body >>= decodeField (withObject "publication analytics policy" (\fields -> ExportPolicy <$> fields .: "analyticsEnabled" <*> fields .: "enabledForMicros")))
+      else pure Nothing
+
+policyTimeout :: Int
+policyTimeout = 1_000_000
 
 data Counts = Counts
   { queued :: !Word64,
@@ -91,10 +122,11 @@ withKansokuSender ::
   HTTP.Manager ->
   HTTP.Request ->
   KansokuSettings ->
+  PolicyLookup ->
   (Int, Text -> IO ()) ->
   ((ArtifactView -> IO ()) -> IO a) ->
   IO a
-withKansokuSender manager endpoint (KansokuSettings _ (KansokuWriteKey key) (HttpsOrigin viewer)) (reportInterval, report) use = do
+withKansokuSender manager endpoint (KansokuSettings _ (KansokuWriteKey key) (HttpsOrigin viewer)) policy (reportInterval, report) use = do
   queue <- newTBQueueIO 256
   counts <- newTVarIO emptyCounts
   let offer view = do
@@ -111,7 +143,7 @@ withKansokuSender manager endpoint (KansokuSettings _ (KansokuWriteKey key) (Htt
         eventId <- UUID.toText <$> UUID.V4.nextRandom
         let body = encodeView viewer eventId view
             request = requestFor endpoint key body
-        delivered <- deliver manager admitted eventId request
+        delivered <- deliver manager policy view admitted eventId request
         atomically $ modifyTVar' counts $ \c ->
           if delivered then c {sent = c.sent + 1} else c {failed = c.failed + 1}
       diagnostics = forever $ do
@@ -147,13 +179,13 @@ encodeView viewer eventId view =
         object
           [ "eventId" .= eventId,
             "eventName" .= ("page_view" :: Text),
-            "schemaVersion" .= (1 :: Int),
+            "schemaVersion" .= (2 :: Int),
             "source" .= ("service" :: Text),
             "sourceService" .= ("hanmoto" :: Text),
             "occurredAt" .= view.completedAt,
             "receivedAt" .= view.completedAt,
             "url" .= url,
-            "properties" .= object ["url" .= url],
+            "properties" .= object ["url" .= url, "publication" .= KindID.toText view.publicationId, "revision" .= revisionIdText view.revisionId],
             "context" .= object []
           ]
 
@@ -181,14 +213,24 @@ data Attempt = Delivered | TerminalFailure | Retry !(Maybe ByteString)
 attemptTimeout :: Int
 attemptTimeout = 2_000_000
 
-deliver :: HTTP.Manager -> Word64 -> Text -> HTTP.Request -> IO Bool
-deliver manager admitted eventId request = go [250_000, 500_000]
+deliver :: HTTP.Manager -> PolicyLookup -> ArtifactView -> Word64 -> Text -> HTTP.Request -> IO Bool
+deliver manager policy view admitted eventId request = go [250_000, 500_000]
   where
     remainingTime = do
       now <- getMonotonicTimeNSec
       let elapsed = (now - admitted) `div` 1_000
       pure (30_000_000 - fromIntegral (min 30_000_000 elapsed))
     go backoffs = do
+      remaining <- remainingTime
+      if remaining <= 0
+        then pure False
+        else do
+          decision <- timeout (min remaining policyTimeout) (try @HTTP.HttpException (policy view.publicationId))
+          now <- getMonotonicTimeNSec
+          case decision of
+            Just (Right (Just allowed)) | permitsView allowed now view.startedTick -> send backoffs
+            _ -> pure False
+    send backoffs = do
       remaining <- remainingTime
       if remaining <= 0
         then pure False
@@ -207,6 +249,14 @@ deliver manager admitted eventId request = go [250_000, 500_000]
       if wait >= budget
         then pure False
         else threadDelay wait >> go rest
+
+-- Compare after receiving the decision to include response transit time.
+-- Using the start of the stream also excludes a delivery spanning re-enable.
+permitsView :: ExportPolicy -> Word64 -> Word64 -> Bool
+permitsView (ExportPolicy enabled duration) now started =
+  enabled
+    && started <= now
+    && maybe True (\elapsed -> toInteger (now - started) < 1_000 * toInteger elapsed) duration
 
 attempt :: HTTP.Manager -> Text -> HTTP.Request -> IO Attempt
 attempt manager eventId request = HTTP.withResponse request manager $ \response ->

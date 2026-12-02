@@ -73,7 +73,8 @@ data ActivityEntry = ActivityEntry
     expiresAt :: !(Maybe UTCTime),
     roleChanges :: !(Maybe [RoleChangeView]),
     project :: !(Maybe Text),
-    slug :: !(Maybe Text)
+    slug :: !(Maybe Text),
+    analyticsEnabled :: !(Maybe Bool)
   }
   deriving stock (Eq, Show, Generic)
 

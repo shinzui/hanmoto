@@ -29,6 +29,7 @@ module Hanmoto.Api.Publication
     PublicationSummary (..),
     CurrentRevisionSummary (..),
     PublicationDetail (..),
+    PublicationAnalytics (..),
     PublicationStatusFilter (..),
     PublicationRelationFilter (..),
     RevisionView (..),
@@ -96,6 +97,7 @@ data ManagementRoutes mode = ManagementRoutes
 data PublicationRoutes mode = PublicationRoutes
   { create :: mode :- Retriable (ReqBody '[JSON] PublicationDraft :> Reply 'PUT "Publication created" MutationResult),
     detail :: mode :- Credentials (Reply 'GET "Publication details" PublicationDetail),
+    analytics :: mode :- "analytics" :> Retriable (ReqBody '[JSON] PublicationAnalytics :> Reply 'PUT "Publication analytics preference recorded" PublicationAnalytics),
     retitle :: mode :- Retriable (ReqBody '[JSON] PublicationDraft :> Reply 'PATCH "Publication retitled" MutationResult),
     prepare :: mode :- "uploads" :> Retriable (ReqBody '[JSON] ManifestDraft :> Reply 'POST "Upload prepared" PrepareResult),
     upload :: mode :- "uploads" :> Capture "upload" Text :> Capture "digest" Text :> Retriable (StreamBody NoFraming OctetStream (SourceIO UploadBytes) :> Reply 'PUT "File staged" UploadResult),
@@ -460,7 +462,14 @@ data PublicationSummary = PublicationSummary
 data PublicationDetail = PublicationDetail
   { summary :: !PublicationSummary,
     -- | Clients ignore capability names they do not recognize.
-    capabilities :: ![Text]
+    capabilities :: ![Text],
+    analyticsEnabled :: !Bool
+  }
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+newtype PublicationAnalytics = PublicationAnalytics
+  { analyticsEnabled :: Bool
   }
   deriving stock (Eq, Show, Generic)
   deriving anyclass (FromJSON, ToJSON, ToSchema)

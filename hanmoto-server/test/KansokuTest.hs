@@ -1,15 +1,17 @@
 module KansokuTest (GatewayFixture, exporterTests) where
 
-import Control.Concurrent (Chan, modifyMVar, newChan, newEmptyMVar, newMVar, putMVar, readChan, readMVar, writeChan)
+import Control.Concurrent (Chan, modifyMVar, newChan, newEmptyMVar, newMVar, putMVar, readChan, readMVar, threadDelay, writeChan)
 import Control.Monad (forM_, replicateM_)
 import Data.Aeson (Value, decode, encode, object, withObject, (.:), (.=))
 import Data.Aeson.Types (parseMaybe)
 import Data.ByteString (ByteString)
 import Data.ByteString.Lazy qualified as Lazy
+import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.KindID qualified as KindID
 import Data.List (nub)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Time (addUTCTime)
 import Data.Word (Word64)
 import GHC.Clock (getMonotonicTimeNSec)
 import Hanmoto.Gateway (ArtifactView (..))
@@ -40,6 +42,7 @@ data Action
   | MalformedAck
   | OversizedAck
   | Wait !(IO ())
+  | WaitThenRetry !(IO ())
 
 exporterTests :: ((ArtifactView -> GatewayFixture -> IO ()) -> IO ()) -> TestTree
 exporterTests fixture =
@@ -47,7 +50,7 @@ exporterTests fixture =
     "Kansoku exporter"
     [ testCase "retries the same event after a lost response and assigns a new ID to a reload" $
         fixture $ \view gateway ->
-          withRecorder [LoseResponse, Accept, Accept] $ \start requests _ ->
+          withAllowedRecorder [LoseResponse, Accept, Accept] $ \start requests _ ->
             start $ \offer -> do
               (entry, _) <- gateway offer
               entry
@@ -62,7 +65,7 @@ exporterTests fixture =
               mapM_ (assertFields view) [first, third],
       testCase "bounds response reads and retries only transient responses" $
         fixture $ \view _ ->
-          withRecorder [Throttle "1", Unavailable True, Accept, Reject status400, Reject status401, MalformedAck, OversizedAck, Reject status302, Unavailable False, Throttle "60", Accept] $ \start requests reports ->
+          withAllowedRecorder [Throttle "1", Unavailable True, Accept, Reject status400, Reject status401, MalformedAck, OversizedAck, Reject status302, Unavailable False, Throttle "60", Accept] $ \start requests reports ->
             start $ \offer -> do
               offer view
               first <- await requests
@@ -77,7 +80,7 @@ exporterTests fixture =
       testCase "retries a response that exceeds its attempt deadline" $
         fixture $ \view _ -> do
           release <- newEmptyMVar
-          withRecorder [Wait (readMVar release), Accept] $ \start requests _ ->
+          withAllowedRecorder [Wait (readMVar release), Accept] $ \start requests _ ->
             start $ \offer -> do
               offer view
               first <- await requests
@@ -85,10 +88,69 @@ exporterTests fixture =
               putMVar release ()
               second.body @?= first.body
               assertBool "request times out and retries within the test deadline" (second.arrived - first.arrived >= 2_000_000_000),
+      testCase "fails closed on disabled and unavailable policy, including a timed-out lookup" $
+        fixture $ \view gateway -> do
+          policies <-
+            newMVar
+              [ pure (Just (ExportPolicy False Nothing)),
+                pure (Just (ExportPolicy True (Just 0))),
+                pure (Just (ExportPolicy True (Just (-1)))),
+                pure Nothing,
+                threadDelay 5_000_000 >> pure allowed,
+                pure allowed
+              ]
+          let lookupPolicy publication = do
+                publication @?= view.publicationId
+                action <- modifyMVar policies $ \case
+                  next : rest -> pure (rest, next)
+                  [] -> assertFailure "unexpected policy lookup"
+                action
+          withRecorder lookupPolicy [Accept] $ \start requests _ ->
+            start $ \offer -> do
+              (entry, asset) <- gateway offer
+              replicateM_ 5 entry
+              asset
+              let lastView = view {completedAt = addUTCTime 600 view.completedAt}
+              offer lastView
+              captured <- await requests
+              assertFields lastView captured
+              extra <- timeout 100_000 (readChan requests)
+              fmap (const ()) extra @?= Nothing,
+      testCase "rechecks policy on retry and drops observations from an earlier enabled interval" $
+        fixture $ \view _ -> do
+          release <- newEmptyMVar
+          policy <- newIORef (pure allowed)
+          let lookupPolicy publication = do
+                publication @?= view.publicationId
+                readIORef policy >>= id
+          withRecorder lookupPolicy [WaitThenRetry (readMVar release), Accept] $ \start requests _ ->
+            start $ \offer -> do
+              markBefore <- getMonotonicTimeNSec
+              offer view {startedTick = markBefore}
+              first <- await requests
+              writeIORef policy (pure (Just (ExportPolicy False Nothing)))
+              markDisabled <- getMonotonicTimeNSec
+              offer view {startedTick = markDisabled, completedAt = addUTCTime 3_600 view.completedAt}
+              enabled <- getMonotonicTimeNSec
+              writeIORef policy $ do
+                now <- getMonotonicTimeNSec
+                pure (Just (ExportPolicy True (Just (fromIntegral ((now - enabled) `div` 1_000)))))
+              threadDelay 1_000
+              later <- getMonotonicTimeNSec
+              let fresh = view {startedTick = later, completedAt = addUTCTime (-3_600) view.completedAt}
+              offer fresh
+              putMVar release ()
+              second <- await requests
+              assertFields fresh second
+              firstId <- eventId first
+              secondId <- eventId second
+              assertBool "the failed event was never retried after re-enable" (firstId /= secondId)
+              extra <- timeout 100_000 (readChan requests)
+              fmap (const ()) extra @?= Nothing,
       testCase "keeps gateway reads available with a full queue and discards backlog on shutdown" $
         fixture $ \_ gateway -> do
           release <- newEmptyMVar
-          withRecorder [Wait (readMVar release)] $ \start requests reports -> do
+          withAllowedRecorder [Wait (readMVar release)] $ \start requests reports -> do
             within 1_900_000 $ start $ \offer -> do
               (entry, asset) <- gateway offer
               entry
@@ -104,8 +166,14 @@ exporterTests fixture =
 
 type StartSender = ((ArtifactView -> IO ()) -> IO ()) -> IO ()
 
-withRecorder :: [Action] -> (StartSender -> Chan Captured -> Chan Text -> IO ()) -> IO ()
-withRecorder actions use = do
+allowed :: Maybe ExportPolicy
+allowed = Just (ExportPolicy True Nothing)
+
+withAllowedRecorder :: [Action] -> (StartSender -> Chan Captured -> Chan Text -> IO ()) -> IO ()
+withAllowedRecorder = withRecorder (const (pure allowed))
+
+withRecorder :: PolicyLookup -> [Action] -> (StartSender -> Chan Captured -> Chan Text -> IO ()) -> IO ()
+withRecorder policy actions use = do
   remaining <- newMVar actions
   requests <- newChan
   reports <- newChan
@@ -141,13 +209,14 @@ withRecorder actions use = do
           MalformedAck -> reply status202 [] "{\"accepted\":1,\"eventId\":\"unrelated\"}"
           OversizedAck -> reply status202 [] (Lazy.replicate 10_000 32)
           Wait release -> release >> ack
+          WaitThenRetry release -> release >> problem status503 [] True
   testWithApplication (pure application) $ \port -> do
     manager <- HTTP.newManager HTTP.defaultManagerSettings {HTTP.managerRetryableException = const False}
     endpoint <- HTTP.parseRequest ("http://127.0.0.1:" <> show port)
     collector <- require (httpsOrigin "https://collector.example.test")
     viewer <- require (httpsOrigin "https://viewer.example.test")
     key <- require (kansokuWriteKey "ksk_w_fixtureSecret")
-    let start = withKansokuSender manager endpoint (KansokuSettings collector key viewer) (10_000, writeChan reports)
+    let start = withKansokuSender manager endpoint (KansokuSettings collector key viewer) policy (10_000, writeChan reports)
     use start requests reports
 
 await :: Chan a -> IO a
@@ -167,7 +236,7 @@ assertFields view captured = do
   identifier <- eventId captured
   let route = "https://viewer.example.test/publications/" <> KindID.toText view.publicationId <> "/revisions/" <> revisionIdText view.revisionId
   decode captured.body
-    @?= Just (object ["eventId" .= identifier, "eventName" .= ("page_view" :: Text), "schemaVersion" .= (1 :: Int), "source" .= ("service" :: Text), "sourceService" .= ("hanmoto" :: Text), "occurredAt" .= view.completedAt, "receivedAt" .= view.completedAt, "url" .= route, "properties" .= object ["url" .= route], "context" .= object []])
+    @?= Just (object ["eventId" .= identifier, "eventName" .= ("page_view" :: Text), "schemaVersion" .= (2 :: Int), "source" .= ("service" :: Text), "sourceService" .= ("hanmoto" :: Text), "occurredAt" .= view.completedAt, "receivedAt" .= view.completedAt, "url" .= route, "properties" .= object ["url" .= route, "publication" .= KindID.toText view.publicationId, "revision" .= revisionIdText view.revisionId], "context" .= object []])
 
 waitForStat :: Chan Text -> Text -> IO ()
 waitForStat reports wanted = within 500_000 loop

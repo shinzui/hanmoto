@@ -4,6 +4,7 @@ title: "Publication API and discussion sources"
 description: "Find the typed management contract and the status of revision-bound discussion operations."
 docId: DOC-3
 tags: ["api", "revisions", "discussion"]
+timestamp: 2026-12-02T01:55:49Z
 generated:
   by: codex-cli/gpt-6.2-sol
   at: "2026-11-25T18:25:08Z"
@@ -30,6 +31,37 @@ The generated OpenAPI document and the Haskell client derive from the
 same Servant contract. The guide covers browser authentication and
 uploads, pagination, idempotency, and handling errors.
 [Interface guide](build-a-management-interface.md) · [OpenAPI](../openapi.json) · [Haskell client](../../hanmoto-client/src/Hanmoto/Client.hs)
+
+## Publication analytics
+
+`GET /v1/publications/{publication}` includes `analyticsEnabled`. It defaults
+to `true` for new publications and publications created before this setting.
+The value is the publication's preference. Collection also requires the
+deployment to enable the Kansoku exporter.
+
+To change the preference, authenticate with fresh `can_manage` authority
+and send an idempotency key.
+
+```bash
+curl --fail-with-body -X PUT "$HANMOTO_URL/v1/publications/$PUBLICATION_ID/analytics" \
+  -H "Authorization: Bearer $HANMOTO_TOKEN" \
+  -H "Idempotency-Key: $OPERATION_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"analyticsEnabled":false}'
+```
+
+HTTP 200 returns `{"analyticsEnabled":false}`. Replay with the same key and
+value returns that operation's response. Reusing the key for a different
+request returns HTTP 409. Fetch publication detail for the current value.
+Each change appears at `GET /v1/publications/{publication}/activity?kind=analytics_changed`
+with the verified actor, the new value and whether inherited administrative
+authority was used. Assigning the existing value leaves the activity count
+and export cutoff unchanged.
+
+Previously issued member and guest grants still serve the entry after
+opt-out. Re-enabling permits fresh deliveries from the new enabled interval.
+See the [standalone runbook](operate-standalone.md#count-artifact-deliveries-in-kansoku)
+for delivery timing and metrics queries.
 
 ## Project associations
 

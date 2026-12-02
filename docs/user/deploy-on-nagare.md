@@ -4,7 +4,7 @@ title: "Deploy Hanmoto on Nagare"
 description: "Provision the bucket, key set and database, publish the image, and deploy the API, content gateway and migration hook on a Nagare cloud context."
 docId: DOC-6
 tags: ["operations", "deployment", "nagare"]
-timestamp: 2026-11-29T21:29:42Z
+timestamp: 2026-12-02T01:55:49Z
 generated:
   by: claude-code/claude-fable-5-2
   at: "2026-11-26T14:50:00Z"
@@ -45,29 +45,32 @@ paths are stable across that change.
 
 ## Enable artifact analytics
 
-For optional Kansoku collection, follow the
-[standalone analytics runbook](operate-standalone.md#count-artifact-deliveries-in-kansoku)
-to issue separate ingest and query credentials. Provision a dedicated Secret
-in the gateway's namespace with the ingest key in its
-`HANMOTO_KANSOKU_WRITE_KEY` entry. Keep it separate from the application's
-managed runtime Secret. Record the dedicated Secret as an accepted runtime
-dependency for the application review. See
-`mori://shinzui/nagare/okf/user-documentation/concepts/DOC-13`.
-
-Set the collector origin and Secret name before rendering or reviewing the app.
-Add `--env-secret-resource RESOURCE-ID` for that dedicated Secret alongside
-the database runtime credential when preparing the application review.
+Follow the [standalone analytics runbook](operate-standalone.md#count-artifact-deliveries-in-kansoku)
+to issue the Kansoku credentials, generate a policy reader token and verify
+that the collector serves `page_view` v2. Provision two dedicated Kubernetes
+Secrets in the application namespace. The ingest Secret contains
+`HANMOTO_KANSOKU_WRITE_KEY`. The policy Secret contains
+`HANMOTO_ANALYTICS_POLICY_TOKEN`. Record both as accepted runtime dependencies
+and use one `--env-secret-resource RESOURCE-ID` for each in the application
+review alongside the database runtime credential.
+See `mori://shinzui/nagare/okf/user-documentation/concepts/DOC-13`.
 
 ```bash
 export HANMOTO_NAGARE_KANSOKU_URL=https://analytics.example.org
 export HANMOTO_NAGARE_KANSOKU_SECRET=hanmoto-analytics-ingest
+export HANMOTO_NAGARE_ANALYTICS_POLICY_SECRET=hanmoto-analytics-policy
 ```
 
-The renderer derives the reporting origin from `HANMOTO_NAGARE_VIEWER_HOST`
-and injects the write key through one runtime Secret reference on the gateway.
-The API and migration hook receive no analytics settings. Keep the query
-credential in the operator's environment. To disable collection, unset both
-planning variables and apply a new application review to restart the gateway.
+The renderer uses the HTTPS viewer host as both the management origin for
+policy reads and the origin in reported URLs. The API and gateway share the
+policy reader Secret. The gateway alone receives the ingest Secret. Keep the
+Kansoku query token in the operator's environment.
+
+Roll out the updated Hanmoto workloads with all three variables unset while
+the release hook applies the database migration. Once all active gateways
+support publication preferences and Kansoku serves v2, apply a review with
+the variables set. To disable collection or prepare for a rollback, unset
+all three and apply a new review.
 
 ## Provision the resources
 

@@ -60,7 +60,7 @@ main = withHanmotoSuite $ \database ->
           publishers <- newIORef (Map.fromList [("mori://fixture/kikan", Set.fromList [owner])])
           let publisher = Publisher (filesystemReader root) (filesystemWriter root) (Settings.connectionString connection) defaultManifestLimits 100_000
               mori = MoriProjects (\reference -> pure (if reference == "mori://fixture/kikan" then ProjectCanonical reference else ProjectUnknown))
-              settings = Management (fixtureAuthority roles publishers) publisher runStore "https://shell.fixture" Nothing Nothing Nothing (storedAssociation runStore) [] mori
+              settings = Management (fixtureAuthority roles publishers) publisher runStore "https://shell.fixture" Nothing Nothing Nothing (storedAssociation runStore) [] mori Nothing
           testWithApplication (mkAppWithManagement settings (pure Healthy) (pure Healthy)) $ \port -> do
             manager <- newManager defaultManagerSettings
             let environment = mkClientEnv manager (BaseUrl Http "127.0.0.1" port "")

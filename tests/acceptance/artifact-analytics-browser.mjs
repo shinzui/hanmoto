@@ -52,6 +52,24 @@ async function read(url, text, {guest = false, baseline = false} = {}) {
       const headers = await entries[0].allHeaders();
       for (const [name, value] of Object.entries(input.policyHeaders)) assert.equal(headers[name], value);
     }
+    return entries[0].url();
+  } finally {
+    await page.close();
+  }
+}
+
+async function reloadSignedEntry(signedUrl) {
+  const url = new URL(signedUrl);
+  assert.ok(content(url) && url.pathname.startsWith("/~g/") && url.pathname.endsWith("/index.html"),
+            "expected a previously issued signed entry URL");
+  const page = await browser.newPage();
+  try {
+    const response = await page.goto(signedUrl);
+    assert.equal(response.status(), 200);
+    assert.ok(response.url() === signedUrl, "the browser followed a different grant");
+    assert.equal(createHash("sha256").update(await response.body()).digest("hex"), input.baselineHash);
+    const headers = await response.allHeaders();
+    for (const [name, value] of Object.entries(input.policyHeaders)) assert.equal(headers[name], value);
   } finally {
     await page.close();
   }
@@ -59,10 +77,19 @@ async function read(url, text, {guest = false, baseline = false} = {}) {
 
 try {
   const current = input.viewer + "/publications/" + input.publication;
-  await read(current, "Analytics current revision", {baseline: true});
-  await read(current + "/revisions/" + input.pinned, "Analytics earlier revision");
-  await read(input.share, "Analytics current revision", {guest: true});
-  await read(input.viewer + "/publications/" + input.other, "Analytics separate artifact");
+  const other = input.viewer + "/publications/" + input.other;
+  if (input.issued) {
+    await reloadSignedEntry(input.issued.member);
+    await reloadSignedEntry(input.issued.guest);
+    await read(other, "Analytics separate artifact");
+    process.stdout.write("{}");
+  } else {
+    const member = await read(current, "Analytics current revision", {baseline: true});
+    await read(current + "/revisions/" + input.pinned, "Analytics earlier revision");
+    const guest = await read(input.share, "Analytics current revision", {guest: true});
+    await read(other, "Analytics separate artifact");
+    process.stdout.write(JSON.stringify({member, guest}));
+  }
 } catch (error) {
   const message = String(error.stack ?? error)
     .replace(/(\/(?:auth\/callback|oauth\/authorize|fixture\/sign-in))\?[^\s"'<>]+/gu, "$1?[secret]")

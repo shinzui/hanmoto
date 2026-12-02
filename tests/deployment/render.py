@@ -46,8 +46,10 @@ KEYSET = {"NAGARE_KEYSET_HANMOTO_VIEW_GRANTS_DIR": "/var/run/nagare/keysets/hanm
 KANSOKU_PLANNING = {
     "HANMOTO_NAGARE_KANSOKU_URL": "https://analytics.example.org",
     "HANMOTO_NAGARE_KANSOKU_SECRET": "hanmoto-analytics-ingest",
+    "HANMOTO_NAGARE_ANALYTICS_POLICY_SECRET": "hanmoto-analytics-policy",
 }
 WRITE_KEY = "HANMOTO_KANSOKU_WRITE_KEY"
+POLICY_TOKEN = "HANMOTO_ANALYTICS_POLICY_TOKEN"
 
 
 def fail(message):
@@ -83,25 +85,31 @@ def check_config(executable_variable, environment, expect_ok=True):
     return result
 
 
-def check_analytics(disabled, gateway_environment):
+def check_analytics(disabled, gateway_environment, api_environment):
     args = "app", "render", "--file", "nagare/Config.hs"
     for workload in [disabled["service"], *disabled["workers"], *disabled["tasks"]]:
-        assert all(not entry["varName"].startswith("HANMOTO_KANSOKU_") for entry in workload["env"])
+        assert all(not entry["varName"].startswith(("HANMOTO_KANSOKU_", "HANMOTO_ANALYTICS_")) for entry in workload["env"])
 
     enabled = json.loads(nagarectl(*args, options=KANSOKU_PLANNING)["config"])
-    assert enabled["service"] == disabled["service"] and enabled["tasks"] == disabled["tasks"]
+    reader = {"kind": "SecretRef", "secretName": "hanmoto-analytics-policy", "varName": POLICY_TOKEN, "scopes": ["Runtime"]}
+    service = enabled["service"]
+    assert {**service, "env": [entry for entry in service["env"] if entry != reader]} == disabled["service"]
+    assert enabled["tasks"] == disabled["tasks"]
+    assert [entry for entry in service["env"] if entry["varName"] == POLICY_TOKEN] == [reader]
     (gateway,), (previous,) = enabled["workers"], disabled["workers"]
     assert {key: value for key, value in gateway.items() if key != "env"} == {
         key: value for key, value in previous.items() if key != "env"
     }
     assert [entry for entry in gateway["env"] if entry["kind"] != "Literal"] == [
+        reader,
         {"kind": "SecretRef", "secretName": "hanmoto-analytics-ingest", "varName": WRITE_KEY, "scopes": ["Runtime"]}
     ]
-    settings = literals(gateway, references=(WRITE_KEY,))
+    settings = literals(gateway, references=(WRITE_KEY, POLICY_TOKEN))
     assert settings == {
         **literals(previous),
         "HANMOTO_KANSOKU_URL": "https://analytics.example.org",
         "HANMOTO_KANSOKU_VIEWER_ORIGIN": "https://hanmoto.example.org",
+        "HANMOTO_ANALYTICS_MANAGEMENT_ORIGIN": "https://hanmoto.example.org",
     }
     for name, value in KANSOKU_PLANNING.items():
         assert "leave them unset" in nagarectl(*args, options={name: value}, expect_ok=False)
@@ -113,11 +121,21 @@ def check_analytics(disabled, gateway_environment):
     )
     assert "collector HTTPS origin" in malformed and "fixtureDoNotEcho" not in malformed
 
-    configured = {**gateway_environment, **settings}
+    for secret in ("hanmoto-analytics-ingest", "hanmoto-pg-runtime"):
+        assert "dedicated Secret name" in nagarectl(
+            *args, options={**KANSOKU_PLANNING, "HANMOTO_NAGARE_ANALYTICS_POLICY_SECRET": secret}, expect_ok=False,
+        )
+    policy_value = base64.urlsafe_b64encode(bytes(32)).decode().rstrip("=")
+    check_config("HANMOTO_SERVER", {**api_environment, POLICY_TOKEN: policy_value})
+    rejected = check_config("HANMOTO_SERVER", {**api_environment, POLICY_TOKEN: "fixtureDoNotEcho"}, expect_ok=False)
+    assert "fixtureDoNotEcho" not in rejected.stdout + rejected.stderr
+    configured = {**gateway_environment, **settings, POLICY_TOKEN: policy_value}
     check_config("HANMOTO_GATEWAY", configured, expect_ok=False)
     check_config("HANMOTO_GATEWAY", {**configured, WRITE_KEY: "ksk_w_fixtureTest"})
     for override in [
         {WRITE_KEY: "ksk_s_fixtureDoNotEcho"},
+        {WRITE_KEY: "ksk_w_fixture", POLICY_TOKEN: "fixtureDoNotEcho"},
+        {WRITE_KEY: "ksk_w_fixture", "HANMOTO_ANALYTICS_MANAGEMENT_ORIGIN": "https://fixtureDoNotEcho@example.org"},
         {WRITE_KEY: "ksk_w_fixtureDoNotEcho", "HANMOTO_KANSOKU_URL": "https://fixtureDoNotEcho@example.org"},
         {WRITE_KEY: "ksk_w_fixtureDoNotEcho", "HANMOTO_KANSOKU_VIEWER_ORIGIN": "https://hanmoto.example.org/path"},
     ]:
@@ -217,7 +235,7 @@ def main():
     gateway_environment = {**literals(gateway), **BUCKET, **KEYSET}
     check_config("HANMOTO_GATEWAY", gateway_environment)
     check_config("HANMOTO_GATEWAY", {**gateway_environment, "NAGARE_BUCKET_HANMOTO_PUBLICATIONS_BACKEND": "s3"}, expect_ok=False)
-    check_analytics(application, gateway_environment)
+    check_analytics(application, gateway_environment, api_environment)
 
     print(f"deployment render: ok (nagare {rendered['nagareVersion']}, config {rendered['configDigest'][:12]})")
 

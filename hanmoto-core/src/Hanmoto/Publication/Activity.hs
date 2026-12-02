@@ -56,6 +56,7 @@ data ActivityKind
   | ViewGranted
   | Associated
   | Dissociated
+  | AnalyticsChanged
   deriving stock (Eq, Show, Bounded, Enum)
 
 kindText :: ActivityKind -> Text
@@ -76,6 +77,7 @@ kindText = \case
   ViewGranted -> "view_granted"
   Associated -> "associated"
   Dissociated -> "dissociated"
+  AnalyticsChanged -> "analytics_changed"
 
 parseKind :: Text -> Maybe ActivityKind
 parseKind name = find ((== name) . kindText) [minBound .. maxBound]
