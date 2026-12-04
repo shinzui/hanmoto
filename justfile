@@ -103,6 +103,7 @@ management-test:
     cabal test hanmoto-server:hanmoto-server-management
 
 cli-publish-test: management-test
+    python3 -B tests/acceptance/cli-config.py "$(cabal list-bin exe:hanmoto)"
 
 # Plan 6 M1: project association, slug uniqueness, Mori outage and discussion lookup.
 association-test:

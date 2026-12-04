@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-12-04
+* **Documentation**: Document personal named servers, selection precedence and explicit token files.
+
 ## 2026-12-02
 * **Documentation**: Describe publication analytics controls, the policy reader credential, rollout order and property-based metrics queries.
 

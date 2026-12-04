@@ -10,6 +10,12 @@ provenance:
     model: "gpt-6.2-astra"
     harness: "codex-cli"
     at: 2026-12-04T21:14:46Z
+  revisions:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-12-04T21:33:45Z
+      mode: "implement"
+      note: "Implement named deployment selection and investigate the member viewer regression"
 ---
 
 # Publish to multiple Hanmoto servers with personal sign-in
@@ -42,10 +48,10 @@ Keep existing architectural contracts: the server authorizes each action, commit
 
 | Child | Deliverable | Hard dependencies | Status |
 |---|---|---|---|
-| [25. Named server configuration](../plans/25-configure-named-hanmoto-servers-with-settei.md) | Select, explain and validate a deployment for all CLI requests. | None | Not Started |
+| [25. Named server configuration](../plans/25-configure-named-hanmoto-servers-with-settei.md) | Select, explain and validate a deployment for all CLI requests. | None | Complete |
 | [26. Personal CLI sign-in](../plans/26-sign-in-to-a-selected-hanmoto-server-from-the-cli.md) | Publish using the selected server's login and renew the session. | 25 | Not Started |
 | [27. Repository publications](../plans/27-track-repository-publications-across-hanmoto-servers.md) | Update one document on either of two servers without confusing revisions. | 25 | Not Started |
-| [28. Reader verification and rollout](../plans/28-verify-published-links-with-ordinary-readers-across-deployments.md) | Verify the emitted link as a reader and publish the operator and engineer guides. | None for M1; 25, 26 and 27 for M2 | Not Started |
+| [28. Reader verification and rollout](../plans/28-verify-published-links-with-ordinary-readers-across-deployments.md) | Verify the emitted link as a reader and publish the operator and engineer guides. | None for M1; 25, 26 and 27 for M2 | In Progress |
 
 
 ## Dependency Graph
@@ -64,7 +70,7 @@ Start 25 and 28 M1 independently. Once 25 is accepted, 26 and 27 can proceed ind
 
 ## Progress
 
-Planning is complete. Named server configuration and viewer diagnosis can begin. The integrated release gate is a two-server publish with isolated sessions and revisions, followed by a live Labs reader opening the returned link.
+Named server configuration passed the packaged CLI and two-deployment publish checks. Personal sign-in and repository publication work can begin. The viewer test now follows the CLI-emitted link and records the publication, revision and grant stages. The integrated release gate is a two-server publish with isolated sessions and revisions, followed by a live Labs reader opening the returned link.
 
 
 ## Surprises & Discoveries

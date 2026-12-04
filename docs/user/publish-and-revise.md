@@ -11,6 +11,28 @@ generated:
 
 # Publish and revise HTML
 
+## Choose a server
+
+Save your profiles in `${XDG_CONFIG_HOME:-$HOME/.config}/hanmoto/config.yaml`. An endpoint-only profile supports an explicitly supplied token file.
+
+```yaml
+server: staging
+servers:
+  - name: staging
+    endpoint: https://hanmoto.staging.example.org
+  - name: production
+    endpoint: https://docs.example.org
+```
+
+Put global options before the command. Run `hanmoto --check-config` to validate your profiles or `hanmoto --explain-config` to see which settings won. Each `--config PATH` loads a YAML file after the personal file. A file that supplies `servers` replaces the entire list. `HANMOTO_SERVER` overrides the file selection, and the last `--server NAME` or `--set server=NAME` wins on the command line.
+
+```bash
+hanmoto --server staging --token-file ~/.config/hanmoto/staging.token publish ./report
+hanmoto --server production --token-file ~/.config/hanmoto/production.token publish ./report
+```
+
+An explicit named selection requires any bearer token file to be supplied on the command line. Clear ambient `HANMOTO_ENDPOINT`, `HANMOTO_TOKEN`, and `HANMOTO_TOKEN_FILE` for named invocations. Direct automation can continue to use `--endpoint` or the legacy environment settings even with a personal default.
+
 ## Publish a review bundle
 
 Use a configured Hanmoto deployment and a Shomei access token for an account with publishing rights. Set `HANMOTO_ENDPOINT` to the management endpoint and `HANMOTO_TOKEN_FILE` to a protected file containing the token. `HANMOTO_TOKEN` and the CLI's `--token-file` option are also supported.

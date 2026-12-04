@@ -1,6 +1,7 @@
 module Main (main) where
 
 import Bundle (Asset (..), Bundle (..), readBundle, streamAsset)
+import CliConfig (CliOptions, Credentials (..), Target (..), cliOptions, configExit, configure, isDiagnostic)
 import Control.Concurrent (threadDelay)
 import Control.Exception (IOException, try)
 import Control.Monad (forM_, unless, when)
@@ -11,7 +12,7 @@ import Data.ByteString qualified as Bytes
 import Data.ByteString.Lazy.Char8 qualified as Lazy
 import Data.KindID qualified as KindID
 import Data.Map.Strict qualified as Map
-import Data.Maybe (catMaybes, fromMaybe, isNothing)
+import Data.Maybe (fromMaybe, isNothing)
 import Data.Set qualified as Set
 import Data.String (fromString)
 import Data.Text (Text)
@@ -31,14 +32,10 @@ import Options.Applicative ((<**>))
 import Options.Applicative qualified as Options
 import Relay.Pagination (Connection (edges, pageInfo), Edge (node), PageInfo (endCursor, hasNextPage))
 import Relay.Pagination.Servant (RelayPageError, forwardPage)
-import Servant.Client (ClientEnv, ClientError (..), ClientM, mkClientEnv, parseBaseUrl, runClientM)
-import Servant.Client.Core (InvalidBaseUrlException)
+import Servant.Client (ClientEnv, ClientError (..), ClientM, mkClientEnv, runClientM)
 import Servant.Client.Generic (AsClientT)
-import Settei (Key, ResolveOptions (..), ResolveResult (..), RuleName (..), Source, UnknownKeyPolicy (RejectUnknownKeys), constantDefault, optional, parseKey, parsedDecoder, publicShowSetting, resolve, secretSetting, withDefault)
-import Settei.Env (EnvName (..), binding, bindings, envSnapshot, environmentSource)
-import Settei.Optparse (namedOption)
-import System.Environment (getEnvironment)
-import System.Exit (exitFailure)
+import System.Environment (getArgs)
+import System.Exit (ExitCode (..), exitFailure)
 import System.FilePath (takeBaseName)
 import System.IO (IOMode (ReadMode), stderr, withBinaryFile)
 
@@ -62,8 +59,6 @@ data PublishOptions = PublishOptions
     operation :: !(Maybe Text)
   }
 
-data Configuration = Configuration !Text !Text !(Maybe Text)
-
 data ClientConnection = ClientConnection !HTTP.Manager !ClientEnv !(Maybe Text)
 
 data Failure = Local !Text | Remote !Problem | RemotePageError !RelayPageError
@@ -72,19 +67,28 @@ type Run a = ExceptT Failure IO a
 
 main :: IO ()
 main = do
-  (sources, command) <- Options.execParser (Options.info (parser <**> Options.helper) (Options.fullDesc <> Options.progDesc "Publish and manage HTML revisions"))
-  Configuration endpoint token configuredFile <- configuration sources
-  selectedToken <- case configuredFile of
-    Nothing -> pure token
+  arguments <- getArgs
+  let info = Options.info (parser <**> Options.helper) (Options.fullDesc <> Options.progDesc "Publish and manage HTML revisions")
+      parsed = Options.execParserPure Options.defaultPrefs info arguments
+  (options, command) <- case parsed of
+    Options.Failure failure
+      | (_, ExitFailure _) <- Options.renderFailure failure "hanmoto" ->
+          configExit 2 "Invalid command or configuration arguments. See hanmoto --help"
+    _ -> Options.handleParseResult parsed
+  let missingCommand = configExit 2 "Specify a command. See hanmoto --help"
+  when (isNothing command && not (isDiagnostic options)) missingCommand
+  (target, credentials) <- configure options
+  action <- maybe missingCommand pure command
+  selectedToken <- case credentials.tokenFile of
+    Nothing -> pure (fromMaybe "" credentials.token)
     Just path -> do
-      result <- try @IOException (TextIO.readFile (Text.unpack path))
+      result <- try @IOException (TextIO.readFile path)
       either (const (die (Local "Could not read the token file"))) (pure . Text.strip) result
-  when (Text.null selectedToken || Text.any (<= ' ') selectedToken) (die (Local "A valid Shomei access token is required"))
-  parsed <- try @InvalidBaseUrlException (parseBaseUrl (Text.unpack endpoint))
-  base <- either (const (die (Local "Invalid Hanmoto management endpoint"))) pure parsed
+  when (Text.null selectedToken || Text.any (<= ' ') selectedToken) $
+    die (Local "A valid Shomei access token is required. Supply --server NAME --token-file PATH for a named server")
   manager <- HTTP.newManager tlsManagerSettings {HTTP.managerModifyRequest = \request -> pure request {HTTP.redirectCount = 0}}
-  let connection = ClientConnection manager (mkClientEnv manager base) (Just ("Bearer " <> selectedToken))
-  result <- try @IOException (runExceptT (execute connection command))
+  let connection = ClientConnection manager (mkClientEnv manager target.baseUrl) (Just ("Bearer " <> selectedToken))
+  result <- try @IOException (runExceptT (execute connection action))
   case result of
     Left _ -> die (Local "Could not read the publication input")
     Right (Left failure) -> die failure
@@ -244,45 +248,21 @@ putSigned (ClientConnection manager _ _) upload asset target = do
         _ | attempts > 0 -> liftIO (threadDelay 250_000) >> send request (attempts - 1)
         _ -> throwError (Local "The staging upload failed")
 
-configuration :: [Source] -> IO Configuration
-configuration flags = do
-  env <- getEnvironment
-  declarations <- case bindings [binding (EnvName "HANMOTO_ENDPOINT") endpointKey, binding (EnvName "HANMOTO_TOKEN") tokenKey, binding (EnvName "HANMOTO_TOKEN_FILE") tokenFileKey] of
-    Left _ -> die (Local "Invalid CLI environment bindings")
-    Right values -> pure values
-  let snapshot = envSnapshot [(Text.pack name, Text.pack value) | (name, value) <- env]
-      environment = environmentSource declarations snapshot
-      contract =
-        Configuration
-          <$> withDefault (publicShowSetting endpointKey "Hanmoto management endpoint" (parsedDecoder "Hanmoto HTTP URL" Right)) (constantDefault (RuleName "local") "Local service" "http://127.0.0.1:8080")
-          <*> withDefault (secretSetting tokenKey "Shomei access token" (parsedDecoder "Shomei access token" Right)) (constantDefault (RuleName "unset") "No environment token" "")
-          <*> optional (publicShowSetting tokenFileKey "File containing a Shomei access token" (parsedDecoder "credential path" Right))
-      resolved = resolve (ResolveOptions RejectUnknownKeys) (environment : flags) contract
-  either (const (die (Local "Could not resolve Hanmoto CLI configuration"))) pure resolved.answer
-
-endpointKey, tokenKey, tokenFileKey :: Key
-endpointKey = settingKey "endpoint"
-tokenKey = settingKey "token"
-tokenFileKey = settingKey "token-file"
-
-settingKey :: Text -> Key
-settingKey = either (error . show) id . parseKey
-
-parser :: Options.Parser ([Source], Command)
+parser :: Options.Parser (CliOptions, Maybe Command)
 parser =
   (,)
-    <$> (catMaybes <$> sequenceA [endpoint, tokenFile])
-    <*> Options.hsubparser
-      ( Options.command "publish" (Options.info (Publish <$> publishOptions <**> Options.helper) (Options.progDesc "Publish a file or directory"))
-          <> Options.command "revisions" (Options.info (revisions <**> Options.helper) (Options.progDesc "Read revision history or a label"))
-          <> Options.command "current" (Options.info (current <**> Options.helper) (Options.progDesc "Move the current revision"))
-          <> Options.command "share" (Options.info (sharing <**> Options.helper) (Options.progDesc "Create or revoke a guest link"))
-          <> Options.command "associate" (Options.info (associate <**> Options.helper) (Options.progDesc "Associate a publication with a Mori project and slug"))
-          <> Options.command "dissociate" (Options.info (dissociate <**> Options.helper) (Options.progDesc "Remove a publication's Mori project association"))
-      )
+    <$> cliOptions
+    <*> Options.optional command
   where
-    endpoint = namedOption "--endpoint" endpointKey (Options.long "endpoint" <> Options.metavar "URL" <> Options.help "Override HANMOTO_ENDPOINT")
-    tokenFile = namedOption "--token-file" tokenFileKey (Options.long "token-file" <> Options.metavar "PATH" <> Options.help "Read the Shomei token from a file")
+    command =
+      Options.hsubparser
+        ( Options.command "publish" (Options.info (Publish <$> publishOptions <**> Options.helper) (Options.progDesc "Publish a file or directory"))
+            <> Options.command "revisions" (Options.info (revisions <**> Options.helper) (Options.progDesc "Read revision history or a label"))
+            <> Options.command "current" (Options.info (current <**> Options.helper) (Options.progDesc "Move the current revision"))
+            <> Options.command "share" (Options.info (sharing <**> Options.helper) (Options.progDesc "Create or revoke a guest link"))
+            <> Options.command "associate" (Options.info (associate <**> Options.helper) (Options.progDesc "Associate a publication with a Mori project and slug"))
+            <> Options.command "dissociate" (Options.info (dissociate <**> Options.helper) (Options.progDesc "Remove a publication's Mori project association"))
+        )
     revisions = Revisions <$> publicationOption <*> Options.optional (textOption "label" "LABEL")
     current = Options.hsubparser (Options.command "set" (Options.info (setCurrent <**> Options.helper) (Options.progDesc "Set the current revision")))
     setCurrent = SetCurrent <$> publicationOption <*> Options.strArgument (Options.metavar "REVISION") <*> Options.optional expectedOption

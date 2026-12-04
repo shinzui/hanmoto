@@ -19,8 +19,13 @@ SCOPE = "hanmoto:publish"
 
 
 def run(command, environment=None, data=None):
+    inherited = dict(os.environ)
+    if str(command[0]) == inherited.get("HANMOTO_CLI"):
+        # The fixture uses this name for the server binary, while the CLI uses it
+        # for the selected profile. Explicit test settings still take precedence.
+        inherited.pop("HANMOTO_SERVER", None)
     result = subprocess.run(
-        command, env={**os.environ, **(environment or {})}, input=data,
+        command, env={**inherited, **(environment or {})}, input=data,
         capture_output=True, timeout=45, check=False,
     )
     if result.returncode:

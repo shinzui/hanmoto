@@ -11,6 +11,12 @@ provenance:
     model: "gpt-6.2-astra"
     harness: "codex-cli"
     at: 2026-12-04T21:15:18Z
+  revisions:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-12-04T21:40:22Z
+      mode: "implement"
+      note: "Implement named YAML profiles, validated diagnostics and two-listener routing acceptance"
 ---
 
 # Configure named Hanmoto servers with Settei
@@ -28,11 +34,13 @@ An engineer keeps two named servers in a personal configuration file, chooses a 
 
 ## Progress
 
-- [ ] M1. The packaged CLI resolves and explains two named server profiles, with standard diagnostics and existing automation compatibility.
-- [ ] M2. Two independent management endpoints receive only the requests aimed at them, including when aliases, overrides or defaults change.
+- [x] M1. 2026-12-04. Built the Nix package and verified the YAML schema, diagnostics, precedence, failure codes and direct bearer compatibility through the CLI.
+- [x] M2. 2026-12-04. Two disposable Hanmoto deployments with independent databases, Shomei issuers and En policies each accepted a revision 1 publish and returned its own history and viewer URL. The routing regression observes prepare, publish and history on two listeners with separate token files.
 
 
 ## Surprises & Discoveries
+
+2026-12-04. Settei 0.3.0.0 bypasses the public renderer when decoding fails. Carry safe field expectations into a validator so malformed profile objects and URLs have a safe report while retaining their source origins. See [FRIC-24](../friction-log/24-settei-reports-rejected-public-profile-objects-verbatim.md).
 
 
 
@@ -43,6 +51,8 @@ An engineer keeps two named servers in a personal configuration file, chooses a 
 
 
 ## Outcomes & Retrospective
+
+The CLI resolves a target once and passes its normalized endpoint to Servant. The Nix package and the two-listener acceptance test used the same executable interface. [FRIC-24](../friction-log/24-settei-reports-rejected-public-profile-objects-verbatim.md) is accepted with a local reporting projection and regression coverage.
 
 
 

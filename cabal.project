@@ -33,6 +33,7 @@ constraints:
   settei ==0.3.0.0,
   settei-env ==0.3.0.0,
   settei-optparse-applicative ==0.3.0.0,
+  settei-yaml ==0.3.0.0,
   unicode-data ==0.9.0
 
 -- Build the released SDK against the versions retained by the Nix application scope.

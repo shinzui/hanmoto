@@ -46,7 +46,10 @@ executable hanmoto
   import: warnings, shared
   hs-source-dirs: app
   main-is: Main.hs
-  other-modules: Bundle
+  other-modules:
+    Bundle
+    CliConfig
+
   ghc-options: -threaded
   build-depends:
     aeson >=2.2 && <2.4,
@@ -63,6 +66,7 @@ executable hanmoto
     http-types >=0.12 && <0.13,
     mmzk-typeid ==0.7.1.2,
     mtl >=2.3 && <2.4,
+    network-uri >=2.6 && <2.7,
     optparse-applicative >=0.19 && <0.20,
     relay-pagination ^>=0.1.1.2 || ^>=0.2.0.0,
     relay-pagination-servant ^>=0.1.1.2 || ^>=0.2.0.0,
@@ -72,5 +76,6 @@ executable hanmoto
     settei ==0.3.0.0,
     settei-env ==0.3.0.0,
     settei-optparse-applicative ==0.3.0.0,
+    settei-yaml ==0.3.0.0,
     text >=2.1 && <2.2,
     unix >=2.8 && <2.9,

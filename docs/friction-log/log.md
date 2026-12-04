@@ -1,5 +1,11 @@
 # Bundle Update Log
 
+## 2026-12-04
+
+* **Update**: FRIC-24 accepted: Keep a local regression until Settei can render validated external candidates through the public setting renderer.
+
+* **Addition**: FRIC-24 records detour interface friction with mori://shinzui/settei/packages/settei: Settei reports rejected public profile objects verbatim
+
 ## 2026-11-29
 
 * **Update**: FRIC-23 accepted: Accepted the local fixture setup after successful HTTPS delivery and query.
