@@ -16,7 +16,9 @@ browser callback, then published revision 1. The management API returned the
 signed-in person as Owner. A deployment member without creator access received
 `permission_denied`. On macOS, a disposable Keychain verified warm reuse,
 concurrent rotation through two aliases, recovery as the original account and
-logout isolation between two endpoints sharing the same issuer.
+logout isolation between two endpoints sharing the same issuer. The packaged
+x86-64 Linux CLI passed those storage, rotation and logout checks with a real
+GNOME Keyring Secret Service in a Linux container and a fixture OAuth issuer.
 
 ## Member viewer
 
@@ -62,3 +64,20 @@ current revision with 200, then received 403 on the grant and rendered no
 iframe. This check used a viewer session established through the disposable
 account's browser login. It reproduced the original failure on the live
 serving revision.
+
+## Labs rollout and repeat check
+
+The Linux/amd64 archive for source `ff45433f0cb9` had SHA-256
+`f29d660b25a708f98144af9c729e055dfe112327961a93becd19e726f30c9c71`.
+The image transaction `tx-c1313e400efe1835032e9f6f3185a0dadae81124f2c606165524d95db07640d0`
+published digest `sha256:ba715ca2fb2fdc87efbbd57028db742bea18a4e638d9ee40087156485b93ceb8`.
+The application transaction `tx-b104338207054c5cff33932d9172a16fe7639ef0275af0e731f63427194f0cd4`
+promoted `hanmoto-00007` to 100% of traffic. The release hook succeeded and
+readiness returned 200. The gateway runs the same image tag.
+
+After rollout, both Chromium 159.0.8154.6 and WebKit 27.2 received 200
+for publication, current revision, grant, authored entry and stylesheet.
+Each rendered “Updated from the same Hanmoto CLI repository binding” and
+the stylesheet color. After the disposable Viewer's grant was removed, the
+current publication and revision returned 403 again. Its temporary member
+relation and test credential were removed after the check.

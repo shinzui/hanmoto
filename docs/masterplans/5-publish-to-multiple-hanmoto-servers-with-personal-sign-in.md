@@ -49,9 +49,9 @@ Keep existing architectural contracts: the server authorizes each action, commit
 | Child | Deliverable | Hard dependencies | Status |
 |---|---|---|---|
 | [25. Named server configuration](../plans/25-configure-named-hanmoto-servers-with-settei.md) | Select, explain and validate a deployment for all CLI requests. | None | Complete |
-| [26. Personal CLI sign-in](../plans/26-sign-in-to-a-selected-hanmoto-server-from-the-cli.md) | Publish using the selected server's login and renew the session. | 25 | In Progress |
+| [26. Personal CLI sign-in](../plans/26-sign-in-to-a-selected-hanmoto-server-from-the-cli.md) | Publish using the selected server's login and renew the session. | 25 | Complete |
 | [27. Repository publications](../plans/27-track-repository-publications-across-hanmoto-servers.md) | Update one document on either of two servers without confusing revisions. | 25 | Complete |
-| [28. Reader verification and rollout](../plans/28-verify-published-links-with-ordinary-readers-across-deployments.md) | Verify the emitted link as a reader and publish the operator and engineer guides. | None for M1; 25, 26 and 27 for M2 | In Progress |
+| [28. Reader verification and rollout](../plans/28-verify-published-links-with-ordinary-readers-across-deployments.md) | Verify the emitted link as a reader and publish the operator and engineer guides. | None for M1; 25, 26 and 27 for M2 | Complete |
 
 
 ## Dependency Graph
@@ -70,7 +70,7 @@ Start 25 and 28 M1 independently. Once 25 is accepted, 26 and 27 can proceed ind
 
 ## Progress
 
-Named selection and repository updates passed on two disposable deployments. Chromium and WebKit rendered the CLI-emitted member link. The native sign-in journey passed on macOS and Linux packaging verification is underway. On Labs the designated publisher created and updated a tracked publication. The disposable Viewer read both revisions in Chromium, and WebKit reproduced the live grant failure on the prior image. The fixed viewer image is being prepared for promotion.
+All four children are complete. The published Labs viewer runs `hanmoto-00007`. Chromium and WebKit rendered the authored content and stylesheet from the same current link after the rollout. Two disposable deployments verified target and repository isolation. The packaged CLI passed the macOS Keychain and Linux Secret Service checks.
 
 
 ## Surprises & Discoveries
@@ -86,3 +86,15 @@ Named selection and repository updates passed on two disposable deployments. Chr
 
 
 ## Outcomes & Retrospective
+
+One CLI resolves an operator-defined deployment, verifies a personal login and
+records the deployment's publication and current revision in Git. Retry tests
+recovered the original operation across restarts and preserved the mapping on
+a stale write. The live publisher created and updated the same publication
+using their account. The disposable Viewer read the current content after
+promotion and was denied after revocation. The viewer's exact Origin check and
+content isolation remained in effect. [Acceptance](../acceptance/2026-12-04-multi-server-publishing.md)
+
+[ADR 019](../adr/019-bind-cli-state-to-the-selected-deployment.md) records the
+shared identity boundary. [ADR 014](../adr/014-keep-member-credentials-behind-the-viewer-origin.md)
+records the browser request behavior.

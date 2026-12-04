@@ -35,7 +35,7 @@ A colleague with Viewer access follows the link actually printed by the publishi
 ## Progress
 
 - [x] M1. 2026-12-04. Chromium and WebKit followed the CLI-emitted pinned link in the disposable deployment and rendered the authored marker and stylesheet as Viewer. The current link rendered the second revision. Both made successful publication, revision and grant requests, and an unrelated member saw neither title nor content.
-- [ ] M2. The packaged CLI, portable setup guide, repository update and reader journey pass together, with live Labs evidence.
+- [x] M2. 2026-12-04. A packaged native CLI published on the disposable deployment and its ordinary Viewer rendered the emitted link. The Labs publisher used the same personal sign-in and committed binding to publish two revisions. The disposable Viewer read revision 2 in WebKit and Chromium after the fixed release. The portable guides and Labs profile were recorded.
 
 
 ## Surprises & Discoveries
@@ -52,7 +52,7 @@ A colleague with Viewer access follows the link actually printed by the publishi
 
 ## Outcomes & Retrospective
 
-The [disposable acceptance record](../acceptance/2026-12-04-multi-server-publishing.md) captures the CLI and service builds, roles, browser stages and visible content. On Labs the publisher used their own account for creation and a warm update. The disposable Viewer followed the pinned and current links in Chromium. WebKit reproduced the grant denial on the deployed image. The verified viewer change still needs promotion and a repeat check. [FRIC-25](../friction-log/25-webkit-automation-hit-a-provisional-target-assertion-during-session-coverage.md) is accepted with separate session and viewer scenarios.
+The [disposable acceptance record](../acceptance/2026-12-04-multi-server-publishing.md) captures the CLI and service builds, roles, browser stages and visible content. On Labs the publisher used their own account for creation and a warm update. The disposable Viewer followed the pinned and current links in Chromium. WebKit reproduced the grant denial on the deployed image. Labs promoted the fixed image as `hanmoto-00007`. Both browser engines then rendered revision 2 and its stylesheet from the current URL. Viewer and member permissions were removed from the disposable account after verification. [FRIC-25](../friction-log/25-webkit-automation-hit-a-provisional-target-assertion-during-session-coverage.md) is accepted with separate session and viewer scenarios.
 
 
 

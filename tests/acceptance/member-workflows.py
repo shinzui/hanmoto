@@ -98,6 +98,12 @@ servers:
     assert result["viewerUrl"] == result["currentViewerUrl"] + "/revisions/" + result["revision"]
     detail = request(services.server_port, "GET", "/v1/publications/" + result["publication"], token=owner.token)
     assert detail["summary"]["owner"] == owner.subject
+    request(services.server_port, "PUT", "/v1/publications/" + result["publication"] + "/roles",
+            token=owner.token, headers={"Idempotency-Key": "native-reader-fixture"},
+            data={"principal": frontend.persons["Reader"].subject, "role": "Viewer", "present": True})
+    view = subprocess.run(["node", environment["HANMOTO_FIXTURE_LAUNCHER"], "--viewer", result["viewerUrl"]],
+                          capture_output=True, timeout=30)
+    assert view.returncode == 0, "ordinary Viewer could not render the link emitted by the native publisher"
     other = invoke("Alternate", profile="other")
     assert other.returncode == 0 and alternate.subject in other.stderr, other.stderr
     with ThreadPoolExecutor(max_workers=2) as workers:

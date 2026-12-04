@@ -35,9 +35,7 @@ An enrolled engineer selects a Hanmoto server, publishes with the account they s
 ## Progress
 
 - [x] M1. 2026-12-04. A disposable public Shomei client completed a Chromium authorization-code handoff and published revision 1 as the fixture creator. The management API reported the creator as Owner. The fixture denied a member without creation rights and caught an occupied callback port before mutation.
-- [ ] M2. macOS and Linux desktops reuse, rotate and clear sessions independently for two configured servers.
-
-The disposable macOS Keychain journey passed warm reuse, concurrent refresh through two aliases, interrupted rotation recovery, account mismatch and logout isolation. Linux Secret Service packaging and runtime verification remain open.
+- [x] M2. 2026-12-04. The packaged macOS binary passed Keychain reuse, concurrent refresh through two aliases, interrupted rotation recovery, account mismatch and logout isolation. The x86-64 package passed storage, rotation and logout against a real GNOME Keyring Secret Service with a fixture OAuth issuer in a Linux container.
 
 
 ## Surprises & Discoveries
@@ -51,6 +49,8 @@ The disposable macOS Keychain journey passed warm reuse, concurrent refresh thro
 
 
 ## Outcomes & Retrospective
+
+The packaged CLI published via public-client sign-in on the disposable deployment and the ordinary Viewer rendered its returned link. In Labs the publisher's own browser session created revision 1 and its Keychain-backed warm session published revision 2. The native flow stores only the rotating refresh credential under the verified target and account. [Acceptance](../acceptance/2026-12-04-multi-server-publishing.md)
 
 
 
