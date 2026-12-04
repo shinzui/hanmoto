@@ -16,5 +16,20 @@ in  AgentPlans.AgentPlansCatalog::{
           "docs/plans/22-list-share-links-across-publications-for-creators-and-administrators.md"
       , planned
           "docs/plans/23-control-publication-analytics-and-identify-publications-and-revisions-in-page-views.md"
+      , AgentPlans.ExposedPlan::{
+        , kind = AgentPlans.PlanKind.ExecPlan
+        , file = "docs/plans/24-publish-html-to-labs-with-an-engineer-s-own-account.md"
+        , status = AgentPlans.PlanStatus.Cancelled
+        , summary = Some "Superseded by MasterPlan 5."
+        }
+      , AgentPlans.ExposedPlan::{
+        , kind = AgentPlans.PlanKind.MasterPlan
+        , file = "docs/masterplans/5-publish-to-multiple-hanmoto-servers-with-personal-sign-in.md"
+        , status = AgentPlans.PlanStatus.NotStarted
+        }
+      , planned "docs/plans/25-configure-named-hanmoto-servers-with-settei.md"
+      , planned "docs/plans/26-sign-in-to-a-selected-hanmoto-server-from-the-cli.md"
+      , planned "docs/plans/27-track-repository-publications-across-hanmoto-servers.md"
+      , planned "docs/plans/28-verify-published-links-with-ordinary-readers-across-deployments.md"
       ]
     }
