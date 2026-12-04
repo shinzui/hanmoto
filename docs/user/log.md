@@ -1,6 +1,9 @@
 # Bundle Update Log
 
 ## 2026-12-04
+
+* **Documentation**: Explain personal sign-in, native client registration, remembered publications, viewer links and direct automation.
+
 * **Documentation**: Document personal named servers, selection precedence and explicit token files.
 
 ## 2026-12-02

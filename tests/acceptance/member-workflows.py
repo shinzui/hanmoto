@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Run the Labs browser journeys against disposable Shomei and En."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import json
 import os
+import pty
 from pathlib import Path
 import re
+import socket
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -15,6 +18,112 @@ from member_stack import MemberFrontend
 from standalone_stack import ROOT, boot, en_object, en_tuple, origin, port, request, run, start_stack, stop
 
 POLICY = en_object("publication_policy", "hanmoto")
+
+
+def native_acceptance(stack, frontend, services, replica, directory, source, owner):
+    alternate = services.add_person("alternate@members.example.test")
+    frontend.persons["Alternate"] = alternate
+    services.seed(en_tuple(POLICY, "member", "person", alternate.subject),
+                  en_tuple(POLICY, "creator", "person", alternate.subject))
+    callback_port = port()
+    callback = f"http://127.0.0.1:{callback_port}/callback"
+    client = frontend.register_native(services.admin, callback)
+    config = directory / "native.yaml"
+    config.write_text(f"""server: personal
+servers:
+  - name: personal
+    endpoint: {origin(services.server_port)}
+    issuer: {frontend.issuer}
+    client-id: {client}
+    redirect-uri: {callback}
+  - name: alias
+    endpoint: {origin(services.server_port)}/
+    issuer: {frontend.issuer}
+    client-id: {client}
+    redirect-uri: {callback}
+  - name: other
+    endpoint: {origin(replica)}
+    issuer: {frontend.issuer}
+    client-id: {client}
+    redirect-uri: {callback}
+""")
+    launchers = directory / "launchers"
+    launchers.mkdir()
+    for name in ("open", "xdg-open"):
+        launcher = launchers / name
+        launcher.write_text('#!/bin/sh\nexec node "$HANMOTO_FIXTURE_LAUNCHER" "$1" >/dev/null 2>&1\n')
+        launcher.chmod(0o700)
+    environment = {key: value for key, value in os.environ.items() if key not in
+                   ("HANMOTO_SERVER", "HANMOTO_ENDPOINT", "HANMOTO_TOKEN", "HANMOTO_TOKEN_FILE")}
+    environment.update(
+        PATH=f"{launchers}:{os.environ['PATH']}",
+        XDG_CONFIG_HOME=str(directory),
+        XDG_DATA_HOME=str(directory),
+        SYSTEM_CERTIFICATE_PATH=str(frontend.certificate),
+        SSL_CERT_FILE=str(frontend.certificate),
+        HANMOTO_FIXTURE_LAUNCHER=str(ROOT / "tests/acceptance/member-native.mjs"),
+    )
+    if sys.platform == "darwin":
+        keychain = directory / "fixture.keychain"
+        run(["security", "create-keychain", "-p", "disposable-fixture", str(keychain)])
+        stack.callback(run, ["security", "delete-keychain", str(keychain)])
+        environment["HANMOTO_KEYCHAIN"] = str(keychain)
+
+    def invoke(person, interactive=True, profile="personal", arguments=None):
+        master, slave = pty.openpty() if interactive else (None, None)
+        try:
+            command = [os.environ["HANMOTO_CLI"], "--config", str(config), "--server", profile,
+                       *(arguments or ["publish", str(source)])]
+            return subprocess.run(command, stdin=slave if interactive else subprocess.DEVNULL, capture_output=True,
+                                  text=True, env=environment | {"HANMOTO_FIXTURE_PERSON": person}, timeout=45)
+        finally:
+            if interactive:
+                os.close(slave)
+                os.close(master)
+
+    noninteractive = invoke("Owner", False)
+    assert noninteractive.returncode and "interactive terminal" in noninteractive.stderr and not noninteractive.stdout
+
+    with socket.socket() as occupied:
+        occupied.bind(("127.0.0.1", callback_port))
+        occupied.listen()
+        blocked = invoke("Owner")
+        assert blocked.returncode and "port is already in use" in blocked.stderr and not blocked.stdout
+
+    success = invoke("Owner")
+    assert success.returncode == 0, success.stderr
+    result = json.loads(success.stdout)
+    assert result["sequence"] == 1 and owner.subject in success.stderr
+    assert result["currentViewerUrl"] == frontend.viewer + "/publications/" + result["publication"]
+    assert result["viewerUrl"] == result["currentViewerUrl"] + "/revisions/" + result["revision"]
+    detail = request(services.server_port, "GET", "/v1/publications/" + result["publication"], token=owner.token)
+    assert detail["summary"]["owner"] == owner.subject
+    other = invoke("Alternate", profile="other")
+    assert other.returncode == 0 and alternate.subject in other.stderr, other.stderr
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        warm = list(workers.map(lambda profile: invoke("Reader", False, profile), ("personal", "alias")))
+    assert all(item.returncode == 0 and owner.subject in item.stderr for item in warm)
+    assert frontend.refresh_count == 2, "two processes must rotate in order under the same target"
+    frontend.token_outage = True
+    try:
+        interrupted = invoke("Owner", False)
+        assert interrupted.returncode and not interrupted.stdout
+    finally:
+        frontend.token_outage = False
+    ambiguous = invoke("Owner", False)
+    assert ambiguous.returncode and "interactive terminal" in ambiguous.stderr
+    switched = invoke("Reader")
+    assert switched.returncode and "original account" in switched.stderr
+    assert invoke("Owner").returncode == 0
+
+    removed = invoke("Owner", False, arguments=["auth", "logout"])
+    assert removed.returncode == 0 and not removed.stdout
+    signed_out = invoke("Owner", False)
+    assert signed_out.returncode and "interactive terminal" in signed_out.stderr
+    unaffected = invoke("Reader", False, profile="other")
+    assert unaffected.returncode == 0 and alternate.subject in unaffected.stderr, unaffected.stderr
+    denied = invoke("Reader")
+    assert denied.returncode and not denied.stdout and "permission_denied" in denied.stderr, denied.stderr
 
 
 def exercise(stack, directory, journey):
@@ -50,6 +159,10 @@ def exercise(stack, directory, journey):
         <p>First member revision</p>
         <button onclick="parent.postMessage({type:'hanmoto.grant.expired.v1'}, '*')">Signal grant expiry</button>
     """)
+
+    if journey == "native":
+        native_acceptance(stack, frontend, services, replica, directory, source, owner)
+        return
 
     def publish(*arguments):
         return json.loads(run(
@@ -126,6 +239,7 @@ def exercise(stack, directory, journey):
         other = {"publication": None}
     else:
         other = {"publication": None}
+    engine = os.environ.get("HANMOTO_BROWSER_ENGINE", "chromium")
     result = subprocess.run(
         ["node", str(ROOT / "tests/acceptance/member-browser.mjs")],
         input=json.dumps({
@@ -133,10 +247,14 @@ def exercise(stack, directory, journey):
             "issuer": frontend.issuer,
             "guest": frontend.guest,
             "fingerprint": frontend.fingerprint,
+            "engine": engine,
+            "proxy": frontend.browser_proxy(stack) if engine == "webkit" else None,
             "subject": frontend.persons["Reader"].subject,
             "journey": journey,
             "publication": first["publication"],
             "pinned": first["revision"],
+            "current": second["revision"],
+            "pinnedUrl": first["viewerUrl"],
             "otherPublication": other["publication"],
             "directory": str(directory),
         }),
@@ -146,10 +264,12 @@ def exercise(stack, directory, journey):
         staged = re.sub(r"(/auth/callback|/oauth/authorize|/fixture/sign-in)\?[^\s\"']+", r"\1?[redacted]", result.stderr)
         staged = re.sub(r"/(?:~g|s)/[^/\s\"']+", "/[secret]", staged)
         raise AssertionError(staged.strip())
+    if result.stdout:
+        print(result.stdout.strip())
     assert not frontend.observed_cookies, "the browser sent its Hanmoto cookie to another host"
-    if journey != "upgrade":
+    if journey != "upgrade" and engine == "chromium":
         assert frontend.replica_requests == {server_port, replica}, "both replicas must serve session credentials"
-    if journey == "viewer":
+    if journey == "viewer" and engine == "chromium":
         assert frontend.refresh_count == 1, "concurrent requests must rotate the provider token once"
     if journey == "publish":
         assert frontend.refresh_count >= 1, "publishing must recover a provider session"

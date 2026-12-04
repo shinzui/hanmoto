@@ -11,6 +11,12 @@ provenance:
     model: "gpt-6.2-astra"
     harness: "codex-cli"
     at: 2026-12-04T21:15:18Z
+  revisions:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-12-04T21:40:22Z
+      mode: "implement"
+      note: "Reproduce the WebKit viewer origin behavior and preserve the exact Origin check"
 ---
 
 # Verify published links with ordinary readers across deployments
@@ -28,11 +34,13 @@ A colleague with Viewer access follows the link actually printed by the publishi
 
 ## Progress
 
-- [ ] M1. A disposable deployment serves the authored content to an ordinary reader using the canonical link and continues to deny an unrelated member.
+- [x] M1. 2026-12-04. Chromium and WebKit followed the CLI-emitted pinned link in the disposable deployment and rendered the authored marker and stylesheet as Viewer. The current link rendered the second revision. Both made successful publication, revision and grant requests, and an unrelated member saw neither title nor content.
 - [ ] M2. The packaged CLI, portable setup guide, repository update and reader journey pass together, with live Labs evidence.
 
 
 ## Surprises & Discoveries
+
+2026-12-04. Against a local document served with `Referrer-Policy: no-referrer`, WebKit 27.2 sent `Origin: null` for the viewer's same-origin request mode. Chromium 159.0.8154.6 included the origin. Both included it in CORS mode and omitted Referer. The view-grant POST now uses CORS mode with a locally addressed path, redirect rejection and the shell's self-only connection policy. The server still compares the exact Origin. [Fetch Standard](https://fetch.spec.whatwg.org/#append-a-request-origin-header)
 
 
 
@@ -43,6 +51,8 @@ A colleague with Viewer access follows the link actually printed by the publishi
 
 
 ## Outcomes & Retrospective
+
+The [disposable acceptance record](../acceptance/2026-12-04-multi-server-publishing.md) captures the CLI and service builds, roles, browser stages and visible content. The live Labs pilot remains open.
 
 
 

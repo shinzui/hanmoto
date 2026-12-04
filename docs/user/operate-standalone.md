@@ -187,6 +187,19 @@ members in En. Load the updated standalone En schema before deploying a Hanmoto
 build that writes policy links. On startup the standalone service fills in
 missing links for existing publications.
 
+## Set up personal CLI publishing
+
+Register a dedicated public OAuth client on the deployment's Shomei issuer using its documented administration procedure. Choose a fixed loopback callback with an explicit port and path. The registered URI must match the distributed profile exactly.
+
+```bash
+shomei-admin oauth-clients create --display-name "Hanmoto CLI" --type public \
+  --redirect-uri http://127.0.0.1:18765/callback --scope openid
+```
+
+Give users the management endpoint, Shomei issuer, returned public client ID and registered callback. Keep the viewer's confidential client credentials on the service. Provision team members on `publication_policy:hanmoto`, grant `creator` to publishers who need to start publications, and grant `Viewer` on each publication to its readers. Confirm that the configured viewer base is reachable in an ordinary browser. The viewer origin can differ from the management endpoint. [Shomei interactive sessions](mori://shinzui/shomei/okf/adrs/concepts/ADR-1) · [Engineer publishing guide](publish-and-revise.md)
+
+Ask a publisher to send the pinned URL printed under `viewerUrl` to an authorized reader. Verify the authored content and its assets in that reader's browser. The browser upload form is at `/manage/new` under the viewer base.
+
 ## Verify
 
 Run each role's `--check-config` with its intended environment, then confirm the API's readiness after migration. Verify a publish, a viewer load, and a guest redemption through the deployed routes.

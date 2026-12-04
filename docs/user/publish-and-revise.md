@@ -13,29 +13,41 @@ generated:
 
 ## Choose a server
 
-Save your profiles in `${XDG_CONFIG_HOME:-$HOME/.config}/hanmoto/config.yaml`. An endpoint-only profile supports an explicitly supplied token file.
+Install the `hanmoto` package or run it from this checkout with Nix.
+
+```bash
+nix profile install .#hanmoto
+nix run .#hanmoto -- --server staging publish report.html
+```
+
+Save the public settings from your operator in `${XDG_CONFIG_HOME:-$HOME/.config}/hanmoto/config.yaml`. Endpoints and issuer URLs use HTTPS outside loopback. A profile for browser sign-in includes the public client ID and its exact registered loopback callback.
 
 ```yaml
 server: staging
 servers:
   - name: staging
     endpoint: https://hanmoto.staging.example.org
+    issuer: https://identity.staging.example.org
+    client-id: staging-cli
+    redirect-uri: http://127.0.0.1:18765/callback
   - name: production
     endpoint: https://docs.example.org
 ```
 
 Put global options before the command. Run `hanmoto --check-config` to validate your profiles or `hanmoto --explain-config` to see which settings won. Each `--config PATH` loads a YAML file after the personal file. A file that supplies `servers` replaces the entire list. `HANMOTO_SERVER` overrides the file selection, and the last `--server NAME` or `--set server=NAME` wins on the command line.
 
+The first interactive command for a browser-enabled profile opens your system browser. Sign in with a deployment member account. Ask the operator for creator access if you need to start a publication. Later commands renew the login using macOS Keychain or Linux Secret Service. On Linux, have an unlocked Secret Service session and a desktop browser. When installing outside Nix, make `secret-tool` and `xdg-open` available on your path.
+
+Run `hanmoto --server staging auth logout` to clear that profile's saved login. Sign in again to switch accounts.
+
+An endpoint-only profile uses an explicit token file. Clear ambient `HANMOTO_ENDPOINT`, `HANMOTO_TOKEN`, and `HANMOTO_TOKEN_FILE` for named invocations. Direct automation can keep using `--endpoint` or the legacy environment settings with a personal default.
+
 ```bash
-hanmoto --server staging --token-file ~/.config/hanmoto/staging.token publish ./report
 hanmoto --server production --token-file ~/.config/hanmoto/production.token publish ./report
+hanmoto --endpoint https://ci.docs.example.org --token-file /run/credentials/hanmoto publish ./report
 ```
 
-An explicit named selection requires any bearer token file to be supplied on the command line. Clear ambient `HANMOTO_ENDPOINT`, `HANMOTO_TOKEN`, and `HANMOTO_TOKEN_FILE` for named invocations. Direct automation can continue to use `--endpoint` or the legacy environment settings even with a personal default.
-
 ## Publish a review bundle
-
-Use a configured Hanmoto deployment and a Shomei access token for an account with publishing rights. Set `HANMOTO_ENDPOINT` to the management endpoint and `HANMOTO_TOKEN_FILE` to a protected file containing the token. `HANMOTO_TOKEN` and the CLI's `--token-file` option are also supported.
 
 Publish a finished HTML file or a directory with `index.html`. Put CSS, JavaScript, images, and fonts in the directory and reference them by relative paths. Bundle dependencies that would otherwise load from an external CDN.
 
@@ -46,7 +58,22 @@ revision=$(jq -r .revision <<<"$result")
 jq -r .viewerUrl <<<"$result"
 ```
 
-Send the `viewerUrl` to authorized reviewers. It opens the specific revision. In the standalone viewer, each reviewer enters their own Shomei access token. Keep the publication ID for future updates.
+The selected server returns `viewerUrl` for the pinned revision and the CLI reports `currentViewerUrl` for the current revision. Grant a member Viewer access through the publication's access controls before sharing the link. A browser-enabled viewer opens the authored HTML after that member signs in. A bearer-only viewer asks them for their own access token. For browser uploads, open `/manage/new` at your deployment's viewer origin.
+
+## Remember publications in Git
+
+On the first interactive publish, accept the prompt to remember the input on the selected deployment. Commit `hanmoto.publications.json`, then a colleague can publish the next revision from a fresh checkout using their own account and local alias for that deployment. The same input can have another binding on a second deployment after you confirm it.
+
+```bash
+hanmoto --server staging publish report.html
+git add hanmoto.publications.json
+git commit -m 'docs: track report publication'
+hanmoto --server production publish report.html
+```
+
+To adopt an existing publication, run `hanmoto --server staging publish report.html --publication PUB` and confirm the displayed publication, endpoint and current revision. Inside a worktree you can run from a subdirectory. Outside a worktree every invocation publishes one-off unless you supply an existing publication ID.
+
+Keep the original input, account and options when retrying an interrupted tracked publish. The CLI saves the operation privately and uses the original publication and revision precondition. If a competing publish changed current, inspect history on that same server and use `--expected-current` with the revision you reviewed.
 
 ## Review and promote the next revision
 

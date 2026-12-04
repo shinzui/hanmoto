@@ -26,7 +26,10 @@ Dispatch only allowlisted methods and paths at `/app/api/v1` on the configured v
 host. For mutations, including issuing a view grant, require its exact browser
 Origin. Remove browser-supplied authorization and delegation headers before
 reusing the native handlers with the held access token. The native handlers check
-Shomei and En. Guest redemption and authored content run on separate hosts.
+Shomei and En. Use Fetch's CORS mode for the locally addressed viewer API so
+WebKit sends the viewer Origin on POST under the shell's no-referrer policy.
+The same-origin connection policy and redirect rejection keep these requests
+on the viewer host. Guest redemption and authored content run on separate hosts.
 
 ## Consequences
 

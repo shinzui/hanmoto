@@ -4,8 +4,10 @@ import {join} from "node:path";
 import {pathToFileURL} from "node:url";
 
 const input = JSON.parse(readFileSync(0, "utf8"));
-const {chromium} = await import(pathToFileURL(process.env.HANMOTO_PLAYWRIGHT_MODULE).href);
-const browser = await chromium.launch({
+const {chromium, webkit} = await import(pathToFileURL(process.env.HANMOTO_PLAYWRIGHT_MODULE).href);
+const browser = input.engine === "webkit"
+  ? await webkit.launch({proxy: {server: input.proxy}})
+  : await chromium.launch({
   args: [
     "--host-resolver-rules=MAP *.test 127.0.0.1",
     "--no-proxy-server",
@@ -16,7 +18,7 @@ const sessionPath = "/app/api/v1/session";
 const cookieName = "__Host-hanmoto";
 
 async function newPage() {
-  const context = await browser.newContext();
+  const context = await browser.newContext({ignoreHTTPSErrors: input.engine === "webkit"});
   const page = await context.newPage();
   page.setDefaultTimeout(7_000);
   return page;
@@ -102,11 +104,31 @@ async function openThroughViewer(page, path, role) {
 }
 
 async function viewerAcceptance() {
-  const latest = "/publications/" + input.publication;
-  const pinned = latest + "/revisions/" + input.pinned;
+  const emitted = new URL(input.pinnedUrl);
+  assert.equal(emitted.origin, input.viewer);
+  const pinned = emitted.pathname;
+  const latest = pinned.slice(0, pinned.lastIndexOf("/revisions/"));
   const reader = await newPage();
   const frame = reader.frameLocator("iframe");
-  await openThroughViewer(reader, pinned, "Reader");
+  const stage = (page, suffix) => page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.origin === input.viewer && url.pathname === "/app/api/v1" + suffix;
+  }).then(async response => ({
+    status: response.status(),
+    code: response.ok() ? undefined : (await response.json().catch(() => ({}))).code,
+    origin: await response.request().headerValue("origin"),
+    hasReferrer: Boolean(await response.request().headerValue("referer")),
+  }));
+  const [publication, revision, grant] = await Promise.all([
+    stage(reader, latest),
+    stage(reader, pinned),
+    stage(reader, pinned + "/view-grant"),
+    openThroughViewer(reader, pinned, "Reader"),
+  ]);
+  assert.deepEqual([publication.status, revision.status, grant.status], [200, 200, 200],
+    JSON.stringify({publication, revision, grant}));
+  assert.equal(grant.origin, input.viewer);
+  assert.equal(grant.hasReferrer, false);
   const first = frame.getByText("First member revision");
   await first.waitFor();
   assert.equal(await first.evaluate(element => getComputedStyle(element).color), "rgb(8, 60, 120)");
@@ -124,9 +146,23 @@ async function viewerAcceptance() {
   await reader.getByRole("button", {name: "Refresh access"}).click();
   await first.waitFor();
   assert.equal(grants, 1);
-  await reader.goto(input.viewer + latest);
+  const [latestPublication, current, currentGrant] = await Promise.all([
+    stage(reader, latest),
+    stage(reader, latest + "/current"),
+    stage(reader, latest + "/revisions/" + input.current + "/view-grant"),
+    reader.goto(input.viewer + latest),
+  ]);
+  assert.deepEqual([latestPublication.status, current.status, currentGrant.status], [200, 200, 200],
+    JSON.stringify({latestPublication, current, currentGrant}));
+  assert.equal(currentGrant.origin, input.viewer);
+  assert.equal(currentGrant.hasReferrer, false);
   await frame.getByText("Second member revision").waitFor();
   assert.equal(new URL(reader.url()).pathname, latest);
+  console.log(JSON.stringify({
+    browser: browser.browserType().name(), version: browser.version(), viewer: input.viewer,
+    pinned: [publication.status, revision.status, grant.status],
+    current: [latestPublication.status, current.status, currentGrant.status],
+  }));
 
   // Keep only the issuer session and reopen a stable link.
   assert.equal(await status(reader, "/auth/logout", {method: "POST"}), 204);
@@ -385,7 +421,7 @@ try {
     await reader.getByRole("link", {name: "Latest revision", exact: true}).click();
     await reader.frameLocator("iframe").getByText("Published after the migration").waitFor();
   } else {
-    await sessionAcceptance();
+    if (input.engine !== "webkit") await sessionAcceptance();
     await viewerAcceptance();
   }
 } catch (error) {

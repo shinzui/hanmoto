@@ -40,7 +40,9 @@ async function read(path, method, signal) {
       Accept: "application/json, application/problem+json",
       ...(member ? {} : {Authorization: "Bearer " + token}),
     },
-    mode: "same-origin",
+    // A no-referrer document can otherwise send Origin: null on WebKit POSTs.
+    // The URL is a local path and the viewer CSP restricts connections to self.
+    mode: "cors",
     credentials: member ? "same-origin" : "omit",
     redirect: "error",
     cache: "no-store",

@@ -3,6 +3,7 @@
   perSystem = { config, lib, pkgs, system, ... }:
     let
       executables = package: lib.getBin (pkgs.haskell.lib.enableSeparateBinOutput package);
+      cli = executables config.haskellProject.applicationScope.hanmoto-client;
       unkaiPackage = name: sha256: [{
         always = true;
         patch = { hself, haskellLib, ... }:
@@ -87,7 +88,19 @@
         withHls = false;
       };
       packages = {
-        hanmoto = executables config.haskellProject.applicationScope.hanmoto-client;
+        hanmoto =
+          if pkgs.stdenv.hostPlatform.isLinux
+          then
+            pkgs.symlinkJoin
+              {
+                name = "hanmoto-cli";
+                paths = [ cli ];
+                nativeBuildInputs = [ pkgs.makeWrapper ];
+                postBuild = ''
+                  wrapProgram "$out/bin/hanmoto" --suffix PATH : ${lib.makeBinPath [ pkgs.libsecret pkgs.xdg-utils ]}
+                '';
+              }
+          else cli;
         hanmoto-server = executables config.haskellProject.applicationScope.hanmoto-server;
         hanmoto-gateway = executables config.haskellProject.applicationScope.hanmoto-server;
         hanmoto-migrate = executables config.haskellProject.applicationScope.hanmoto-migrations;

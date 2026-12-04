@@ -9,6 +9,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import itertools
 import json
 import secrets
+import select
+import socket
+from socketserver import StreamRequestHandler, ThreadingTCPServer
 import ssl
 from threading import Thread
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -66,6 +69,45 @@ class MemberFrontend:
         stack.callback(server.server_close)
         stack.callback(server.shutdown)
 
+    def browser_proxy(self, stack):
+        """Resolve only this fixture's TLS hosts for browser engines without a DNS override."""
+        port = self.port
+
+        class Connect(StreamRequestHandler):
+            def handle(self):
+                request = self.rfile.readline(4096).split()
+                if len(request) != 3 or request[0] != b"CONNECT":
+                    return
+                host, separator, requested_port = request[1].rpartition(b":")
+                allowed = host in (b"localhost", b"app.hanmoto.test", b"guest.hanmoto.test") or host.endswith(b".publication-content.test")
+                if not (allowed and separator and requested_port == str(port).encode()):
+                    self.wfile.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+                    return
+                while self.rfile.readline(4096) not in (b"\r\n", b""):
+                    pass
+                with socket.create_connection(("127.0.0.1", port), timeout=15) as target:
+                    self.wfile.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                    streams = {self.connection: target, target: self.connection}
+                    while ready := select.select(list(streams), [], [], 20)[0]:
+                        for source in ready:
+                            chunk = source.recv(65536)
+                            if not chunk:
+                                return
+                            streams[source].sendall(chunk)
+
+        class Proxy(ThreadingTCPServer):
+            daemon_threads = True
+
+            def handle_error(self, *_):
+                pass
+
+        server = Proxy(("127.0.0.1", 0), Connect)
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        stack.callback(server.server_close)
+        stack.callback(server.shutdown)
+        return f"http://127.0.0.1:{server.server_address[1]}"
+
     def configure(self, admin, shomei, app, gateway):
         self.shomei, self.app, self.gateway = shomei, app, gateway
         self.replicas = itertools.repeat(app)
@@ -84,6 +126,14 @@ class MemberFrontend:
             "SSL_CERT_FILE": str(self.certificate),
             "SYSTEM_CERTIFICATE_PATH": str(self.certificate),
         }
+
+    def register_native(self, admin, callback):
+        output = admin(
+            "oauth-clients", "create", "--display-name", "Hanmoto fixture CLI", "--type", "public",
+            "--redirect-uri", callback, "--scope", "openid",
+        ).decode()
+        entries = dict(line.split(":", 1) for line in output.splitlines() if ":" in line)
+        return entries["client_id"].strip()
 
     def use_replica(self, listener):
         self.replicas = itertools.cycle([self.app, listener])

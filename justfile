@@ -134,6 +134,16 @@ share-test:
     export HANMOTO_CLI="$(cabal list-bin exe:hanmoto)"
     python3 -B tests/acceptance/standalone-management.py --shares
 
+repository-publish-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cabal build exe:hanmoto-server exe:hanmoto-gateway exe:hanmoto-migrate exe:hanmoto
+    export HANMOTO_SERVER="$(cabal list-bin exe:hanmoto-server)"
+    export HANMOTO_GATEWAY="$(cabal list-bin exe:hanmoto-gateway)"
+    export HANMOTO_MIGRATE="$(cabal list-bin exe:hanmoto-migrate)"
+    export HANMOTO_CLI="$(cabal list-bin exe:hanmoto)"
+    python3 -B tests/acceptance/repository-publish.py
+
 # Run the person and administrator Hurl journeys plus the Chromium CORS check.
 interface-test:
     #!/usr/bin/env bash
@@ -151,6 +161,9 @@ interface-test:
 # Exercise browser sessions and publication links with real providers over HTTPS.
 member-viewer-test:
     just member-browser-test viewer
+
+member-native-test:
+    just member-browser-test native
 
 member-publish-test:
     just member-browser-test publish
@@ -171,7 +184,11 @@ member-browser-test journey:
     export HANMOTO_MIGRATE="$(cabal list-bin exe:hanmoto-migrate)"
     export HANMOTO_CLI="$(cabal list-bin exe:hanmoto)"
     npm install --prefix .dev/hanmoto-browser --no-save --package-lock=false playwright@1.65.1
-    .dev/hanmoto-browser/node_modules/.bin/playwright install --only-shell chromium
+    if [[ "${HANMOTO_BROWSER_ENGINE:-chromium}" == webkit ]]; then
+      .dev/hanmoto-browser/node_modules/.bin/playwright install webkit
+    else
+      .dev/hanmoto-browser/node_modules/.bin/playwright install --only-shell chromium
+    fi
     export HANMOTO_PLAYWRIGHT_MODULE="$PWD/.dev/hanmoto-browser/node_modules/playwright/index.mjs"
     python3 -B tests/acceptance/member-workflows.py {{journey}}
 

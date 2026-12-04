@@ -11,6 +11,12 @@ provenance:
     model: "gpt-6.2-astra"
     harness: "codex-cli"
     at: 2026-12-04T21:15:18Z
+  revisions:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-12-04T21:52:05Z
+      mode: "implement"
+      note: "Implement Git worktree publication bindings and persistent publish intents"
 ---
 
 # Track repository publications across Hanmoto servers
@@ -28,8 +34,8 @@ Two engineers can publish successive revisions of a repository document on the s
 
 ## Progress
 
-- [ ] M1. A fresh checkout can adopt or update a committed publication binding and distinguish two servers for the same path.
-- [ ] M2. Lost replies and competing updates recover the right result or report a conflict, including across CLI restarts.
+- [x] M1. 2026-12-04. Two disposable deployments assigned different publication IDs to the same input. A collaborator updated the committed binding from a fresh clone with a different alias. A retargeted alias required an explicit binding.
+- [x] M2. 2026-12-04. The repository journey interrupted create and publish replies across CLI invocations, checked the original account and digest, rejected a stale base and recovered a committed revision after a local mapping failure. Drafts preserved current.
 
 
 ## Surprises & Discoveries
@@ -43,6 +49,8 @@ Two engineers can publish successive revisions of a repository document on the s
 
 
 ## Outcomes & Retrospective
+
+The repository acceptance test uses real Hanmoto, Shomei, En and PostgreSQL for both deployments. Private state under each Git worktree carries the operation keys across runs. The CLI merges the server-acknowledged current revision into the versioned mapping and keeps both state files out of published bundles.
 
 
 

@@ -11,6 +11,12 @@ provenance:
     model: "gpt-6.2-astra"
     harness: "codex-cli"
     at: 2026-12-04T21:15:18Z
+  revisions:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-12-04T21:45:08Z
+      mode: "implement"
+      note: "Wire Shomei's native public client and the verified person session into the CLI"
 ---
 
 # Sign in to a selected Hanmoto server from the CLI
@@ -28,8 +34,10 @@ An enrolled engineer selects a Hanmoto server, publishes with the account they s
 
 ## Progress
 
-- [ ] M1. A native public client signs in through the system browser and publishes a real document owned by the signed-in person.
+- [x] M1. 2026-12-04. A disposable public Shomei client completed a Chromium authorization-code handoff and published revision 1 as the fixture creator. The management API reported the creator as Owner. The fixture denied a member without creation rights and caught an occupied callback port before mutation.
 - [ ] M2. macOS and Linux desktops reuse, rotate and clear sessions independently for two configured servers.
+
+The disposable macOS Keychain journey passed warm reuse, concurrent refresh through two aliases, interrupted rotation recovery, account mismatch and logout isolation. Linux Secret Service packaging and runtime verification remain open.
 
 
 ## Surprises & Discoveries

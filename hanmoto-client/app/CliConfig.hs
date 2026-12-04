@@ -5,6 +5,7 @@ module CliConfig
     CliOptions (..),
     cliOptions,
     configure,
+    canonicalEndpoint,
     isDiagnostic,
     configExit,
   )
@@ -301,6 +302,9 @@ managementUrl allowBare raw = do
   guard (safePath path && '%' `notElem` host)
   port <- if null (uriPort authority) then Just defaultPort else portNumber authority
   pure (BaseUrl scheme host port path)
+
+canonicalEndpoint :: Text -> Bool
+canonicalEndpoint raw = (Text.pack . showBaseUrl <$> managementUrl False raw) == Just raw
 
 portNumber :: URIAuth -> Maybe Int
 portNumber authority = do
