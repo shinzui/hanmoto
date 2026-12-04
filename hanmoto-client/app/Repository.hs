@@ -196,6 +196,8 @@ finishPending repo pending current = do
       previous = case filter ((== key) . bindingKey) entries of
         [] -> Nothing
         entry : _ -> Just entry
+  unless (validBinding final) $
+    throwIO (userError "Hanmoto returned an invalid current revision for this binding.")
   unless (previous == pending.base || previous == Just final) $
     throwIO (userError "The binding changed locally during publish. Keep the pending operation and reconcile the mapping.")
   when (previous /= Just final) $

@@ -70,7 +70,7 @@ Start 25 and 28 M1 independently. Once 25 is accepted, 26 and 27 can proceed ind
 
 ## Progress
 
-Named selection and repository updates passed on two disposable deployments. Chromium and WebKit rendered the CLI-emitted member link. The native sign-in journey passed on macOS and Linux packaging verification is underway. The local reader and publishing checks precede the Labs pilot.
+Named selection and repository updates passed on two disposable deployments. Chromium and WebKit rendered the CLI-emitted member link. The native sign-in journey passed on macOS and Linux packaging verification is underway. On Labs the designated publisher created and updated a tracked publication. The disposable Viewer read both revisions in Chromium, and WebKit reproduced the live grant failure on the prior image. The fixed viewer image is being prepared for promotion.
 
 
 ## Surprises & Discoveries

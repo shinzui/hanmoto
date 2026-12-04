@@ -52,7 +52,7 @@ A colleague with Viewer access follows the link actually printed by the publishi
 
 ## Outcomes & Retrospective
 
-The [disposable acceptance record](../acceptance/2026-12-04-multi-server-publishing.md) captures the CLI and service builds, roles, browser stages and visible content. The live Labs pilot remains open.
+The [disposable acceptance record](../acceptance/2026-12-04-multi-server-publishing.md) captures the CLI and service builds, roles, browser stages and visible content. On Labs the publisher used their own account for creation and a warm update. The disposable Viewer followed the pinned and current links in Chromium. WebKit reproduced the grant denial on the deployed image. The verified viewer change still needs promotion and a repeat check. [FRIC-25](../friction-log/25-webkit-automation-hit-a-provisional-target-assertion-during-session-coverage.md) is accepted with separate session and viewer scenarios.
 
 
 

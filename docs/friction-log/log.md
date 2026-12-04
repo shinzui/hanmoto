@@ -2,6 +2,12 @@
 
 ## 2026-12-04
 
+* **Update**: FRIC-25 accepted: Keep both engine checks with a fixture boundary at their common viewer scenario.
+
+
+* **Addition**: FRIC-25 records detour tooling friction with https://github.com/microsoft/playwright: WebKit automation hit a provisional target assertion during session coverage
+
+
 * **Update**: FRIC-24 accepted: Keep a local regression until Settei can render validated external candidates through the public setting renderer.
 
 * **Addition**: FRIC-24 records detour interface friction with mori://shinzui/settei/packages/settei: Settei reports rejected public profile objects verbatim

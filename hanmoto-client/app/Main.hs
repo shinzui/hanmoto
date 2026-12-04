@@ -299,6 +299,8 @@ publishFromRepository connection repo options = do
                 notify ("Current changed on " <> endpoint <> ". Review revisions and deliberately pass --expected-current to retry.")
                 throwError failure
               _ -> throwError failure
+        unless (result.publication == item.publication) $
+          failLocal "Hanmoto returned a different publication for the saved operation."
         liftIO (Repo.finishPending repo item result.current)
         notify ("Commit " <> Text.pack (repo.root <> "/hanmoto.publications.json") <> " to share this binding.")
         pure result
