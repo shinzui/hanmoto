@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-12-05
+* **Documentation**: Document the Labs viewer rollout checks and clarify the CLI link fields.
+
 ## 2026-12-04
 
 * **Documentation**: Explain personal sign-in, native client registration, remembered publications, viewer links and direct automation.

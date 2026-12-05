@@ -4,7 +4,7 @@ title: "Deploy Hanmoto on Nagare"
 description: "Provision the bucket, key set and database, publish the image, and deploy the API, content gateway and migration hook on a Nagare cloud context."
 docId: DOC-6
 tags: ["operations", "deployment", "nagare"]
-timestamp: 2026-12-02T01:55:49Z
+timestamp: 2026-12-05T00:42:40Z
 generated:
   by: claude-code/claude-fable-5-2
   at: "2026-11-26T14:50:00Z"
@@ -150,4 +150,14 @@ The API sets `HANMOTO_STORAGE_BACKEND=platform` to select the bound bucket. It s
 
 `just deployment-render-test` renders the application without a context and validates both executables against the rendered settings. Set `NAGARECTL` when `nagarectl` is not on `PATH`.
 
-These steps deployed Hanmoto on the labs intranet on 2026-11-26. See [the deployment evidence](../acceptance/2026-11-26-labs-intranet-deployment.md). Run `tests/acceptance/deployed.py` with `HANMOTO_ENDPOINT`, `HANMOTO_TOKEN` and `HANMOTO_CLI` to publish, view and probe the signed upload through public routes. [Deployment plan](../plans/7-deploy-hanmoto-and-prove-the-publication-use-cases.md)
+Run `tests/acceptance/deployed.py` with `HANMOTO_ENDPOINT`, `HANMOTO_TOKEN` and `HANMOTO_CLI` to publish, view and probe the signed upload through public routes. [Initial Labs deployment evidence](../acceptance/2026-11-26-labs-intranet-deployment.md)
+
+For a browser-enabled deployment, confirm the new revision serves all traffic and
+`/health/ready` returns 200. Have a publisher sign in with the [personal CLI](publish-and-revise.md)
+and publish an HTML bundle with a linked stylesheet. Have a separate member with
+Viewer access open the emitted `viewerUrl` in Chromium and Safari or WebKit.
+Confirm the publication, revision and view-grant requests return 200 and the
+authored text and stylesheet render. Publish an update and open
+`currentViewerUrl` to confirm it follows the new revision. Verify that a member
+without a publication role sees neither the title nor the content.
+[Labs rollout and reader verification](../acceptance/2026-12-04-multi-server-publishing.md)

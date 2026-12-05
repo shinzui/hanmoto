@@ -58,7 +58,7 @@ revision=$(jq -r .revision <<<"$result")
 jq -r .viewerUrl <<<"$result"
 ```
 
-The selected server returns `viewerUrl` for the pinned revision and the CLI reports `currentViewerUrl` for the current revision. Grant a member Viewer access through the publication's access controls before sharing the link. A browser-enabled viewer opens the authored HTML after that member signs in. A bearer-only viewer asks them for their own access token. For browser uploads, open `/manage/new` at your deployment's viewer origin.
+The publish result includes `viewerUrl` for the pinned revision. When you publish through a named profile, the CLI also reports `currentViewerUrl`, which follows the publication's current revision. Grant a member Viewer access through the publication's access controls before sharing the link. A browser-enabled viewer opens the authored HTML after that member signs in. A bearer-only viewer asks them for their own access token. For browser uploads, open `/manage/new` at your deployment's viewer origin.
 
 ## Remember publications in Git
 

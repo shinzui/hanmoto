@@ -140,6 +140,10 @@ Hanmoto is a standalone service. People and agents use its API and CLI with Shom
 identity and En decisions. Kikan adds a front door and member viewer, and supplies
 directory-backed principals and agent ownership through Meibo.
 
+Labs serves `hanmoto-00007` from source `ff45433f0cb9`. The rollout verified
+personal CLI publishing and an ordinary Viewer's access to the authored
+document in Chromium and WebKit. [Labs acceptance record](docs/acceptance/2026-12-04-multi-server-publishing.md)
+
 The local service has PostgreSQL-backed revision history, verified filesystem and GCS
 storage adapters, management HTTP and CLI acceptance tests, and a signed content gateway
 and standalone viewer tested in Chromium. The packaged standalone service passed
