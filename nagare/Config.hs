@@ -39,12 +39,20 @@
 --   HANMOTO_NAGARE_KANSOKU_SECRET     dedicated ingest Secret name (with collector origin)
 --   HANMOTO_NAGARE_ANALYTICS_POLICY_SECRET  dedicated policy reader Secret name
 --
+--   The Meibo owner pilot, all together or none:
+--   HANMOTO_NAGARE_MEIBO_URL          Meibo API origin
+--   HANMOTO_NAGARE_MEIBO_CLIENT_ID    Shomei client of Hanmoto's Meibo reader
+--   HANMOTO_NAGARE_MEIBO_ORGANIZATION Meibo organization whose owner reads are trusted
+--   HANMOTO_NAGARE_MEIBO_DATASTORE    Meibo datastore every owner read must come from
+--   HANMOTO_NAGARE_MEIBO_PILOT_AGENTS comma-separated Shomei user IDs of pilot agents
+--
 -- Application credentials are set once per context:
 --
 --   nagarectl secret set hanmoto HANMOTO_SHOMEI_CLIENT_SECRET
 --   nagarectl secret set hanmoto HANMOTO_EN_KEY
 --   nagarectl secret set hanmoto HANMOTO_BROWSER_CLIENT_SECRET
 --   nagarectl secret set hanmoto HANMOTO_BROWSER_SESSION_KEY
+--   nagarectl secret set hanmoto HANMOTO_MEIBO_CLIENT_SECRET   (Meibo owner pilot only)
 --
 -- Review it with:
 --   nagarectl app deploy --file nagare/Config.hs --tag TAG --image-resource RESOURCE \
@@ -112,8 +120,20 @@ data Settings = Settings
     uiOrigins :: Text,
     kansokuUrl :: Maybe Text,
     kansokuSecret :: Maybe Text,
-    analyticsPolicySecret :: Maybe Text
+    analyticsPolicySecret :: Maybe Text,
+    meiboOwners :: [Maybe Text]
   }
+
+-- | The Meibo owner pilot's settings, in 'meiboNames' order.
+meiboNames :: [Text]
+meiboNames = ["MEIBO_URL", "MEIBO_CLIENT_ID", "MEIBO_ORGANIZATION", "MEIBO_DATASTORE", "MEIBO_PILOT_AGENTS"]
+
+meiboEnv :: Settings -> Either Text [(Text, Text)]
+meiboEnv settings = case sequence (meiboOwners settings) of
+  Just values -> pure (("HANMOTO_MEIBO_OWNERS_ENABLED", "true") : zip (map ("HANMOTO_" <>) meiboNames) values)
+  Nothing
+    | all (== Nothing) (meiboOwners settings) -> pure []
+    | otherwise -> Left "Set every HANMOTO_NAGARE_MEIBO_* setting together or leave them all unset"
 
 literals :: [(Text, Text)] -> Either Text (Map.Map Types.EnvName ScopedEnvVar)
 literals pairs =
@@ -166,6 +186,7 @@ applicationConfig settings = do
 
   -- The management API, the viewer shell and the guest share shell.
   (analyticsApiEnv, analyticsGatewayEnv) <- kansokuEnv settings viewerOrigin
+  meibo <- meiboEnv settings
   apiPort <- mkPort 8080
   apiEnv <-
     literals $
@@ -184,6 +205,7 @@ applicationConfig settings = do
       ]
         <> maybe [] (\client -> [("HANMOTO_BROWSER_ENABLED", "true"), ("HANMOTO_BROWSER_CLIENT_ID", client)]) (browserClientId settings)
         <> [("HANMOTO_MANAGEMENT_ALLOWED_ORIGINS", uiOrigins settings) | not (Text.null (uiOrigins settings))]
+        <> meibo
   -- An application's service cannot bind an app database, so it reads the
   -- runtime user's URL from the Secret the app database review created.
   databaseUrl <- mkEnvName "DATABASE_URL"
@@ -311,4 +333,5 @@ main = do
       <*> (fmap Text.pack <$> lookupEnv "HANMOTO_NAGARE_KANSOKU_URL")
       <*> (fmap Text.pack <$> lookupEnv "HANMOTO_NAGARE_KANSOKU_SECRET")
       <*> (fmap Text.pack <$> lookupEnv "HANMOTO_NAGARE_ANALYTICS_POLICY_SECRET")
+      <*> traverse (\name -> fmap Text.pack . nonempty <$> lookupEnv ("HANMOTO_NAGARE_" <> Text.unpack name)) meiboNames
   either (ioError . userError . Text.unpack) emitApplication (applicationConfig settings)

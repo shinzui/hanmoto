@@ -62,6 +62,7 @@ library
     Hanmoto.Server.Cors
     Hanmoto.Server.En
     Hanmoto.Server.Management
+    Hanmoto.Server.Meibo
     Hanmoto.Server.Mori
     Hanmoto.Server.PolicyLinks
     Hanmoto.Server.Problem
@@ -162,6 +163,7 @@ executable hanmoto-server
     async >=2.2 && <2.3,
     base >=4.21 && <4.22,
     bytestring >=0.12 && <0.13,
+    containers >=0.7 && <0.8,
     effectful ==2.7.1.0,
     hanmoto-core ==0.1.0.0,
     hanmoto-core:publication-storage,
@@ -182,6 +184,25 @@ executable hanmoto-server
     text >=2.1 && <2.2,
     time >=1.12 && <1.15,
     unkai ==0.1.0.1,
+    warp >=3.4 && <3.5,
+
+test-suite hanmoto-server-meibo
+  import: warnings, shared
+  type: exitcode-stdio-1.0
+  hs-source-dirs: test
+  main-is: MeiboTest.hs
+  ghc-options: -threaded
+  build-depends:
+    aeson >=2.2 && <2.4,
+    base >=4.21 && <4.22,
+    containers >=0.7 && <0.8,
+    hanmoto-server ==0.1.0.0,
+    http-client >=0.7 && <0.8,
+    http-types >=0.12 && <0.13,
+    tasty >=1.4 && <1.6,
+    tasty-hunit >=0.10 && <0.11,
+    text >=2.1 && <2.2,
+    wai >=3.2 && <3.3,
     warp >=3.4 && <3.5,
 
 test-suite hanmoto-server-management

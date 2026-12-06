@@ -57,8 +57,17 @@ def fail(message):
     sys.exit(1)
 
 
+MEIBO_PLANNING = {
+    "HANMOTO_NAGARE_MEIBO_URL": "http://meibo.personal.svc.cluster.local",
+    "HANMOTO_NAGARE_MEIBO_CLIENT_ID": "meibo-reader",
+    "HANMOTO_NAGARE_MEIBO_ORGANIZATION": "org_pilot",
+    "HANMOTO_NAGARE_MEIBO_DATASTORE": "datastore-pilot",
+    "HANMOTO_NAGARE_MEIBO_PILOT_AGENTS": "user_01agent",
+}
+
+
 def nagarectl(*arguments, options=None, expect_ok=True):
-    ambient = {name: value for name, value in os.environ.items() if name not in KANSOKU_PLANNING}
+    ambient = {name: value for name, value in os.environ.items() if name not in KANSOKU_PLANNING and name not in MEIBO_PLANNING}
     environment = {**ambient, **PLANNING, "HANMOTO_NAGARE_BROWSER_CLIENT_ID": "", **(options or {})}
     result = subprocess.run([NAGARECTL, *arguments], cwd=ROOT, env=environment, capture_output=True, text=True)
     if (result.returncode == 0) != expect_ok:
@@ -83,6 +92,28 @@ def check_config(executable_variable, environment, expect_ok=True):
     if (result.returncode == 0) != expect_ok:
         fail(f"{executable_variable} --check-config exited {result.returncode}\n{result.stdout}{result.stderr}")
     return result
+
+
+def check_meibo(disabled, api_environment):
+    """The Meibo owner pilot adds literals to the API only, and needs its client secret."""
+    args = "app", "render", "--file", "nagare/Config.hs"
+    for workload in [disabled["service"], *disabled["workers"], *disabled["tasks"]]:
+        assert all(not entry["varName"].startswith("HANMOTO_MEIBO_") for entry in workload["env"])
+    enabled = json.loads(nagarectl(*args, options=MEIBO_PLANNING)["config"])
+    assert enabled["workers"] == disabled["workers"] and enabled["tasks"] == disabled["tasks"]
+    settings = literals(enabled["service"])
+    assert settings == {
+        **literals(disabled["service"]),
+        "HANMOTO_MEIBO_OWNERS_ENABLED": "true",
+        **{name.replace("HANMOTO_NAGARE_", "HANMOTO_"): value for name, value in MEIBO_PLANNING.items()},
+    }
+    assert "HANMOTO_MEIBO_CLIENT_SECRET" not in settings
+    for name, value in MEIBO_PLANNING.items():
+        assert "leave them all unset" in nagarectl(*args, options={name: value}, expect_ok=False)
+    candidate = {**api_environment, **settings}
+    check_config("HANMOTO_SERVER", candidate, expect_ok=False)
+    check_config("HANMOTO_SERVER", {**candidate, "HANMOTO_MEIBO_CLIENT_SECRET": "fixture"})
+    check_config("HANMOTO_SERVER", {**candidate, "HANMOTO_MEIBO_CLIENT_SECRET": "fixture", "HANMOTO_MEIBO_PILOT_AGENTS": " , "}, expect_ok=False)
 
 
 def check_analytics(disabled, gateway_environment, api_environment):
@@ -236,6 +267,7 @@ def main():
     check_config("HANMOTO_GATEWAY", gateway_environment)
     check_config("HANMOTO_GATEWAY", {**gateway_environment, "NAGARE_BUCKET_HANMOTO_PUBLICATIONS_BACKEND": "s3"}, expect_ok=False)
     check_analytics(application, gateway_environment, api_environment)
+    check_meibo(application, api_environment)
 
     print(f"deployment render: ok (nagare {rendered['nagareVersion']}, config {rendered['configDigest'][:12]})")
 

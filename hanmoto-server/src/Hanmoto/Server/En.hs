@@ -1,8 +1,9 @@
-module Hanmoto.Server.En (bindEn, bindStandaloneEn) where
+module Hanmoto.Server.En (bindEn, bindStandaloneEn, reconcileMeiboTeams) where
 
-import Control.Monad (forM_, unless)
+import Control.Concurrent (threadDelay)
+import Control.Monad (forM_, forever, unless)
 import Control.Monad.Except (ExceptT (..), catchError, runExceptT, throwError)
-import Data.Aeson (FromJSON (..), Value, encode, object, withObject, (.:), (.=))
+import Data.Aeson (FromJSON (..), Value, encode, object, withObject, (.:), (.:?), (.=))
 import Data.Aeson.Types (Pair, Parser, parseEither)
 import Data.ByteString (ByteString)
 import Data.ByteString.Char8 qualified as Bytes
@@ -14,6 +15,7 @@ import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
 import Hanmoto.Publication.Identity (PublicationId)
 import Hanmoto.Server.Authority
+import Hanmoto.Server.Meibo (MeiboOwners, PilotOwner (..), knownTeams, pilotOwner, rememberTeam, teamIdOf, teamRoster, teamSubject)
 import Hanmoto.Server.ProviderHttp (postProvider, queryProvider)
 import Hanmoto.Server.Shomei (Session (..))
 import Network.HTTP.Client qualified as Http
@@ -110,14 +112,16 @@ bindEn manager endpoint authority =
         <> fullyConsistent
 
 -- Standalone deployments provision Shomei users and service backing users
--- explicitly in En. Delegated tokens use the agent's authority.
+-- explicitly in En. Delegated tokens use the agent's authority. An agent in
+-- the Meibo pilot takes its accountable owner from Meibo instead of En.
 bindStandaloneEn ::
   Http.Manager ->
   Http.Request ->
   (Text -> IO (Either AuthorityFailure Session)) ->
   (Text -> Text -> Text -> IO (Either AuthorityFailure ())) ->
+  Maybe MeiboOwners ->
   Authority
-bindStandaloneEn manager endpoint verify recordDelegation =
+bindStandaloneEn manager endpoint verify recordDelegation meibo =
   bindEn manager endpoint $
     unavailableAuthority
       { authenticate = \token -> runExceptT $ do
@@ -131,7 +135,9 @@ bindStandaloneEn manager endpoint verify recordDelegation =
               let subject = AgentSubject ("agent:" <> agent)
               requireMember subject
               forM_ represented (requireMember . PersonSubject)
-              owner <- accountableOwner subject
+              owner <- case meibo >>= (`pilotOwner` agent) of
+                Nothing -> accountableOwner subject
+                Just fromMeibo -> meiboOwner fromMeibo
               forM_ represented (\user -> ExceptT (recordDelegation sid agent user))
               pure (Principal subject (Agent owner) (Just sid)),
         verifyProof = \_ _ _ -> pure (Left InvalidCredentials),
@@ -176,6 +182,94 @@ bindStandaloneEn manager endpoint verify recordDelegation =
             Denied -> pure Nothing
             failure -> throwError failure
     accountableOwner _ = pure Nothing
+    -- Meibo has already required an active owner with explicit organization
+    -- membership; Hanmoto still requires that the owner may use Hanmoto.
+    meiboOwner fromMeibo = do
+      decided <- ExceptT fromMeibo
+      case decided of
+        PilotRefused _ -> pure Nothing
+        PilotPerson person -> usable person
+        PilotTeam team subject -> do
+          forM_ meibo $ \owners -> ExceptT (syncMeiboTeam manager endpoint owners team)
+          usable subject
+    usable subject =
+      (requireMember subject >> pure (Just subject)) `catchError` \case
+        Denied -> pure Nothing
+        failure -> throwError failure
+
+-- | Make Hanmoto's mirrored team hold exactly the Meibo team's current members.
+syncMeiboTeam :: Http.Manager -> Http.Request -> MeiboOwners -> Text -> IO (Either AuthorityFailure ())
+syncMeiboTeam manager endpoint owners team = runExceptT $ do
+  wanted <- ExceptT (teamRoster owners team)
+  ExceptT (Right <$> rememberTeam owners team)
+  let teamObject = case teamSubject team of
+        TeamMembers identifier -> identifier
+        _ -> team
+  present <- Set.fromList <$> allMembers teamObject Nothing []
+  let member subject = object ["object" .= objectRef "team" teamObject, "subject" .= subjectWire subject, "relation" .= ("member" :: Text)]
+      puts = map member (Set.toList (Set.difference wanted present))
+      deletes = map member (Set.toList (Set.difference present wanted))
+  unless (null puts && null deletes) $
+    enPost manager endpoint "/v1/relationships" ["tuples" .= puts, "deletes" .= deletes] writeResponse
+  where
+    allMembers teamObject cursor acc = do
+      reply <-
+        ExceptT $
+          queryProvider
+            manager
+            endpoint
+            "/v1/relationships/query"
+            (renderQuery True (("first", Just "100") : [("after", Just (encodeUtf8 value)) | Just value <- [cursor]]))
+            ( Http.RequestBodyLBS
+                ( encode
+                    ( object
+                        [ "consistency" .= object ["mode" .= ("fullyConsistent" :: Text)],
+                          "filter" .= object ["objectType" .= ("team" :: Text), "objectId" .= teamObject, "relation" .= ("member" :: Text)]
+                        ]
+                    )
+                )
+            )
+      page <- either (const (throwError AuthorityUnavailable)) pure reply
+      (subjects, next) <- either (const (throwError AuthorityUnavailable)) pure (parseEither (memberPage (readSubject "member")) page)
+      case next of
+        Just after -> allMembers teamObject (Just after) (acc <> subjects)
+        Nothing -> pure (acc <> subjects)
+
+-- | Keep every mirrored team current: those this process has mirrored, and
+-- those Hanmoto's tenant already holds from an earlier process.
+reconcileMeiboTeams :: Http.Manager -> Http.Request -> MeiboOwners -> IO ()
+reconcileMeiboTeams manager endpoint owners = forever $ do
+  stored <- runExceptT (mirroredTeams Nothing Set.empty)
+  remembered <- knownTeams owners
+  forM_ (Set.toList (Set.union remembered (either (const Set.empty) id stored))) $ \team ->
+    syncMeiboTeam manager endpoint owners team
+  threadDelay 30_000_000
+  where
+    mirroredTeams cursor acc = do
+      reply <-
+        ExceptT $
+          queryProvider
+            manager
+            endpoint
+            "/v1/relationships/query"
+            (renderQuery True (("first", Just "100") : [("after", Just (encodeUtf8 value)) | Just value <- [cursor]]))
+            (Http.RequestBodyLBS (encode (object ["consistency" .= object ["mode" .= ("fullyConsistent" :: Text)], "filter" .= object ["objectType" .= ("team" :: Text)]])))
+      page <- either (const (throwError AuthorityUnavailable)) pure reply
+      (objects, next) <- either (const (throwError AuthorityUnavailable)) pure (parseEither (memberPage teamObjectId) page)
+      let found = Set.union acc (Set.fromList [team | Just team <- map teamIdOf objects])
+      maybe (pure found) (\after -> mirroredTeams (Just after) found) next
+    teamObjectId = withObject "En relationship" $ \tupleValue ->
+      tupleValue .: "object" >>= withObject "En object" (.: "objectId")
+
+-- | One page of an En relationship query: decoded edges and the next cursor.
+memberPage :: (Value -> Parser a) -> Value -> Parser ([a], Maybe Text)
+memberPage decode = withObject "En relationship page" $ \reply -> do
+  nodes <- reply .: "edges" >>= traverse (withObject "En edge" (.: "node"))
+  values <- traverse decode nodes
+  info <- reply .: "pageInfo"
+  more <- info .: "hasNextPage"
+  cursor <- info .:? "endCursor"
+  pure (values, if more then cursor else Nothing)
 
 parseSubject :: Text -> Maybe Subject
 parseSubject identifier

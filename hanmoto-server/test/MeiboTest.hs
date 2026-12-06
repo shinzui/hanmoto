@@ -1,0 +1,193 @@
+-- | The Meibo owner pilot against a fake Meibo and Shōmei token endpoint.
+module Main (main) where
+
+import Data.Aeson (Value, encode, object, (.=))
+import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
+import Data.Map.Strict qualified as Map
+import Data.Maybe (isNothing)
+import Data.Set qualified as Set
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Text.Encoding (decodeUtf8)
+import Hanmoto.Server.Authority (AuthorityFailure (..), Subject (..))
+import Hanmoto.Server.Meibo
+import Network.HTTP.Client qualified as Http
+import Network.HTTP.Types (Status, status200, status403, status404, status500)
+import Network.Wai qualified as Wai
+import Network.Wai.Handler.Warp qualified as Warp
+import Test.Tasty (TestTree, defaultMain, testGroup)
+import Test.Tasty.HUnit (assertBool, assertEqual, testCase)
+
+organization, agentUser, agentId, datastore :: Text
+organization = "org_pilot"
+agentUser = "user_01agent"
+agentId = "agent_01pilot"
+datastore = "ds_labs"
+
+-- | The fake directory: path (with query) to a status and body.
+type Routes = IORef (Map.Map Text (Status, Value))
+
+ownerView :: Integer -> Text -> Value -> Value
+ownerView revision lifecycle ownership =
+  object
+    [ "organization_id" .= organization,
+      "agent_id" .= agentId,
+      "agent_lifecycle" .= lifecycle,
+      "ownership" .= ownership,
+      "directory_revision" .= revision,
+      "datastore_id" .= datastore,
+      "observed_at" .= ("2026-12-06T00:00:00Z" :: Text)
+    ]
+
+assigned :: Text -> Text -> Text -> Bool -> Value
+assigned principal kind lifecycle member =
+  object
+    [ "state" .= ("assigned" :: Text),
+      "assigned_at" .= ("2026-12-06T00:00:00Z" :: Text),
+      "owner" .= object ["principal_id" .= principal, "kind" .= kind, "lifecycle" .= lifecycle, "organization_member" .= member]
+    ]
+
+principalView :: Text -> Text -> Text -> Value
+principalView principal kind lifecycle = object ["principal_id" .= principal, "kind" .= kind, "lifecycle" .= lifecycle, "handle" .= principal]
+
+ownerPath :: Text
+ownerPath = "/v1/organizations/" <> organization <> "/agents/" <> agentId <> "/owner"
+
+baseRoutes :: Value -> Map.Map Text (Status, Value)
+baseRoutes owner =
+  Map.fromList
+    [ ("/v1/principals/by-credential/" <> agentUser, (status200, principalView agentId "agent" "active")),
+      (ownerPath, (status200, owner)),
+      ("/v1/principals/person_01owner/credential", (status200, object ["principal_id" .= ("person_01owner" :: Text), "shomei_sub" .= ("user_01owner" :: Text), "linked_at" .= ("2026-12-06T00:00:00Z" :: Text)]))
+    ]
+
+fakeMeibo :: Routes -> IORef Int -> Wai.Application
+fakeMeibo routes tokens request respond
+  | Wai.rawPathInfo request == "/oauth/token" = do
+      atomicModifyIORef' tokens (\n -> (n + 1, ()))
+      respond (json status200 (object ["access_token" .= ("service-token" :: Text), "expires_in" .= (3600 :: Int), "token_type" .= ("Bearer" :: Text)]))
+  | lookup "Authorization" (Wai.requestHeaders request) /= Just "Bearer service-token" = respond (json status403 (object []))
+  | otherwise = do
+      table <- readIORef routes
+      let key = decodeUtf8 (Wai.rawPathInfo request <> Wai.rawQueryString request)
+      respond (maybe (json status404 (object ["code" .= ("not_found" :: Text)])) (uncurry json) (Map.lookup key table))
+  where
+    json status value = Wai.responseLBS status [("Content-Type", "application/json")] (encode value)
+
+withDirectory :: (Routes -> IORef Int -> MeiboOwners -> IO a) -> IO a
+withDirectory action = do
+  routes <- newIORef Map.empty
+  tokens <- newIORef 0
+  Warp.testWithApplication (pure (fakeMeibo routes tokens)) $ \port -> do
+    manager <- Http.newManager Http.defaultManagerSettings
+    let origin = "http://127.0.0.1:" <> Text.pack (show port)
+    owners <- newMeiboOwners manager (MeiboConfig origin origin "hanmoto-meibo" "secret" organization datastore (Set.singleton agentUser))
+    action routes tokens owners
+
+resolveWith :: MeiboOwners -> Text -> IO (Either AuthorityFailure PilotOwner)
+resolveWith owners agent = maybe (fail "expected a pilot agent") id (pilotOwner owners agent)
+
+main :: IO ()
+main = defaultMain (testGroup "Meibo owner pilot" [decisions, overHttp])
+
+decisions :: TestTree
+decisions =
+  testGroup
+    "decisions"
+    [ testCase "an active member person owner is accepted" $
+        assertEqual "" (Right (OwnerPerson "p")) (ownerDecision expected (answer 5 "active" (Just ("p", "person", "active", True)))),
+      testCase "a team owner is accepted" $
+        assertEqual "" (Right (OwnerTeam "t")) (ownerDecision expected (answer 5 "active" (Just ("t", "team", "active", True)))),
+      testCase "a paused owner, a non-member owner and an unassigned agent are refused" $ do
+        assertBool "paused" (isLeft (ownerDecision expected (answer 5 "active" (Just ("p", "person", "paused", True)))))
+        assertBool "non-member" (isLeft (ownerDecision expected (answer 5 "active" (Just ("p", "person", "active", False)))))
+        assertBool "unassigned" (isLeft (ownerDecision expected (answer 5 "active" Nothing))),
+      testCase "a paused agent is refused" $
+        assertBool "" (isLeft (ownerDecision expected (answer 5 "paused" (Just ("p", "person", "active", True))))),
+      testCase "another datastore and an older revision are refused" $ do
+        assertBool "datastore" (isLeft (ownerDecision (Expectation "o" "a" "other" 0) (answer 5 "active" (Just ("p", "person", "active", True)))))
+        assertBool "revision" (isLeft (ownerDecision (Expectation "o" "a" "d" 6) (answer 5 "active" (Just ("p", "person", "active", True))))),
+      testCase "a roster keeps active, linked people and agents" $
+        assertEqual
+          ""
+          (Set.fromList [PersonSubject "user_a", AgentSubject "agent:user_b"])
+          ( rosterSubjects
+              [ (RosterMember "person_a" "person" "active", Just "user_a"),
+                (RosterMember "agent_b" "agent" "active", Just "user_b"),
+                (RosterMember "person_c" "person" "paused", Just "user_c"),
+                (RosterMember "person_d" "person" "active", Nothing),
+                (RosterMember "service_e" "service" "active", Just "user_e"),
+                (RosterMember "team_f" "team" "active", Nothing)
+              ]
+          )
+    ]
+  where
+    expected = Expectation "o" "a" "d" 0
+    answer revision lifecycle owner = OwnerRead "o" "a" lifecycle "d" revision owner
+    isLeft = either (const True) (const False)
+
+overHttp :: TestTree
+overHttp =
+  testGroup
+    "over HTTP"
+    [ testCase "an agent outside the pilot keeps the En path" $
+        withDirectory $
+          \_ _ owners -> assertBool "" (isNothing (pilotOwner owners "user_other")),
+      testCase "a person owner maps to its Shōmei user id" $
+        withDirectory $ \routes tokens owners -> do
+          writeIORef routes (baseRoutes (ownerView 7 "active" (assigned "person_01owner" "person" "active" True)))
+          first <- resolveWith owners agentUser
+          assertEqual "" (Right (PilotPerson (PersonSubject "user_01owner"))) first
+          _ <- resolveWith owners agentUser
+          readIORef tokens >>= assertEqual "token reused" 1,
+      testCase "a team owner maps to its mirrored team" $
+        withDirectory $ \routes _ owners -> do
+          writeIORef routes (baseRoutes (ownerView 7 "active" (assigned "team_01eng" "team" "active" True)))
+          resolveWith owners agentUser >>= assertEqual "" (Right (PilotTeam "team_01eng" (TeamMembers "team:meibo-team_01eng")))
+          assertEqual "" (Just "team_01eng") (teamIdOf "team:meibo-team_01eng"),
+      testCase "a paused owner leaves the agent without an owner" $
+        withDirectory $ \routes _ owners -> do
+          writeIORef routes (baseRoutes (ownerView 7 "active" (assigned "person_01owner" "person" "paused" True)))
+          resolveWith owners agentUser >>= assertBool "" . refused,
+      testCase "an owner with no Shōmei link is refused" $
+        withDirectory $ \routes _ owners -> do
+          writeIORef routes (Map.delete "/v1/principals/person_01owner/credential" (baseRoutes (ownerView 7 "active" (assigned "person_01owner" "person" "active" True))))
+          resolveWith owners agentUser >>= assertBool "" . refused,
+      testCase "an owner read Meibo refuses is a refusal" $
+        withDirectory $ \routes _ owners -> do
+          writeIORef routes (Map.insert ownerPath (status403, object ["code" .= ("not_organization_member" :: Text)]) (baseRoutes (object [])))
+          resolveWith owners agentUser >>= assertBool "" . refused,
+      testCase "an unreadable owner makes the authority unavailable" $
+        withDirectory $ \routes _ owners -> do
+          writeIORef routes (Map.insert ownerPath (status500, object []) (baseRoutes (object [])))
+          resolveWith owners agentUser >>= assertEqual "" (Left AuthorityUnavailable),
+      testCase "a read older than one already accepted is refused" $
+        withDirectory $ \routes _ owners -> do
+          writeIORef routes (baseRoutes (ownerView 9 "active" (assigned "person_01owner" "person" "active" True)))
+          resolveWith owners agentUser >>= assertEqual "newer" (Right (PilotPerson (PersonSubject "user_01owner")))
+          writeIORef routes (baseRoutes (ownerView 8 "active" (assigned "person_01owner" "person" "active" True)))
+          resolveWith owners agentUser >>= assertBool "older" . refused,
+      testCase "a team roster pages through Meibo's flattened members" $
+        withDirectory $ \routes _ owners -> do
+          let page :: [Value] -> Maybe Text -> Value
+              page members next =
+                object
+                  [ "edges" .= [object ["node" .= member, "cursor" .= ("c" :: Text)] | member <- members],
+                    "pageInfo" .= object ["hasNextPage" .= maybe False (const True) next, "hasPreviousPage" .= False, "endCursor" .= next]
+                  ]
+              link :: Text -> Text -> (Text, (Status, Value))
+              link principal user = ("/v1/principals/" <> principal <> "/credential", (status200, object ["principal_id" .= principal, "shomei_sub" .= user, "linked_at" .= ("2026-12-06T00:00:00Z" :: Text)]))
+          writeIORef routes $
+            Map.fromList
+              [ ("/v1/teams/team_01eng/members?expand=true&first=100", (status200, page [principalView "person_a" "person" "active", principalView "team_01sub" "team" "active"] (Just "next"))),
+                ("/v1/teams/team_01eng/members?expand=true&first=100&cursor=next", (status200, page [principalView "agent_b" "agent" "active", principalView "person_c" "person" "paused", principalView "service_d" "service" "active"] Nothing)),
+                link "person_a" "user_a",
+                link "agent_b" "user_b",
+                link "person_c" "user_c"
+              ]
+          teamRoster owners "team_01eng" >>= assertEqual "" (Right (Set.fromList [PersonSubject "user_a", AgentSubject "agent:user_b"]))
+    ]
+  where
+    refused = \case
+      Right (PilotRefused _) -> True
+      _ -> False

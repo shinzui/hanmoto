@@ -15,6 +15,7 @@ import Control.Concurrent.Async (withAsync)
 import Control.Monad (forM_, forever)
 import Data.Aeson (object, (.=))
 import Data.ByteString qualified as Bytes
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
@@ -34,8 +35,9 @@ import Hanmoto.Publication.Storage.SignedUpload (iamSignBlob, signStagedPut)
 import Hanmoto.Publication.Store (recoverAnalyticsConfirmations)
 import Hanmoto.Server.Authority (Authority (linkPolicies), AuthorityFailure (..))
 import Hanmoto.Server.BrowserSession (BrowserConfig (..), BrowserKey, BrowserSession, browserKey, newBrowserSession, pruneBrowserSessions)
-import Hanmoto.Server.En (bindStandaloneEn)
+import Hanmoto.Server.En (bindStandaloneEn, reconcileMeiboTeams)
 import Hanmoto.Server.Management (DatabaseEffects, Management (..), ShareConfig (..), ViewGrantConfig (..), storedAssociation)
+import Hanmoto.Server.Meibo (MeiboConfig (..), newMeiboOwners)
 import Hanmoto.Server.Mori (bindMori, unavailableMori)
 import Hanmoto.Server.PolicyLinks qualified as PolicyLinks
 import Hanmoto.Server.Shomei (ShomeiPolicy (..), authenticateShomei)
@@ -78,7 +80,18 @@ data StandaloneConfig = StandaloneConfig
     moriUrl :: !(Maybe Text),
     moriToken :: !(Maybe Text),
     eventRetentionDays :: !(Maybe Int),
-    analyticsReader :: !(Maybe PolicyReaderToken)
+    analyticsReader :: !(Maybe PolicyReaderToken),
+    meiboOwners :: !(Maybe MeiboSettings)
+  }
+
+-- | The Meibo owner pilot. Shōmei's origin comes from @shomei-url@.
+data MeiboSettings = MeiboSettings
+  { url :: !Text,
+    clientId :: !Text,
+    clientSecret :: !Text,
+    organization :: !Text,
+    datastore :: !Text,
+    pilotAgents :: !(Set.Set Text)
   }
 
 data StorageBackend = Local | Cloud | Platform
@@ -132,7 +145,23 @@ standaloneConfig =
         ( secretSetting (managementKey "analytics-policy-token") "Gateway analytics policy reader token" $
             parsedDecoder "32 random base64url-encoded bytes" (maybe (Left "Invalid analytics policy reader token") Right . policyReaderToken)
         )
+      <*> whenConfig
+        ( withDefault
+            (publicShowSetting (managementKey "meibo-owners-enabled") "Take pilot agents' owners from Meibo" boolDecoder)
+            (constantDefault (RuleName "meibo-owners-disabled") "Resolve every agent owner in En by default" False)
+        )
+        ( MeiboSettings
+            <$> required (privateOrigin "meibo-url" "Meibo API origin")
+            <*> required (plain "meibo-client-id" "Shomei client ID of Hanmoto's Meibo reader")
+            <*> required (secret "meibo-client-secret" "Shomei client secret of Hanmoto's Meibo reader")
+            <*> required (plain "meibo-organization" "Meibo organization whose owner reads are trusted")
+            <*> required (plain "meibo-datastore" "Meibo datastore every owner read must come from")
+            <*> required (publicShowSetting (managementKey "meibo-pilot-agents") "Comma-separated Shomei user IDs of pilot agents" (parsedDecoder "Shomei user IDs" pilotUsers))
+        )
   where
+    pilotUsers input = case filter (not . Text.null) (map Text.strip (Text.splitOn "," input)) of
+      [] -> Left "Expected at least one Shomei user ID"
+      users -> Right (Set.fromList users)
     retentionDays value = case readMaybe (Text.unpack value) of
       Just days | days > 0 && days <= 36_500 -> Right days
       _ -> Left "Expected an integer from 1 to 36500"
@@ -232,7 +261,14 @@ hanmotoBindings =
       ("MORI_URL", "mori-url"),
       ("MORI_TOKEN", "mori-token"),
       ("EVENTS_RETENTION_DAYS", "events-retention-days"),
-      ("ANALYTICS_POLICY_TOKEN", "analytics-policy-token")
+      ("ANALYTICS_POLICY_TOKEN", "analytics-policy-token"),
+      ("MEIBO_OWNERS_ENABLED", "meibo-owners-enabled"),
+      ("MEIBO_URL", "meibo-url"),
+      ("MEIBO_CLIENT_ID", "meibo-client-id"),
+      ("MEIBO_CLIENT_SECRET", "meibo-client-secret"),
+      ("MEIBO_ORGANIZATION", "meibo-organization"),
+      ("MEIBO_DATASTORE", "meibo-datastore"),
+      ("MEIBO_PILOT_AGENTS", "meibo-pilot-agents")
     ]
 
 managementKey :: Text -> Key
@@ -280,13 +316,20 @@ withStandalone connection config action = do
             now <- getCurrentTime
             signStagedPut sign serviceAccount bucket now 600 identifier file.sha256Digest (sizeBytes file.size)
       pure (gcsReader credentials bucket, gcsWriter credentials bucket, Just signedUpload)
+  meibo <-
+    traverse
+      ( \settings ->
+          newMeiboOwners manager $
+            MeiboConfig settings.url config.shomeiUrl settings.clientId settings.clientSecret settings.organization settings.datastore settings.pilotAgents
+      )
+      config.meiboOwners
   Kiroku.withStore (Kiroku.defaultConnectionSettings connection) $ \store -> do
     let database = Settings.connectionString connection
         publisher = Publisher reader writer database defaultManifestLimits 1_000_000
         authenticate = authenticateShomei manager shomei config.shomeiPolicy
         runDatabase :: Eff DatabaseEffects b -> IO (Either StoreError b)
         runDatabase = runEff . runKirokuStoreWith store . runErrorNoCallStack . runStoreResource
-        authority = bindStandaloneEn manager en authenticate (persistDelegation runDatabase config.shomeiPolicy.issuer)
+        authority = bindStandaloneEn manager en authenticate (persistDelegation runDatabase config.shomeiPolicy.issuer) meibo
         grants = ViewGrantConfig signer config.contentDomain 600 getCurrentTime
     mori <- case config.moriUrl of
       Nothing -> pure unavailableMori
@@ -309,12 +352,14 @@ withStandalone connection config action = do
     let recoverAnalytics = forM_ config.analyticsReader $ \_ -> forever $ do
           _ <- runDatabase recoverAnalyticsConfirmations
           threadDelay 30_000_000
+    let mirrorTeams = forM_ meibo (reconcileMeiboTeams manager en)
     withAsync reconcile $ \_ ->
-      withAsync pruneFacts $ \_ ->
-        withAsync recoverAnalytics $ \_ ->
-          case browser of
-            Nothing -> action Nothing management
-            Just _ -> withAsync (pruneBrowserSessions management) $ \_ -> action browser management
+      withAsync mirrorTeams $ \_ ->
+        withAsync pruneFacts $ \_ ->
+          withAsync recoverAnalytics $ \_ ->
+            case browser of
+              Nothing -> action Nothing management
+              Just _ -> withAsync (pruneBrowserSessions management) $ \_ -> action browser management
   where
     credential = urlEncode True . encodeUtf8
 
