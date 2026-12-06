@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-12-06
+* **Add**: Propose IR-3 from `mori://shinzui/kikan/plans/52-prove-inline-discussions-on-project-associated-hanmoto-publications`: serve publication descriptors, passage validation and passage resolution through Danwa's document-owner protocol (`mori://shinzui/danwa/okf/improvement-requests/concepts/IR-8`), addressed by Mori publication reference with contract version 2 records.
+
 ## 2026-12-02
 * **Update**: Reconcile IR-1 status `proposed` → `completed` (completedAt 2026-11-30T21:19:33Z): ExecPlan 22 (`mori://shinzui/hanmoto/plans/22-list-share-links-across-publications-for-creators-and-administrators`, commit `0952d1a`) verifies all four criteria in `tests/acceptance/standalone-management.py` and `hanmoto-server/test/PaginationTest.hs`. Reconcile IR-2 status `proposed` → `completed` (completedAt 2026-12-02T01:45:28Z): ExecPlan 23 (`mori://shinzui/hanmoto/plans/23-control-publication-analytics-and-identify-publications-and-revisions-in-page-views`, commit `f00d4c3`, Kansoku `page_view` v2 in `mori://shinzui/kansoku` commit `9bbbe10`) verifies all four criteria in `hanmoto-server/test/ManagementTest.hs` and `tests/acceptance/artifact-analytics.py`; production rollout pending. Plan links unchanged. Audit date 2026-12-02.
 
