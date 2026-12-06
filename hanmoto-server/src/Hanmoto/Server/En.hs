@@ -1,6 +1,7 @@
-module Hanmoto.Server.En (bindEn, bindStandaloneEn, reconcileMeiboTeams) where
+module Hanmoto.Server.En (bindEn, bindStandaloneEn, reconcileMeiboTeams, teamMemberPage) where
 
 import Control.Concurrent (threadDelay)
+import Control.Exception (SomeException, try)
 import Control.Monad (forM_, forever, unless)
 import Control.Monad.Except (ExceptT (..), catchError, runExceptT, throwError)
 import Data.Aeson (FromJSON (..), Value, encode, object, withObject, (.:), (.:?), (.=))
@@ -22,6 +23,7 @@ import Network.HTTP.Client qualified as Http
 import Network.HTTP.Types (renderQuery)
 import Relay.Pagination (Connection, Direction (..), PageRequest (..), cursorToText)
 import Relay.Pagination.Servant (RelayPageError)
+import System.IO (hFlush, hPutStrLn, stderr)
 
 -- The configured request targets a private En v1 endpoint. A caller's
 -- Shomei credential never travels to En. Identity and subject resolution
@@ -190,7 +192,7 @@ bindStandaloneEn manager endpoint verify recordDelegation meibo =
         PilotRefused _ -> pure Nothing
         PilotPerson person -> usable person
         PilotTeam team subject -> do
-          forM_ meibo $ \owners -> ExceptT (syncMeiboTeam manager endpoint owners team)
+          forM_ meibo $ \owners -> ExceptT (fmap (const ()) <$> syncMeiboTeam manager endpoint owners team)
           usable subject
     usable subject =
       (requireMember subject >> pure (Just subject)) `catchError` \case
@@ -198,7 +200,7 @@ bindStandaloneEn manager endpoint verify recordDelegation meibo =
         failure -> throwError failure
 
 -- | Make Hanmoto's mirrored team hold exactly the Meibo team's current members.
-syncMeiboTeam :: Http.Manager -> Http.Request -> MeiboOwners -> Text -> IO (Either AuthorityFailure ())
+syncMeiboTeam :: Http.Manager -> Http.Request -> MeiboOwners -> Text -> IO (Either AuthorityFailure (Int, Int))
 syncMeiboTeam manager endpoint owners team = runExceptT $ do
   wanted <- ExceptT (teamRoster owners team)
   ExceptT (Right <$> rememberTeam owners team)
@@ -211,6 +213,7 @@ syncMeiboTeam manager endpoint owners team = runExceptT $ do
       deletes = map member (Set.toList (Set.difference present wanted))
   unless (null puts && null deletes) $
     enPost manager endpoint "/v1/relationships" ["tuples" .= puts, "deletes" .= deletes] writeResponse
+  pure (length puts, length deletes)
   where
     allMembers teamObject cursor acc = do
       reply <-
@@ -230,7 +233,7 @@ syncMeiboTeam manager endpoint owners team = runExceptT $ do
                 )
             )
       page <- either (const (throwError AuthorityUnavailable)) pure reply
-      (subjects, next) <- either (const (throwError AuthorityUnavailable)) pure (parseEither (memberPage (readSubject "member")) page)
+      (subjects, next) <- either (const (throwError AuthorityUnavailable)) pure (parseEither teamMemberPage page)
       case next of
         Just after -> allMembers teamObject (Just after) (acc <> subjects)
         Nothing -> pure (acc <> subjects)
@@ -238,12 +241,22 @@ syncMeiboTeam manager endpoint owners team = runExceptT $ do
 -- | Keep every mirrored team current: those this process has mirrored, and
 -- those Hanmoto's tenant already holds from an earlier process.
 reconcileMeiboTeams :: Http.Manager -> Http.Request -> MeiboOwners -> IO ()
-reconcileMeiboTeams manager endpoint owners = forever $ do
-  stored <- runExceptT (mirroredTeams Nothing Set.empty)
-  remembered <- knownTeams owners
-  forM_ (Set.toList (Set.union remembered (either (const Set.empty) id stored))) $ \team ->
-    syncMeiboTeam manager endpoint owners team
-  threadDelay 30_000_000
+reconcileMeiboTeams manager endpoint owners = do
+  hPutStrLn stderr "meibo team mirror: started"
+  forever $ do
+    outcome <- try @SomeException $ do
+      stored <- runExceptT (mirroredTeams Nothing Set.empty)
+      either (\failure -> hPutStrLn stderr ("meibo team mirror: listing mirrored teams failed: " <> show failure)) (const (pure ())) stored
+      remembered <- knownTeams owners
+      forM_ (Set.toList (Set.union remembered (either (const Set.empty) id stored))) $ \team -> do
+        synced <- syncMeiboTeam manager endpoint owners team
+        case synced of
+          Left failure -> hPutStrLn stderr ("meibo team mirror: " <> Text.unpack team <> " failed: " <> show failure)
+          Right (0, 0) -> pure ()
+          Right (added, removed) -> hPutStrLn stderr ("meibo team mirror: " <> Text.unpack team <> " +" <> show added <> " -" <> show removed)
+    either (\failure -> hPutStrLn stderr ("meibo team mirror: pass failed: " <> show failure)) pure outcome
+    hFlush stderr
+    threadDelay 30_000_000
   where
     mirroredTeams cursor acc = do
       reply <-
@@ -260,6 +273,10 @@ reconcileMeiboTeams manager endpoint owners = forever $ do
       maybe (pure found) (\after -> mirroredTeams (Just after) found) next
     teamObjectId = withObject "En relationship" $ \tupleValue ->
       tupleValue .: "object" >>= withObject "En object" (.: "objectId")
+
+-- | One page of a team's @member@ relationships: their subjects and the next cursor.
+teamMemberPage :: Value -> Parser ([Subject], Maybe Text)
+teamMemberPage = memberPage (withObject "En relationship" (\node -> node .: "subject" >>= readSubject "member"))
 
 -- | One page of an En relationship query: decoded edges and the next cursor.
 memberPage :: (Value -> Parser a) -> Value -> Parser ([a], Maybe Text)

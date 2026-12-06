@@ -2,6 +2,7 @@
 module Main (main) where
 
 import Data.Aeson (Value, encode, object, (.=))
+import Data.Aeson.Types (parseEither)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (isNothing)
@@ -10,6 +11,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8)
 import Hanmoto.Server.Authority (AuthorityFailure (..), Subject (..))
+import Hanmoto.Server.En (teamMemberPage)
 import Hanmoto.Server.Meibo
 import Network.HTTP.Client qualified as Http
 import Network.HTTP.Types (Status, status200, status403, status404, status500)
@@ -88,7 +90,35 @@ resolveWith :: MeiboOwners -> Text -> IO (Either AuthorityFailure PilotOwner)
 resolveWith owners agent = maybe (fail "expected a pilot agent") id (pilotOwner owners agent)
 
 main :: IO ()
-main = defaultMain (testGroup "Meibo owner pilot" [decisions, overHttp])
+main = defaultMain (testGroup "Meibo owner pilot" [decisions, overHttp, mirror])
+
+-- | The mirror reads Hanmoto's current team members from En's relationship query.
+mirror :: TestTree
+mirror =
+  testCase "a page of mirrored team members decodes to their subjects" $
+    assertEqual
+      ""
+      (Right ([PersonSubject "user_a", AgentSubject "agent:user_b"], Just "next"))
+      ( parseEither
+          teamMemberPage
+          ( object
+              [ "edges" .= [edge (subject "person" "user_a"), edge (subject "agent" "agent:user_b")],
+                "pageInfo" .= object ["hasNextPage" .= True, "hasPreviousPage" .= False, "endCursor" .= ("next" :: Text)]
+              ]
+          )
+      )
+  where
+    subject kind identifier = object ["kind" .= ("id" :: Text), "objectType" .= (kind :: Text), "objectId" .= (identifier :: Text)]
+    edge member =
+      object
+        [ "cursor" .= ("c" :: Text),
+          "node"
+            .= object
+              [ "object" .= object ["objectType" .= ("team" :: Text), "objectId" .= ("team:meibo-team_01eng" :: Text)],
+                "relation" .= ("member" :: Text),
+                "subject" .= member
+              ]
+        ]
 
 decisions :: TestTree
 decisions =
