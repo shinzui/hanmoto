@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-12-07
+* **Add**: Propose IR-4 from `mori://shinzui/shiori/plans/5-resolve-targets-through-their-owners`: map a Mori publication reference to its publication under the caller's own authority, with hidden and unknown publications indistinguishable, so Shiori can drop its indexer credential.
+
 ## 2026-12-06
 * **Add**: Propose IR-3 from `mori://shinzui/kikan/plans/52-prove-inline-discussions-on-project-associated-hanmoto-publications`: serve publication descriptors, passage validation and passage resolution through Danwa's document-owner protocol (`mori://shinzui/danwa/okf/improvement-requests/concepts/IR-8`), addressed by Mori publication reference with contract version 2 records.
 
