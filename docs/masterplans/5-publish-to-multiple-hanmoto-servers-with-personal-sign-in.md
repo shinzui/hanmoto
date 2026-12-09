@@ -51,12 +51,14 @@ Keep existing architectural contracts: the server authorizes each action, commit
 
 ## Exec-Plan Registry
 
-| Child | Deliverable | Hard dependencies | Status |
-|---|---|---|---|
-| [25. Named server configuration](../plans/25-configure-named-hanmoto-servers-with-settei.md) | Select, explain and validate a deployment for all CLI requests. | None | Complete |
-| [26. Personal CLI sign-in](../plans/26-sign-in-to-a-selected-hanmoto-server-from-the-cli.md) | Publish using the selected server's login and renew the session. | 25 | Complete |
-| [27. Repository publications](../plans/27-track-repository-publications-across-hanmoto-servers.md) | Update one document on either of two servers without confusing revisions. | 25 | Complete |
-| [28. Reader verification and rollout](../plans/28-verify-published-links-with-ordinary-readers-across-deployments.md) | Verify the emitted link as a reader and publish the operator and engineer guides. | None for M1; 25, 26 and 27 for M2 | Complete |
+| # | Title | Path | Hard Deps | Soft Deps | Status | Deliverable |
+|---|---|---|---|---|---|---|
+| 25 | Named server configuration | [Plan 25](../plans/25-configure-named-hanmoto-servers-with-settei.md) | None | None | Complete | Select, explain and validate a deployment for all CLI requests. |
+| 26 | Personal CLI sign-in | [Plan 26](../plans/26-sign-in-to-a-selected-hanmoto-server-from-the-cli.md) | EP-25 | None | Complete | Publish using the selected server's login and renew the session. |
+| 27 | Repository publications | [Plan 27](../plans/27-track-repository-publications-across-hanmoto-servers.md) | EP-25 | None | Complete | Update one document on either of two servers without confusing revisions. |
+| 28 | Reader verification and rollout | [Plan 28](../plans/28-verify-published-links-with-ordinary-readers-across-deployments.md) | EP-25, EP-26, EP-27 | None | Complete | Verify the emitted link as a reader and publish the operator and engineer guides. |
+
+Plan 28 M1 has no hard dependencies. The listed dependencies apply to M2.
 
 
 ## Dependency Graph
