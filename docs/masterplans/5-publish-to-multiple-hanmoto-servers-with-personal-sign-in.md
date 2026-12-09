@@ -16,6 +16,11 @@ provenance:
       at: 2026-12-04T21:33:45Z
       mode: "implement"
       note: "Implement named deployment selection and investigate the member viewer regression"
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-12-09T14:09:48Z
+      mode: "implement"
+      note: "Close the ordinary-creator Labs integration gate and reconcile the published plan status."
 ---
 
 # Publish to multiple Hanmoto servers with personal sign-in
@@ -70,7 +75,11 @@ Start 25 and 28 M1 independently. Once 25 is accepted, 26 and 27 can proceed ind
 
 ## Progress
 
-All four children are complete. The published Labs viewer runs `hanmoto-00007`. Chromium and WebKit rendered the authored content and stylesheet from the same current link after the rollout. Two disposable deployments verified target and repository isolation. The packaged CLI passed the macOS Keychain and Linux Secret Service checks.
+All four children and the integration gate are complete. The December 9
+Labs pilot verified a personal publish and warm revision from an ordinary
+creator on `hanmoto-00009`. A separate ordinary Viewer rendered the authored
+HTML and stylesheet in Chromium and WebKit. Two disposable deployments
+verified target and repository isolation.
 
 
 ## Surprises & Discoveries
@@ -90,10 +99,11 @@ All four children are complete. The published Labs viewer runs `hanmoto-00007`. 
 One CLI resolves an operator-defined deployment, verifies a personal login and
 records the deployment's publication and current revision in Git. Retry tests
 recovered the original operation across restarts and preserved the mapping on
-a stale write. The live publisher created and updated the same publication
-using their account. The disposable Viewer read the current content after
-promotion and was denied after revocation. The viewer's exact Origin check and
-content isolation remained in effect. [Acceptance](../acceptance/2026-12-04-multi-server-publishing.md)
+a stale write. A Labs member with creator access used the packaged CLI to create
+and update the same publication. The ordinary Viewer read the current content
+with a publication-specific grant and was denied after revocation. The viewer's
+exact Origin check and content isolation remained in effect.
+[Acceptance](../acceptance/2026-12-04-multi-server-publishing.md#labs-ordinary-creator-acceptance-2026-12-09)
 
 [ADR 019](../adr/019-bind-cli-state-to-the-selected-deployment.md) records the
 shared identity boundary. [ADR 014](../adr/014-keep-member-credentials-behind-the-viewer-origin.md)

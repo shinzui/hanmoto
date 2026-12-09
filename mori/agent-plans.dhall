@@ -10,6 +10,14 @@ let planned =
         , status = AgentPlans.PlanStatus.NotStarted
         }
 
+let completed =
+      \(file : Text) ->
+        AgentPlans.ExposedPlan::{
+        , kind = AgentPlans.PlanKind.ExecPlan
+        , file
+        , status = AgentPlans.PlanStatus.Complete
+        }
+
 in  AgentPlans.AgentPlansCatalog::{
     , plans =
       [ planned
@@ -25,12 +33,12 @@ in  AgentPlans.AgentPlansCatalog::{
       , AgentPlans.ExposedPlan::{
         , kind = AgentPlans.PlanKind.MasterPlan
         , file = "docs/masterplans/5-publish-to-multiple-hanmoto-servers-with-personal-sign-in.md"
-        , status = AgentPlans.PlanStatus.NotStarted
+        , status = AgentPlans.PlanStatus.Complete
         }
-      , planned "docs/plans/25-configure-named-hanmoto-servers-with-settei.md"
-      , planned "docs/plans/26-sign-in-to-a-selected-hanmoto-server-from-the-cli.md"
-      , planned "docs/plans/27-track-repository-publications-across-hanmoto-servers.md"
-      , planned "docs/plans/28-verify-published-links-with-ordinary-readers-across-deployments.md"
+      , completed "docs/plans/25-configure-named-hanmoto-servers-with-settei.md"
+      , completed "docs/plans/26-sign-in-to-a-selected-hanmoto-server-from-the-cli.md"
+      , completed "docs/plans/27-track-repository-publications-across-hanmoto-servers.md"
+      , completed "docs/plans/28-verify-published-links-with-ordinary-readers-across-deployments.md"
       , AgentPlans.ExposedPlan::{
         , kind = AgentPlans.PlanKind.ExecPlan
         , file =

@@ -17,6 +17,11 @@ provenance:
       at: 2026-12-04T21:40:22Z
       mode: "implement"
       note: "Reproduce the WebKit viewer origin behavior and preserve the exact Origin check"
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-12-09T14:09:48Z
+      mode: "implement"
+      note: "Verify live Labs publishing by an ordinary creator and access by a separate Viewer."
 ---
 
 # Verify published links with ordinary readers across deployments
@@ -35,7 +40,7 @@ A colleague with Viewer access follows the link actually printed by the publishi
 ## Progress
 
 - [x] M1. 2026-12-04. Chromium and WebKit followed the CLI-emitted pinned link in the disposable deployment and rendered the authored marker and stylesheet as Viewer. The current link rendered the second revision. Both made successful publication, revision and grant requests, and an unrelated member saw neither title nor content.
-- [x] M2. 2026-12-04. A packaged native CLI published on the disposable deployment and its ordinary Viewer rendered the emitted link. The Labs publisher used the same personal sign-in and committed binding to publish two revisions. The disposable Viewer read revision 2 in WebKit and Chromium after the fixed release. The portable guides and Labs profile were recorded.
+- [x] M2. 2026-12-09. A disposable ordinary creator signed in to the packaged CLI on Labs, published revision 1 and reused the saved login and committed binding for revision 2. A separate Viewer rendered the emitted current link in Chromium and WebKit. Removing Viewer access restored HTTP 403. The December 4 disposable deployment check and operator guides were already in place. [Live ordinary-creator acceptance](../acceptance/2026-12-04-multi-server-publishing.md#labs-ordinary-creator-acceptance-2026-12-09)
 
 
 ## Surprises & Discoveries
@@ -53,6 +58,12 @@ A colleague with Viewer access follows the link actually printed by the publishi
 ## Outcomes & Retrospective
 
 The [disposable acceptance record](../acceptance/2026-12-04-multi-server-publishing.md) captures the CLI and service builds, roles, browser stages and visible content. On Labs the publisher used their own account for creation and a warm update. The disposable Viewer followed the pinned and current links in Chromium. WebKit reproduced the grant denial on the deployed image. Labs promoted the fixed image as `hanmoto-00007`. Both browser engines then rendered revision 2 and its stylesheet from the current URL. Viewer and member permissions were removed from the disposable account after verification. [FRIC-25](../friction-log/25-webkit-automation-hit-a-provisional-target-assertion-during-session-coverage.md) is accepted with separate session and viewer scenarios.
+
+The second Labs pilot verified the publisher's creation capability and lack
+of administrator access before publishing. The person became Owner and a
+separate ordinary member gained access from a publication-specific Viewer
+grant. Both disposable accounts were retired after confirming revocation.
+[Live ordinary-creator acceptance](../acceptance/2026-12-04-multi-server-publishing.md#labs-ordinary-creator-acceptance-2026-12-09)
 
 
 

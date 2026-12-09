@@ -81,3 +81,40 @@ Each rendered “Updated from the same Hanmoto CLI repository binding” and
 the stylesheet color. After the disposable Viewer's grant was removed, the
 current publication and revision returned 403 again. Its temporary member
 relation and test credential were removed after the check.
+
+## Labs ordinary-creator acceptance, 2026-12-09
+
+Labs served `hanmoto-00009` on image `e206ffb22fb1` at
+`https://hanmoto.labs.topagentnetwork.net`, the management and viewer origin.
+Readiness returned HTTP 200. The packaged macOS CLI was version `0.1.0.0`
+from `83d760796cb6`. It used the existing public client and registered
+loopback callback.
+
+A disposable Shomei person with Labs Hanmoto membership and creator access
+completed the browser sign-in and created revision 1. Hanmoto reported
+`create_publication` in the session, omitted `administer`, and returned the
+same person as Owner. Using the saved Keychain login and committed Git
+binding, the CLI published revision 2 to the same publication without
+opening a browser. The CLI emitted these links. [Pinned revision 1](https://hanmoto.labs.topagentnetwork.net/publications/pub_01m9dj4vgmetnbxyn6dfs9dqbd/revisions/rev_01m9dj4vmwe7crjchpkxh9argp) · [Current publication](https://hanmoto.labs.topagentnetwork.net/publications/pub_01m9dj4vgmetnbxyn6dfs9dqbd)
+
+A separate ordinary member initially received 403 on publication and
+revision requests, with no title or authored frame. A Viewer grant for this
+publication alone let the reader open the emitted links. The pinned link
+rendered “Ordinary Hanmoto creator revision 1.” The current link rendered
+“Ordinary Hanmoto creator revision 2.” The stylesheet rendered on each check,
+including a warm reload. WebKit used a viewer session established by
+signing in as the same reader in Chromium.
+
+| Link | Browser | Publication | Revision | Grant | HTML | Stylesheet |
+|---|---|---|---|---|---|---|
+| Pinned revision 1 | Chromium 159.0.8154.6 | 200 | 200 | 200 | 200 | 200 |
+| Current, revision 2 | Chromium 159.0.8154.6 | 200 | 200 | 200 | 200 | 200 |
+| Current, revision 2 | WebKit 27.2 | 200 | 200 | 200 | 200 | 200 |
+
+Revoking Viewer restored 403 on publication and current revision. The
+temporary Hanmoto grants and Keychain login were removed and both disposable
+Shomei accounts were retired. The publication remains private.
+
+On the same checkout, `cli-publish-test`, `publish-recovery-test`,
+`repository-publish-test`, `member-native-test`, `member-viewer-test` in both
+engines, `member-publish-test`, `browser-isolation-test` and `docs-check` passed.
