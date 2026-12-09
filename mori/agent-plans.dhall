@@ -31,5 +31,21 @@ in  AgentPlans.AgentPlansCatalog::{
       , planned "docs/plans/26-sign-in-to-a-selected-hanmoto-server-from-the-cli.md"
       , planned "docs/plans/27-track-repository-publications-across-hanmoto-servers.md"
       , planned "docs/plans/28-verify-published-links-with-ordinary-readers-across-deployments.md"
+      , AgentPlans.ExposedPlan::{
+        , kind = AgentPlans.PlanKind.ExecPlan
+        , file =
+            "docs/plans/6-associate-mori-projects-and-deliver-publication-events.md"
+        , status = AgentPlans.PlanStatus.InProgress
+        , summary = Some
+            "Delivered the stored project association and Mori feed. Consumer event acceptance remains open."
+        }
+      , AgentPlans.ExposedPlan::{
+        , kind = AgentPlans.PlanKind.ExecPlan
+        , file =
+            "docs/plans/8-serve-authorized-publication-descriptors-and-resolve-discussion-passages.md"
+        , status = AgentPlans.PlanStatus.InProgress
+        , summary = Some
+            "Native publication descriptors and revision-bound selection have owner evidence. Composed member-viewer acceptance remains open."
+        }
       ]
     }
