@@ -5,6 +5,8 @@ module Hanmoto.Server.Authority
     AuthorityFailure (..),
     Principal (..),
     PrincipalKind (..),
+    AgentOwner (..),
+    agentOwnerSubject,
     Eligibility (..),
     Permission (..),
     Resource (..),
@@ -52,8 +54,25 @@ data Subject = PersonSubject !Text | AgentSubject !Text | TeamMembers !Text
   deriving anyclass (FromJSON, ToJSON)
 
 -- An agent's initial publication owner comes from the configured ownership policy.
-data PrincipalKind = Person | Agent !(Maybe Subject)
+data PrincipalKind = Person | Agent !AgentOwner
   deriving stock (Eq, Show)
+
+-- | What the ownership source said about an agent's accountable owner. Only
+-- creating a publication needs it, so an unreachable source fails creation
+-- alone and leaves the agent's other requests working.
+data AgentOwner
+  = -- | The owner of every publication the agent creates.
+    OwnedBy !Subject
+  | -- | The source answered: the agent has no usable owner.
+    Unowned
+  | -- | The source could not be reached.
+    OwnerUnavailable
+  deriving stock (Eq, Show)
+
+agentOwnerSubject :: AgentOwner -> Maybe Subject
+agentOwnerSubject = \case
+  OwnedBy subject -> Just subject
+  _ -> Nothing
 
 data Eligibility = ActiveOnly | AnyLifecycle
   deriving stock (Eq, Show)

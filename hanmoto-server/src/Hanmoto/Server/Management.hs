@@ -693,8 +693,9 @@ createPublication environment caller publication key draft = withRoleFence envir
   when (Text.null (Text.strip details.title)) (throwError (Failed Problems.title "A publication title is required"))
   (owner, relations) <- case principal.kind of
     Auth.Person -> pure (principal.subject, [Auth.PutRelation principal.subject Auth.Owner])
-    Auth.Agent (Just owner) -> pure (owner, [Auth.PutRelation owner Auth.Owner, Auth.PutRelation principal.subject Auth.Editor])
-    Auth.Agent Nothing -> throwError MissingOwner
+    Auth.Agent (Auth.OwnedBy owner) -> pure (owner, [Auth.PutRelation owner Auth.Owner, Auth.PutRelation principal.subject Auth.Editor])
+    Auth.Agent Auth.Unowned -> throwError MissingOwner
+    Auth.Agent Auth.OwnerUnavailable -> throwError (dependencyDown Problems.authorizationUnavailable "authorization")
   let ownerKey = subjectText owner
       mutation = Domain.CreatePublication ownerKey details
   previous <- db environment (Store.lookupPublicationReceipt publication (actor caller) key mutation)

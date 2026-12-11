@@ -1,4 +1,5 @@
--- | The Meibo owner pilot against a fake Meibo and Shōmei token endpoint.
+-- | Hanmoto's optional Meibo owner directory against a fake Meibo, Shōmei token
+-- endpoint and En.
 module Main (main) where
 
 import Data.Aeson (Value, encode, object, (.=))
@@ -10,9 +11,10 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8)
-import Hanmoto.Server.Authority (AuthorityFailure (..), Subject (..))
-import Hanmoto.Server.En (teamMemberPage)
+import Hanmoto.Server.Authority (AgentOwner (..), Authority (..), AuthorityFailure (..), Principal (..), PrincipalKind (..), Subject (..))
+import Hanmoto.Server.En (bindStandaloneEn, teamMemberPage)
 import Hanmoto.Server.Meibo
+import Hanmoto.Server.Shomei (Session (..))
 import Network.HTTP.Client qualified as Http
 import Network.HTTP.Types (Status, status200, status403, status404, status500)
 import Network.Wai qualified as Wai
@@ -77,20 +79,82 @@ fakeMeibo routes tokens request respond
     json status value = Wai.responseLBS status [("Content-Type", "application/json")] (encode value)
 
 withDirectory :: (Routes -> IORef Int -> MeiboOwners -> IO a) -> IO a
-withDirectory action = do
+withDirectory = withScope (OnlyAgents (Set.singleton agentUser))
+
+-- | A fake Meibo; the counter counts service tokens, so 0 means Meibo was never called.
+withScope :: AgentScope -> (Routes -> IORef Int -> MeiboOwners -> IO a) -> IO a
+withScope scope action = do
   routes <- newIORef Map.empty
   tokens <- newIORef 0
   Warp.testWithApplication (pure (fakeMeibo routes tokens)) $ \port -> do
     manager <- Http.newManager Http.defaultManagerSettings
     let origin = "http://127.0.0.1:" <> Text.pack (show port)
-    owners <- newMeiboOwners manager (MeiboConfig origin origin "hanmoto-meibo" "secret" organization datastore (Set.singleton agentUser))
+    owners <- newMeiboOwners manager (MeiboConfig origin origin "hanmoto-meibo" "secret" organization datastore scope)
     action routes tokens owners
 
-resolveWith :: MeiboOwners -> Text -> IO (Either AuthorityFailure PilotOwner)
-resolveWith owners agent = maybe (fail "expected a pilot agent") id (pilotOwner owners agent)
+resolveWith :: MeiboOwners -> Text -> IO (Either AuthorityFailure MeiboOwner)
+resolveWith owners agent = maybe (fail "expected an agent in scope") id (meiboOwnerFor owners agent)
+
+-- | The En owner a deployment records by hand with @responsible_person@.
+enOwner :: Text
+enOwner = "user_01h455vb4pex5vsknk084sn02q"
+
+-- | A fake En that admits every subject and names 'enOwner' as every agent's owner.
+fakeEn :: Wai.Application
+fakeEn request respond = do
+  _ <- Wai.strictRequestBody request
+  respond . Wai.responseLBS status200 [("Content-Type", "application/json")] . encode $ case Wai.rawPathInfo request of
+    "/v1/lookup-subjects" ->
+      object
+        [ "subjects" .= [object ["decision" .= allowed, "subject" .= object ["objectType" .= ("person" :: Text), "objectId" .= enOwner]]],
+          "state" .= object ["status" .= ("exhausted" :: Text)]
+        ]
+    "/v1/relationships" -> object ["token" .= ("t" :: Text)]
+    _ -> object ["decision" .= allowed]
+  where
+    allowed = object ["result" .= ("allowed" :: Text)]
+
+-- | The agent owner Hanmoto's standalone authority settles on for 'agentUser'.
+authenticatedOwner :: Maybe MeiboOwners -> IO (Either AuthorityFailure PrincipalKind)
+authenticatedOwner meibo =
+  Warp.testWithApplication (pure fakeEn) $ \port -> do
+    manager <- Http.newManager Http.defaultManagerSettings
+    en <- Http.parseRequest ("http://127.0.0.1:" <> show port)
+    let verify _ = pure (Right (AgentSession agentUser "sid" Nothing))
+        authority = bindStandaloneEn manager en verify (\_ _ _ -> pure (Right ())) meibo
+    fmap (.kind) <$> authority.authenticate "token"
 
 main :: IO ()
-main = defaultMain (testGroup "Meibo owner pilot" [decisions, overHttp, mirror])
+main = defaultMain (testGroup "Meibo owners" [decisions, overHttp, mirror, agentOwnership])
+
+-- | Meibo is optional: off, or for agents outside its scope, owners come from En
+-- without a Meibo call. In scope, an unreachable Meibo leaves the owner
+-- unavailable instead of failing the agent's request.
+agentOwnership :: TestTree
+agentOwnership =
+  testGroup
+    "agent ownership"
+    [ testCase "with Meibo off, the owner comes from En" $
+        withDirectory $ \_ tokens _ -> do
+          authenticatedOwner Nothing >>= assertEqual "" (Right (Agent (OwnedBy (PersonSubject enOwner))))
+          readIORef tokens >>= assertEqual "Meibo never called" 0,
+      testCase "an agent outside a listed scope keeps the En owner" $
+        withScope (OnlyAgents (Set.singleton "user_other")) $ \_ tokens owners -> do
+          authenticatedOwner (Just owners) >>= assertEqual "" (Right (Agent (OwnedBy (PersonSubject enOwner))))
+          readIORef tokens >>= assertEqual "Meibo never called" 0,
+      testCase "all agents mode takes an unlisted agent's owner from Meibo" $
+        withScope AllAgents $ \routes _ owners -> do
+          writeIORef routes (baseRoutes (ownerView 7 "active" (assigned "person_01owner" "person" "active" True)))
+          authenticatedOwner (Just owners) >>= assertEqual "" (Right (Agent (OwnedBy (PersonSubject "user_01owner")))),
+      testCase "a refused owner leaves the agent unowned, without En" $
+        withScope AllAgents $ \routes _ owners -> do
+          writeIORef routes (baseRoutes (ownerView 7 "active" (assigned "person_01owner" "person" "paused" True)))
+          authenticatedOwner (Just owners) >>= assertEqual "" (Right (Agent Unowned)),
+      testCase "an unreachable Meibo leaves the owner unavailable and the agent authenticated" $
+        withScope AllAgents $ \routes _ owners -> do
+          writeIORef routes (Map.insert ownerPath (status500, object []) (baseRoutes (object [])))
+          authenticatedOwner (Just owners) >>= assertEqual "" (Right (Agent OwnerUnavailable))
+    ]
 
 -- | The mirror reads Hanmoto's current team members from En's relationship query.
 mirror :: TestTree
@@ -160,20 +224,20 @@ overHttp :: TestTree
 overHttp =
   testGroup
     "over HTTP"
-    [ testCase "an agent outside the pilot keeps the En path" $
+    [ testCase "an agent outside the listed scope keeps the En path" $
         withDirectory $
-          \_ _ owners -> assertBool "" (isNothing (pilotOwner owners "user_other")),
+          \_ _ owners -> assertBool "" (isNothing (meiboOwnerFor owners "user_other")),
       testCase "a person owner maps to its Shōmei user id" $
         withDirectory $ \routes tokens owners -> do
           writeIORef routes (baseRoutes (ownerView 7 "active" (assigned "person_01owner" "person" "active" True)))
           first <- resolveWith owners agentUser
-          assertEqual "" (Right (PilotPerson (PersonSubject "user_01owner"))) first
+          assertEqual "" (Right (MeiboPerson (PersonSubject "user_01owner"))) first
           _ <- resolveWith owners agentUser
           readIORef tokens >>= assertEqual "token reused" 1,
       testCase "a team owner maps to its mirrored team" $
         withDirectory $ \routes _ owners -> do
           writeIORef routes (baseRoutes (ownerView 7 "active" (assigned "team_01eng" "team" "active" True)))
-          resolveWith owners agentUser >>= assertEqual "" (Right (PilotTeam "team_01eng" (TeamMembers "team:meibo-team_01eng")))
+          resolveWith owners agentUser >>= assertEqual "" (Right (MeiboTeam "team_01eng" (TeamMembers "team:meibo-team_01eng")))
           assertEqual "" (Just "team_01eng") (teamIdOf "team:meibo-team_01eng"),
       testCase "a paused owner leaves the agent without an owner" $
         withDirectory $ \routes _ owners -> do
@@ -194,7 +258,7 @@ overHttp =
       testCase "a read older than one already accepted is refused" $
         withDirectory $ \routes _ owners -> do
           writeIORef routes (baseRoutes (ownerView 9 "active" (assigned "person_01owner" "person" "active" True)))
-          resolveWith owners agentUser >>= assertEqual "newer" (Right (PilotPerson (PersonSubject "user_01owner")))
+          resolveWith owners agentUser >>= assertEqual "newer" (Right (MeiboPerson (PersonSubject "user_01owner")))
           writeIORef routes (baseRoutes (ownerView 8 "active" (assigned "person_01owner" "person" "active" True)))
           resolveWith owners agentUser >>= assertBool "older" . refused,
       testCase "a team roster pages through Meibo's flattened members" $
@@ -219,5 +283,5 @@ overHttp =
     ]
   where
     refused = \case
-      Right (PilotRefused _) -> True
+      Right (MeiboRefused _) -> True
       _ -> False

@@ -1,25 +1,29 @@
--- | Resolve a pilot agent's publication owner from Meibo, the Labs directory.
+-- | Resolve an agent's publication owner from Meibo, an optional directory.
 --
--- A standalone deployment normally finds an agent's accountable person in its
--- own En tenant. For the agents an operator names in the pilot, the owner comes
--- instead from Meibo's organization-scoped accountable-owner read. Meibo
--- answers in its own principal ids, so the owner is mapped back to the Shōmei
--- subject Hanmoto grants by:
+-- Meibo is an optional integration, off unless an operator configures it. A
+-- standalone deployment normally finds an agent's accountable person in its
+-- own En tenant. When Meibo is configured, the owner of the agents in its
+-- 'AgentScope' (every agent, or the ones an operator lists) comes instead from
+-- Meibo's organization-scoped accountable-owner read. Meibo answers in its own
+-- principal ids, so the owner is mapped back to the Shōmei subject Hanmoto
+-- grants by:
 --
 -- * a person owner becomes 'PersonSubject' with the person's linked Shōmei user id;
 -- * a team owner becomes 'TeamMembers' @team:meibo-\<team id\>@. Hanmoto's tenant
 --   holds that team's members, mirrored from Meibo's flattened roster
 --   ('teamRoster'); "Hanmoto.Server.En" writes them.
 --
--- Agents outside the pilot keep the En path. For a pilot agent a refused or
--- unreadable owner never falls back to En: the caller gets no owner, so a new
--- publication stays unprovisioned.
+-- Agents outside the scope keep the En path. For an agent in scope a refused
+-- owner never falls back to En: the caller gets no owner, so a new publication
+-- is refused. An unreachable Meibo fails only creating a publication.
 module Hanmoto.Server.Meibo
   ( MeiboConfig (..),
     MeiboOwners,
+    AgentScope (..),
     newMeiboOwners,
-    PilotOwner (..),
-    pilotOwner,
+    MeiboOwner (..),
+    meiboOwnerFor,
+    inScope,
     teamRoster,
     rememberTeam,
     knownTeams,
@@ -67,9 +71,18 @@ data MeiboConfig = MeiboConfig
     organization :: !Text,
     -- | The Meibo datastore every owner read must come from.
     datastore :: !Text,
-    -- | Shōmei user ids of the agents whose owner comes from Meibo.
-    pilotAgents :: !(Set Text)
+    -- | The agents whose owner comes from Meibo.
+    agents :: !AgentScope
   }
+
+-- | Which agents take their owner from Meibo: all of them, or only the listed
+-- Shōmei user ids. Unlisted agents keep the En path.
+data AgentScope = AllAgents | OnlyAgents !(Set Text)
+  deriving stock (Eq, Show)
+
+inScope :: AgentScope -> Text -> Bool
+inScope AllAgents _ = True
+inScope (OnlyAgents listed) agent = Set.member agent listed
 
 data MeiboOwners = MeiboOwners
   { config :: !MeiboConfig,
@@ -166,35 +179,35 @@ teamSubject team = TeamMembers ("team:meibo-" <> team)
 teamIdOf :: Text -> Maybe Text
 teamIdOf = Text.stripPrefix "team:meibo-"
 
--- | A pilot agent's owner, or why Meibo gave none.
-data PilotOwner = PilotPerson !Subject | PilotTeam !Text !Subject | PilotRefused !Text
+-- | An agent's owner as Meibo gave it, or why Meibo gave none.
+data MeiboOwner = MeiboPerson !Subject | MeiboTeam !Text !Subject | MeiboRefused !Text
   deriving stock (Eq, Show)
 
--- | 'Nothing' when the agent (a Shōmei user id) is outside the pilot.
-pilotOwner :: MeiboOwners -> Text -> Maybe (IO (Either AuthorityFailure PilotOwner))
-pilotOwner owners agent
-  | Set.member agent owners.config.pilotAgents = Just (runExceptT (resolve owners agent))
+-- | 'Nothing' when the agent (a Shōmei user id) is outside the configured scope.
+meiboOwnerFor :: MeiboOwners -> Text -> Maybe (IO (Either AuthorityFailure MeiboOwner))
+meiboOwnerFor owners agent
+  | inScope owners.config.agents agent = Just (runExceptT (resolve owners agent))
   | otherwise = Nothing
 
-resolve :: MeiboOwners -> Text -> ExceptT AuthorityFailure IO PilotOwner
+resolve :: MeiboOwners -> Text -> ExceptT AuthorityFailure IO MeiboOwner
 resolve owners agent = do
   principal <- get owners ("/v1/principals/by-credential/" <> segment agent) (withObject "Meibo principal" (.: "principal_id"))
   case principal of
-    Nothing -> pure (PilotRefused "the agent is not linked in Meibo")
+    Nothing -> pure (MeiboRefused "the agent is not linked in Meibo")
     Just agentId -> do
       answer <- get owners ("/v1/organizations/" <> segment owners.config.organization <> "/agents/" <> segment agentId <> "/owner") parseJSON
       case answer of
-        Nothing -> pure (PilotRefused "Meibo refused the owner read")
+        Nothing -> pure (MeiboRefused "Meibo refused the owner read")
         Just found -> do
           seen <- liftIO (readIORef owners.revision)
           case ownerDecision (Expectation owners.config.organization agentId owners.config.datastore seen) found of
-            Left reason -> pure (PilotRefused reason)
+            Left reason -> pure (MeiboRefused reason)
             Right target -> do
               liftIO (atomicModifyIORef' owners.revision (\current -> (max current found.revision, ())))
               case target of
-                OwnerTeam team -> pure (PilotTeam team (teamSubject team))
+                OwnerTeam team -> pure (MeiboTeam team (teamSubject team))
                 OwnerPerson person ->
-                  maybe (PilotRefused "the owner has no linked Shōmei account") (PilotPerson . PersonSubject)
+                  maybe (MeiboRefused "the owner has no linked Shōmei account") (MeiboPerson . PersonSubject)
                     <$> credential owners person
 
 rememberTeam :: MeiboOwners -> Text -> IO ()

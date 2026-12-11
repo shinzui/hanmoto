@@ -161,17 +161,19 @@ read of A counts after it is re-enabled.
 The final publication totals are 4 and 2. An outage and a disabled gateway
 restart both preserve content delivery and these totals.
 
-## Take pilot agents' owners from Meibo
+## Take agents' owners from Meibo (optional)
 
-By default an agent's publication owner is its single `responsible_person` in En. For agents named in a Meibo pilot, Hanmoto asks Meibo, the directory, instead. Set `HANMOTO_MEIBO_OWNERS_ENABLED=true` with:
+Hanmoto needs no directory. By default an agent's publication owner is its single `responsible_person` in En, and nothing else is required. A deployment that already runs Meibo, a directory of people, teams and agents, can let Meibo name agents' owners instead. Leave every `HANMOTO_MEIBO_*` setting unset to keep the En path: Hanmoto then makes no Meibo request.
+
+To turn it on, set `HANMOTO_MEIBO_OWNERS_ENABLED=true` with:
 - `HANMOTO_MEIBO_URL`, Meibo's API origin;
 - `HANMOTO_MEIBO_CLIENT_ID` and `HANMOTO_MEIBO_CLIENT_SECRET`, a Shomei service account with `meibo:read`. Its subject must be linked to a Meibo `service` principal that is an explicit member of the organization;
 - `HANMOTO_MEIBO_ORGANIZATION` and `HANMOTO_MEIBO_DATASTORE`, the organization whose owner reads Hanmoto trusts and the datastore they must come from;
-- `HANMOTO_MEIBO_PILOT_AGENTS`, the comma-separated Shomei user IDs of the pilot agents.
+- `HANMOTO_MEIBO_AGENTS`, which agents take their owner from Meibo: `all`, or the comma-separated Shomei user IDs of some agents. `HANMOTO_MEIBO_PILOT_AGENTS` is the deprecated spelling of a list; set one or the other.
 
 On Nagare, set the `HANMOTO_NAGARE_MEIBO_*` settings that [`nagare/Config.hs`](../../nagare/Config.hs) lists, and store the client secret with `nagarectl secret set hanmoto HANMOTO_MEIBO_CLIENT_SECRET`.
 
-When a pilot agent starts a publication, Hanmoto resolves the agent through `GET /v1/principals/by-credential/{sub}` and reads `GET /v1/organizations/{org}/agents/{agent}/owner`. It accepts the owner only when all of these hold:
+When an agent in scope makes a request, Hanmoto resolves the agent through `GET /v1/principals/by-credential/{sub}` and reads `GET /v1/organizations/{org}/agents/{agent}/owner`. It accepts the owner only when all of these hold:
 - the agent is active;
 - the owner is assigned, active and an explicit organization member;
 - the answer names the configured organization and datastore;
@@ -179,9 +181,9 @@ When a pilot agent starts a publication, Hanmoto resolves the agent through `GET
 
 The owner is then mapped to Hanmoto's own subjects:
 - **A person owner** becomes `person:<Shomei user ID>` through `GET /v1/principals/{id}/credential`. The person must already be a member of `publication_policy:hanmoto`, as any owner must.
-- **A team owner** becomes the members of `team:team:meibo-<team id>`. Hanmoto writes into its tenant the active, Shomei-linked people and agents of the team's flattened roster (`?expand=true`), and resyncs every mirrored team every 30 seconds. Link the team to the policy once with `publication_policy:hanmoto#team@team:team:meibo-<team id>`.
+- **A team owner** becomes the members of `team:team:meibo-<team id>`. Hanmoto writes into its tenant the active, Shomei-linked people and agents of the team's flattened roster (`?expand=true`), and resyncs every mirrored team every 30 seconds. Link the team to the policy once with `publication_policy:hanmoto#team@team:team:meibo-<team id>`. That link also lets the team's members use Hanmoto.
 
-The agent still needs `member` and `creator` on the policy. It needs no `responsible_person`. If Meibo refuses the read, or any condition fails, the agent has no owner and creating a publication answers 403 `owner_required`. If Meibo cannot be reached, it answers 503. A pilot agent never falls back to En. Agents not in the pilot keep the En path.
+The agent still needs `member` and `creator` on the policy. It needs no `responsible_person`. If Meibo refuses the read, or any condition fails, the agent has no owner and creating a publication answers 403 `owner_required`. An agent in scope never falls back to En. If Meibo cannot be reached, creating a publication answers 503, and the agent's other requests keep working. With a list, agents not in it keep the En path.
 
 ## Publish integration events
 

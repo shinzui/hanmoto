@@ -13,7 +13,7 @@ sessionServer settings =
         let principal = Auth.callerPrincipal caller
             (kind, owner) = case principal.kind of
               Auth.Person -> ("person", Nothing)
-              Auth.Agent accountable -> ("agent", subjectText <$> accountable)
+              Auth.Agent accountable -> ("agent", subjectText <$> Auth.agentOwnerSubject accountable)
         provider (Auth.verifyCallerProof environment.authority caller)
         let capabilities = [(Auth.Create, "create_publication"), (Auth.Administer, "administer")]
         decisions <- provider (environment.authority.checkMany principal [(permission, Auth.DeploymentPolicy) | (permission, _) <- capabilities])

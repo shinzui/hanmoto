@@ -37,7 +37,7 @@ import Hanmoto.Server.Authority (Authority (linkPolicies), AuthorityFailure (..)
 import Hanmoto.Server.BrowserSession (BrowserConfig (..), BrowserKey, BrowserSession, browserKey, newBrowserSession, pruneBrowserSessions)
 import Hanmoto.Server.En (bindStandaloneEn, reconcileMeiboTeams)
 import Hanmoto.Server.Management (DatabaseEffects, Management (..), ShareConfig (..), ViewGrantConfig (..), storedAssociation)
-import Hanmoto.Server.Meibo (MeiboConfig (..), newMeiboOwners)
+import Hanmoto.Server.Meibo (AgentScope (..), MeiboConfig (..), newMeiboOwners)
 import Hanmoto.Server.Mori (bindMori, unavailableMori)
 import Hanmoto.Server.PolicyLinks qualified as PolicyLinks
 import Hanmoto.Server.Shomei (ShomeiPolicy (..), authenticateShomei)
@@ -84,15 +84,26 @@ data StandaloneConfig = StandaloneConfig
     meiboOwners :: !(Maybe MeiboSettings)
   }
 
--- | The Meibo owner pilot. Shōmei's origin comes from @shomei-url@.
+-- | The optional Meibo owner directory. Shōmei's origin comes from @shomei-url@.
 data MeiboSettings = MeiboSettings
   { url :: !Text,
     clientId :: !Text,
     clientSecret :: !Text,
     organization :: !Text,
     datastore :: !Text,
-    pilotAgents :: !(Set.Set Text)
+    agents :: !(Maybe AgentScope),
+    -- | Deprecated spelling of @meibo-agents@ with a list.
+    pilotAgents :: !(Maybe (Set.Set Text))
   }
+
+-- | The agents whose owner comes from Meibo, from @meibo-agents@ or the
+-- deprecated @meibo-pilot-agents@.
+meiboScope :: MeiboSettings -> Either Text AgentScope
+meiboScope settings = case (settings.agents, settings.pilotAgents) of
+  (Just scope, Nothing) -> Right scope
+  (Nothing, Just listed) -> Right (OnlyAgents listed)
+  (Just _, Just _) -> Left "Set meibo-agents or the deprecated meibo-pilot-agents, not both.\n"
+  (Nothing, Nothing) -> Left "Meibo owners need meibo-agents: all, or comma-separated Shomei user IDs.\n"
 
 data StorageBackend = Local | Cloud | Platform
   deriving stock (Eq, Show)
@@ -147,7 +158,7 @@ standaloneConfig =
         )
       <*> whenConfig
         ( withDefault
-            (publicShowSetting (managementKey "meibo-owners-enabled") "Take pilot agents' owners from Meibo" boolDecoder)
+            (publicShowSetting (managementKey "meibo-owners-enabled") "Take agents' owners from the optional Meibo directory" boolDecoder)
             (constantDefault (RuleName "meibo-owners-disabled") "Resolve every agent owner in En by default" False)
         )
         ( MeiboSettings
@@ -156,10 +167,14 @@ standaloneConfig =
             <*> required (secret "meibo-client-secret" "Shomei client secret of Hanmoto's Meibo reader")
             <*> required (plain "meibo-organization" "Meibo organization whose owner reads are trusted")
             <*> required (plain "meibo-datastore" "Meibo datastore every owner read must come from")
-            <*> required (publicShowSetting (managementKey "meibo-pilot-agents") "Comma-separated Shomei user IDs of pilot agents" (parsedDecoder "Shomei user IDs" pilotUsers))
+            <*> optional (publicShowSetting (managementKey "meibo-agents") "all, or comma-separated Shomei user IDs of the agents whose owner comes from Meibo" (parsedDecoder "all or Shomei user IDs" agentScope))
+            <*> optional (publicShowSetting (managementKey "meibo-pilot-agents") "Deprecated: comma-separated Shomei user IDs; use meibo-agents" (parsedDecoder "Shomei user IDs" listedUsers))
         )
   where
-    pilotUsers input = case filter (not . Text.null) (map Text.strip (Text.splitOn "," input)) of
+    agentScope input
+      | Text.strip input == "all" = Right AllAgents
+      | otherwise = OnlyAgents <$> listedUsers input
+    listedUsers input = case filter (not . Text.null) (map Text.strip (Text.splitOn "," input)) of
       [] -> Left "Expected at least one Shomei user ID"
       users -> Right (Set.fromList users)
     retentionDays value = case readMaybe (Text.unpack value) of
@@ -268,6 +283,7 @@ hanmotoBindings =
       ("MEIBO_CLIENT_SECRET", "meibo-client-secret"),
       ("MEIBO_ORGANIZATION", "meibo-organization"),
       ("MEIBO_DATASTORE", "meibo-datastore"),
+      ("MEIBO_AGENTS", "meibo-agents"),
       ("MEIBO_PILOT_AGENTS", "meibo-pilot-agents")
     ]
 
@@ -318,9 +334,10 @@ withStandalone connection config action = do
       pure (gcsReader credentials bucket, gcsWriter credentials bucket, Just signedUpload)
   meibo <-
     traverse
-      ( \settings ->
+      ( \settings -> do
+          scope <- either (fail . Text.unpack) pure (meiboScope settings)
           newMeiboOwners manager $
-            MeiboConfig settings.url config.shomeiUrl settings.clientId settings.clientSecret settings.organization settings.datastore settings.pilotAgents
+            MeiboConfig settings.url config.shomeiUrl settings.clientId settings.clientSecret settings.organization settings.datastore scope
       )
       config.meiboOwners
   Kiroku.withStore (Kiroku.defaultConnectionSettings connection) $ \store -> do
@@ -374,6 +391,7 @@ validateStandalone config = do
           || identifier == config.clientId ->
           Left "Browser sign-in requires HTTPS origins and a separate Shomei browser client.\n"
     _ -> Right ()
+  mapM_ meiboScope config.meiboOwners
   (,,) <$> validateSharing config <*> storage <*> signing
   where
     storage = case config.storage of

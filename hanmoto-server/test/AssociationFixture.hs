@@ -52,11 +52,11 @@ fixtureAuthority :: IORef (Map.Map PublicationId [(Auth.Subject, Auth.Relation)]
 fixtureAuthority roles publishers =
   Auth.unavailableAuthority
     { Auth.authenticate = \case
-        "agent" -> pure (Right (Auth.Principal agent (Auth.Agent (Just owner)) (Just "agent-session")))
+        "agent" -> pure (Right (Auth.Principal agent (Auth.Agent (Auth.OwnedBy owner)) (Just "agent-session")))
         "owner" -> pure (Right (Auth.Principal owner Auth.Person Nothing))
         "outsider" -> pure (Right (Auth.Principal outsider Auth.Person Nothing))
-        "indexer" -> pure (Right (Auth.Principal indexer (Auth.Agent Nothing) (Just "indexer-session")))
-        "reader" -> pure (Right (Auth.Principal reader (Auth.Agent Nothing) (Just "reader-session")))
+        "indexer" -> pure (Right (Auth.Principal indexer (Auth.Agent Auth.Unowned) (Just "indexer-session")))
+        "reader" -> pure (Right (Auth.Principal reader (Auth.Agent Auth.Unowned) (Just "reader-session")))
         _ -> pure (Left Auth.InvalidCredentials),
       Auth.verifyProof = \_ _ _ -> pure (Left Auth.InvalidCredentials),
       Auth.check = \principal permission resource -> do

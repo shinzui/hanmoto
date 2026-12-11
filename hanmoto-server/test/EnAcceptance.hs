@@ -32,7 +32,7 @@ exerciseEn url key = do
       teamAdmin = Auth.PersonSubject "team-administrator"
       operator = Auth.AgentSubject "operator"
       user person = Auth.Principal person Auth.Person Nothing
-      agent = Auth.Principal operator (Auth.Agent (Just owner)) (Just "session")
+      agent = Auth.Principal operator (Auth.Agent (Auth.OwnedBy owner)) (Just "session")
       resource = Auth.ExistingPublication publication
       create = Auth.NewPublication publication
       ownerWrites = [Auth.PutRelation owner Auth.Owner, Auth.PutRelation operator Auth.Editor, Auth.LinkPolicy]
@@ -82,12 +82,12 @@ exerciseEn url key = do
   authority.check (user owner) Auth.PublishInto kikan >>= (@?= Left Auth.Denied)
   authority.check agent Auth.PublishInto (Auth.Project "mori://fixture/other") >>= (@?= Left Auth.Denied)
   -- The indexer reads the association feed and holds nothing on publications.
-  let moriIndexer = Auth.Principal (Auth.AgentSubject "mori-indexer") (Auth.Agent Nothing) (Just "indexer-session")
+  let moriIndexer = Auth.Principal (Auth.AgentSubject "mori-indexer") (Auth.Agent Auth.Unowned) (Just "indexer-session")
   authority.check moriIndexer Auth.Index Auth.DeploymentPolicy >>= (@?= Right ())
   authority.check agent Auth.Index Auth.DeploymentPolicy >>= (@?= Left Auth.Denied)
   authority.check (user administrator) Auth.Index Auth.DeploymentPolicy >>= (@?= Left Auth.Denied)
   authority.check moriIndexer Auth.Create create >>= (@?= Left Auth.Denied)
-  let eventReader = Auth.Principal (Auth.AgentSubject "event-reader") (Auth.Agent Nothing) (Just "reader-session")
+  let eventReader = Auth.Principal (Auth.AgentSubject "event-reader") (Auth.Agent Auth.Unowned) (Just "reader-session")
   authority.check eventReader Auth.ReadEvents Auth.DeploymentPolicy >>= (@?= Right ())
   authority.check moriIndexer Auth.ReadEvents Auth.DeploymentPolicy >>= (@?= Left Auth.Denied)
   authority.check (user administrator) Auth.ReadEvents Auth.DeploymentPolicy >>= (@?= Left Auth.Denied)

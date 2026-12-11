@@ -62,12 +62,14 @@ MEIBO_PLANNING = {
     "HANMOTO_NAGARE_MEIBO_CLIENT_ID": "meibo-reader",
     "HANMOTO_NAGARE_MEIBO_ORGANIZATION": "org_pilot",
     "HANMOTO_NAGARE_MEIBO_DATASTORE": "datastore-pilot",
-    "HANMOTO_NAGARE_MEIBO_PILOT_AGENTS": "user_01agent",
+    "HANMOTO_NAGARE_MEIBO_AGENTS": "all",
 }
+LEGACY_MEIBO_AGENTS = "HANMOTO_NAGARE_MEIBO_PILOT_AGENTS"
 
 
 def nagarectl(*arguments, options=None, expect_ok=True):
-    ambient = {name: value for name, value in os.environ.items() if name not in KANSOKU_PLANNING and name not in MEIBO_PLANNING}
+    ambient = {name: value for name, value in os.environ.items()
+               if name not in KANSOKU_PLANNING and name not in MEIBO_PLANNING and name != LEGACY_MEIBO_AGENTS}
     environment = {**ambient, **PLANNING, "HANMOTO_NAGARE_BROWSER_CLIENT_ID": "", **(options or {})}
     result = subprocess.run([NAGARECTL, *arguments], cwd=ROOT, env=environment, capture_output=True, text=True)
     if (result.returncode == 0) != expect_ok:
@@ -95,7 +97,8 @@ def check_config(executable_variable, environment, expect_ok=True):
 
 
 def check_meibo(disabled, api_environment):
-    """The Meibo owner pilot adds literals to the API only, and needs its client secret."""
+    """Meibo owners are optional: unset, nothing renders. Set, they add literals to the
+    API only, and need the client secret."""
     args = "app", "render", "--file", "nagare/Config.hs"
     for workload in [disabled["service"], *disabled["workers"], *disabled["tasks"]]:
         assert all(not entry["varName"].startswith("HANMOTO_MEIBO_") for entry in workload["env"])
@@ -110,10 +113,22 @@ def check_meibo(disabled, api_environment):
     assert "HANMOTO_MEIBO_CLIENT_SECRET" not in settings
     for name, value in MEIBO_PLANNING.items():
         assert "leave them all unset" in nagarectl(*args, options={name: value}, expect_ok=False)
+    # The deprecated list spelling still renders as before, and conflicts with the new one.
+    legacy = {name: value for name, value in MEIBO_PLANNING.items() if name != "HANMOTO_NAGARE_MEIBO_AGENTS"}
+    legacy[LEGACY_MEIBO_AGENTS] = "user_01agent"
+    legacy_settings = literals(json.loads(nagarectl(*args, options=legacy)["config"])["service"])
+    assert legacy_settings["HANMOTO_MEIBO_PILOT_AGENTS"] == "user_01agent" and "HANMOTO_MEIBO_AGENTS" not in legacy_settings
+    assert "not both" in nagarectl(*args, options={**MEIBO_PLANNING, LEGACY_MEIBO_AGENTS: "user_01agent"}, expect_ok=False)
     candidate = {**api_environment, **settings}
     check_config("HANMOTO_SERVER", candidate, expect_ok=False)
     check_config("HANMOTO_SERVER", {**candidate, "HANMOTO_MEIBO_CLIENT_SECRET": "fixture"})
-    check_config("HANMOTO_SERVER", {**candidate, "HANMOTO_MEIBO_CLIENT_SECRET": "fixture", "HANMOTO_MEIBO_PILOT_AGENTS": " , "}, expect_ok=False)
+    check_config("HANMOTO_SERVER", {**candidate, "HANMOTO_MEIBO_CLIENT_SECRET": "fixture", "HANMOTO_MEIBO_AGENTS": " , "}, expect_ok=False)
+    pinned = {**candidate, "HANMOTO_MEIBO_CLIENT_SECRET": "fixture", "HANMOTO_MEIBO_AGENTS": "user_01a, user_01b"}
+    check_config("HANMOTO_SERVER", pinned)
+    del pinned["HANMOTO_MEIBO_AGENTS"]
+    check_config("HANMOTO_SERVER", {**pinned, "HANMOTO_MEIBO_PILOT_AGENTS": "user_01agent"})
+    check_config("HANMOTO_SERVER", pinned, expect_ok=False)
+    check_config("HANMOTO_SERVER", {**pinned, "HANMOTO_MEIBO_AGENTS": "all", "HANMOTO_MEIBO_PILOT_AGENTS": "user_01agent"}, expect_ok=False)
 
 
 def check_analytics(disabled, gateway_environment, api_environment):

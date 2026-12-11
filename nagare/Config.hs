@@ -39,12 +39,13 @@
 --   HANMOTO_NAGARE_KANSOKU_SECRET     dedicated ingest Secret name (with collector origin)
 --   HANMOTO_NAGARE_ANALYTICS_POLICY_SECRET  dedicated policy reader Secret name
 --
---   The Meibo owner pilot, all together or none:
+--   Optional: take agents' owners from a Meibo directory, all together or none:
 --   HANMOTO_NAGARE_MEIBO_URL          Meibo API origin
 --   HANMOTO_NAGARE_MEIBO_CLIENT_ID    Shomei client of Hanmoto's Meibo reader
 --   HANMOTO_NAGARE_MEIBO_ORGANIZATION Meibo organization whose owner reads are trusted
 --   HANMOTO_NAGARE_MEIBO_DATASTORE    Meibo datastore every owner read must come from
---   HANMOTO_NAGARE_MEIBO_PILOT_AGENTS comma-separated Shomei user IDs of pilot agents
+--   HANMOTO_NAGARE_MEIBO_AGENTS       "all", or comma-separated Shomei user IDs of agents
+--   (HANMOTO_NAGARE_MEIBO_PILOT_AGENTS is the deprecated spelling of a list)
 --
 -- Application credentials are set once per context:
 --
@@ -52,7 +53,7 @@
 --   nagarectl secret set hanmoto HANMOTO_EN_KEY
 --   nagarectl secret set hanmoto HANMOTO_BROWSER_CLIENT_SECRET
 --   nagarectl secret set hanmoto HANMOTO_BROWSER_SESSION_KEY
---   nagarectl secret set hanmoto HANMOTO_MEIBO_CLIENT_SECRET   (Meibo owner pilot only)
+--   nagarectl secret set hanmoto HANMOTO_MEIBO_CLIENT_SECRET   (Meibo owners only)
 --
 -- Review it with:
 --   nagarectl app deploy --file nagare/Config.hs --tag TAG --image-resource RESOURCE \
@@ -121,19 +122,27 @@ data Settings = Settings
     kansokuUrl :: Maybe Text,
     kansokuSecret :: Maybe Text,
     analyticsPolicySecret :: Maybe Text,
-    meiboOwners :: [Maybe Text]
+    meiboOwners :: [Maybe Text],
+    meiboAgents :: Maybe Text,
+    meiboPilotAgents :: Maybe Text
   }
 
--- | The Meibo owner pilot's settings, in 'meiboNames' order.
+-- | The optional Meibo owner directory's settings, in 'meiboNames' order; the
+-- agent scope follows them.
 meiboNames :: [Text]
-meiboNames = ["MEIBO_URL", "MEIBO_CLIENT_ID", "MEIBO_ORGANIZATION", "MEIBO_DATASTORE", "MEIBO_PILOT_AGENTS"]
+meiboNames = ["MEIBO_URL", "MEIBO_CLIENT_ID", "MEIBO_ORGANIZATION", "MEIBO_DATASTORE"]
 
 meiboEnv :: Settings -> Either Text [(Text, Text)]
-meiboEnv settings = case sequence (meiboOwners settings) of
-  Just values -> pure (("HANMOTO_MEIBO_OWNERS_ENABLED", "true") : zip (map ("HANMOTO_" <>) meiboNames) values)
-  Nothing
-    | all (== Nothing) (meiboOwners settings) -> pure []
-    | otherwise -> Left "Set every HANMOTO_NAGARE_MEIBO_* setting together or leave them all unset"
+meiboEnv settings = do
+  agents <- case (meiboAgents settings, meiboPilotAgents settings) of
+    (Just value, Nothing) -> pure (Just ("HANMOTO_MEIBO_AGENTS", value))
+    (Nothing, Just value) -> pure (Just ("HANMOTO_MEIBO_PILOT_AGENTS", value))
+    (Nothing, Nothing) -> pure Nothing
+    (Just _, Just _) -> Left "Set HANMOTO_NAGARE_MEIBO_AGENTS or the deprecated HANMOTO_NAGARE_MEIBO_PILOT_AGENTS, not both"
+  case (sequence (meiboOwners settings), agents) of
+    (Just values, Just scope) -> pure (("HANMOTO_MEIBO_OWNERS_ENABLED", "true") : zip (map ("HANMOTO_" <>) meiboNames) values <> [scope])
+    (_, Nothing) | all (== Nothing) (meiboOwners settings) -> pure []
+    _ -> Left "Set every HANMOTO_NAGARE_MEIBO_* setting together or leave them all unset"
 
 literals :: [(Text, Text)] -> Either Text (Map.Map Types.EnvName ScopedEnvVar)
 literals pairs =
@@ -334,4 +343,6 @@ main = do
       <*> (fmap Text.pack <$> lookupEnv "HANMOTO_NAGARE_KANSOKU_SECRET")
       <*> (fmap Text.pack <$> lookupEnv "HANMOTO_NAGARE_ANALYTICS_POLICY_SECRET")
       <*> traverse (\name -> fmap Text.pack . nonempty <$> lookupEnv ("HANMOTO_NAGARE_" <> Text.unpack name)) meiboNames
+      <*> (fmap Text.pack . nonempty <$> lookupEnv "HANMOTO_NAGARE_MEIBO_AGENTS")
+      <*> (fmap Text.pack . nonempty <$> lookupEnv "HANMOTO_NAGARE_MEIBO_PILOT_AGENTS")
   either (ioError . userError . Text.unpack) emitApplication (applicationConfig settings)

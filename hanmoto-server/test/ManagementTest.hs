@@ -81,8 +81,10 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
           associationOutage <- newIORef False
           let publisher = Publisher (filesystemReader root) (filesystemWriter root) (Settings.connectionString connection) defaultManifestLimits 100_000
               identityProvider token = pure $ case token of
-                "agent" -> Right (Auth.Principal (Auth.AgentSubject "operator") (Auth.Agent (Just (Auth.PersonSubject "owner"))) (Just "agent-session"))
-                "orphan" -> Right (Auth.Principal (Auth.AgentSubject "orphan") (Auth.Agent Nothing) (Just "orphan-session"))
+                "agent" -> Right (Auth.Principal (Auth.AgentSubject "operator") (Auth.Agent (Auth.OwnedBy (Auth.PersonSubject "owner"))) (Just "agent-session"))
+                "orphan" -> Right (Auth.Principal (Auth.AgentSubject "orphan") (Auth.Agent Auth.Unowned) (Just "orphan-session"))
+                -- The same agent while its ownership source is unreachable.
+                "unreachable" -> Right (Auth.Principal (Auth.AgentSubject "operator") (Auth.Agent Auth.OwnerUnavailable) (Just "agent-session"))
                 "member" -> Right (Auth.Principal (Auth.PersonSubject "member") Auth.Person Nothing)
                 "administrator" -> Right (Auth.Principal (Auth.PersonSubject "administrator") Auth.Person Nothing)
                 "owner" -> Right (Auth.Principal (Auth.PersonSubject "owner") Auth.Person Nothing)
@@ -209,6 +211,9 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
             _ <- call (api.create author Nothing (Just "create") (PublicationDraft "Report" Nothing)) >>= success
             _ <- call (hiddenApi.create author Nothing (Just "hidden") (PublicationDraft "Private" Nothing)) >>= success
             call (orphanApi.create (Just "Bearer orphan") Nothing (Just "orphan") (PublicationDraft "Orphan" Nothing)) >>= assertProblem "owner_required"
+            -- An unreachable ownership source fails only creation; the agent still reads.
+            call (orphanApi.create (Just "Bearer unreachable") Nothing (Just "unreachable") (PublicationDraft "Unreachable" Nothing)) >>= assertProblem "authorization_unavailable"
+            _ <- call (api.detail (Just "Bearer unreachable") Nothing) >>= success
             readIORef roles >>= \grants -> assertBool "accountable owner grant" ((Auth.PersonSubject "owner", Auth.Owner) `elem` Map.findWithDefault [] publication grants)
             writeIORef failProvision True
             let grantTeam = api.setRole owner (Just "owner-proof") (Just "team") (RoleRequest "team" Viewer True)

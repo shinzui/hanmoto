@@ -16,7 +16,7 @@ import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
 import Hanmoto.Publication.Identity (PublicationId)
 import Hanmoto.Server.Authority
-import Hanmoto.Server.Meibo (MeiboOwners, PilotOwner (..), knownTeams, pilotOwner, rememberTeam, teamIdOf, teamRoster, teamSubject)
+import Hanmoto.Server.Meibo (MeiboOwner (..), MeiboOwners, knownTeams, meiboOwnerFor, rememberTeam, teamIdOf, teamRoster, teamSubject)
 import Hanmoto.Server.ProviderHttp (postProvider, queryProvider)
 import Hanmoto.Server.Shomei (Session (..))
 import Network.HTTP.Client qualified as Http
@@ -114,8 +114,9 @@ bindEn manager endpoint authority =
         <> fullyConsistent
 
 -- Standalone deployments provision Shomei users and service backing users
--- explicitly in En. Delegated tokens use the agent's authority. An agent in
--- the Meibo pilot takes its accountable owner from Meibo instead of En.
+-- explicitly in En. Delegated tokens use the agent's authority. When the
+-- optional Meibo integration is configured, an agent in its scope takes its
+-- accountable owner from Meibo instead of En.
 bindStandaloneEn ::
   Http.Manager ->
   Http.Request ->
@@ -137,8 +138,8 @@ bindStandaloneEn manager endpoint verify recordDelegation meibo =
               let subject = AgentSubject ("agent:" <> agent)
               requireMember subject
               forM_ represented (requireMember . PersonSubject)
-              owner <- case meibo >>= (`pilotOwner` agent) of
-                Nothing -> accountableOwner subject
+              owner <- case meibo >>= (`meiboOwnerFor` agent) of
+                Nothing -> maybe Unowned OwnedBy <$> accountableOwner subject
                 Just fromMeibo -> meiboOwner fromMeibo
               forM_ represented (\user -> ExceptT (recordDelegation sid agent user))
               pure (Principal subject (Agent owner) (Just sid)),
@@ -185,15 +186,22 @@ bindStandaloneEn manager endpoint verify recordDelegation meibo =
             failure -> throwError failure
     accountableOwner _ = pure Nothing
     -- Meibo has already required an active owner with explicit organization
-    -- membership; Hanmoto still requires that the owner may use Hanmoto.
-    meiboOwner fromMeibo = do
-      decided <- ExceptT fromMeibo
-      case decided of
-        PilotRefused _ -> pure Nothing
-        PilotPerson person -> usable person
-        PilotTeam team subject -> do
-          forM_ meibo $ \owners -> ExceptT (fmap (const ()) <$> syncMeiboTeam manager endpoint owners team)
-          usable subject
+    -- membership; Hanmoto still requires that the owner may use Hanmoto. Only
+    -- creating a publication needs the owner, so an unreachable Meibo leaves
+    -- the owner unavailable instead of failing the agent's request.
+    meiboOwner fromMeibo =
+      ( do
+          decided <- ExceptT fromMeibo
+          maybe Unowned OwnedBy <$> case decided of
+            MeiboRefused _ -> pure Nothing
+            MeiboPerson person -> usable person
+            MeiboTeam team subject -> do
+              forM_ meibo $ \owners -> ExceptT (fmap (const ()) <$> syncMeiboTeam manager endpoint owners team)
+              usable subject
+      )
+        `catchError` \case
+          AuthorityUnavailable -> pure OwnerUnavailable
+          failure -> throwError failure
     usable subject =
       (requireMember subject >> pure (Just subject)) `catchError` \case
         Denied -> pure Nothing

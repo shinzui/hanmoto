@@ -137,8 +137,9 @@ Use `--follow-current` only when the same link should show future revisions.
 ## Status
 
 Hanmoto is a standalone service. People and agents use its API and CLI with Shomei
-identity and En decisions. Kikan adds a front door and member viewer, and supplies
-directory-backed principals and agent ownership through Meibo.
+identity and En decisions. Kikan adds a front door and member viewer. Agent ownership can
+optionally come from a Meibo directory; without one, Hanmoto records owners in En
+([operator guide](docs/user/operate-standalone.md#take-agents-owners-from-meibo-optional)).
 
 Labs serves `hanmoto-00007` from source `ff45433f0cb9`. The rollout verified
 personal CLI publishing and an ordinary Viewer's access to the authored
