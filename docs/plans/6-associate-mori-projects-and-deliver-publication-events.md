@@ -22,6 +22,11 @@ provenance:
       at: 2026-11-28T20:43:12Z
       mode: "implement"
       note: "Implement and verify M1 project association, the Mori adapter and the stored discussion lookup"
+    - model: "claude-opus-5-5"
+      harness: "claude-code"
+      at: 2026-12-13T06:56:39Z
+      mode: "update"
+      note: "Record Mori's delivery of IR-74 under its plan 353 and leave IR-75 as the Labs binding gate"
 ---
 
 # Associate Mori projects and deliver publication events
@@ -143,6 +148,13 @@ M3, consumers receive the versioned `hanmoto.v1` event family.
   mori://shinzui/mori/okf/improvement-requests/concepts/IR-75 (proposed) asks for a
   visibility-scoped resolver for read principals. The registry also lacks several projects
   callers would associate, including mori://shinzui/hanmoto and mori://shinzui/kikan.
+- 2026-12-12. Mori delivered IR-74 on 2026-11-30 under
+  mori://shinzui/mori/plans/353-resolve-hanmoto-publications-and-pinned-revisions-through-mori
+  (Mori commit `498f4b2a`). Mori now parses `publications` URIs, consumes this plan's M2 feed
+  into its own association index, and resolves current and pinned revisions through the M2
+  resolver in its CLI, HTTP API, `validate --check-refs` and client. Its public scenario ran
+  against [the consumer fixture](../../tests/fixtures/mori-association-feed/v1.json). IR-74's
+  own status field still read `proposed` when this was found.
 
 ## Decision Log
 
@@ -237,9 +249,11 @@ delivery.
 Hanmoto owns association state, its projection, the slug uniqueness rule, authorization to
 associate, and the facts Mori reads. Mori owns project identity, alias normalization, the
 `publications` URI grammar, its resolver, its own association index, and CLI output. The owner
-request is `mori://shinzui/mori/okf/improvement-requests/concepts/IR-74`. As of 2026-11-27 it is
-`proposed`, and no Mori plan schedules it. Its grammar prerequisite,
-`mori://shinzui/mori/masterplans/21-support-mori-uris-for-extension-entities`, is complete.
+request is `mori://shinzui/mori/okf/improvement-requests/concepts/IR-74`. It was delivered on
+2026-11-30 by
+`mori://shinzui/mori/plans/353-resolve-hanmoto-publications-and-pinned-revisions-through-mori`,
+on top of the grammar from
+`mori://shinzui/mori/masterplans/21-support-mori-uris-for-extension-entities`.
 
 What Mori needs from Hanmoto, mapped to IR-74's acceptance criteria:
 
@@ -376,8 +390,8 @@ command and assert the public consumer receives both attributable facts. Verify 
 and logs contain no authored bytes, canonical text, grant or guest token. Exercise at least one
 downstream mapping with consumer-owned contract evidence.
 
-Real Mori resolution of a `publications` URI and deployed activity evidence are gated on
-IR-74 delivery and the Kawa mapping respectively.
+Real Mori resolution of a `publications` URI was gated on IR-74, which Mori delivered on
+2026-11-30. Deployed activity evidence is gated on the Kawa mapping.
 
 ## Idempotence and Recovery
 
@@ -400,7 +414,8 @@ Mori interfaces: `GET /v1/refs/resolve` for project normalization (available now
 operator; a narrow read credential awaits
 mori://shinzui/mori/okf/improvement-requests/concepts/IR-75), and
 `mori://shinzui/mori/okf/improvement-requests/concepts/IR-74` for the `publications` kind,
-Mori's index and its resolver (proposed, unscheduled).
+Mori's index and its resolver (delivered 2026-11-30 by
+mori://shinzui/mori/plans/353-resolve-hanmoto-publications-and-pinned-revisions-through-mori).
 mori://shinzui/mori/masterplans/21-support-mori-uris-for-extension-entities provides the
 table-driven grammar IR-74 builds on. mori://shinzui/kikan/docs/cross-cutting-contracts owns
 shared reference and activity contracts. Stable identities and digest-based provenance also
@@ -411,3 +426,7 @@ Mori-facing feed and resolver (M2), and renumbered event delivery to M3. Recorde
 needs from Hanmoto against IR-74's criteria, the indexer relation, the feed's field limits,
 and the association authorization rule. M1 now also replaces the standalone discussion lookup
 stub.
+
+Revision note, 2026-12-12: Recorded that Mori delivered IR-74 under its plan 353 on 2026-11-30.
+Mori's resolution of `publications` URIs no longer gates this plan. Binding the Labs deployment
+to Mori still waits on IR-75.
