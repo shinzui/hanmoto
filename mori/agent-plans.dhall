@@ -24,6 +24,7 @@ in  AgentPlans.AgentPlansCatalog::{
           "docs/plans/22-list-share-links-across-publications-for-creators-and-administrators.md"
       , planned
           "docs/plans/23-control-publication-analytics-and-identify-publications-and-revisions-in-page-views.md"
+      , planned "docs/plans/29-list-visible-publications-from-the-hanmoto-cli.md"
       , AgentPlans.ExposedPlan::{
         , kind = AgentPlans.PlanKind.ExecPlan
         , file = "docs/plans/24-publish-html-to-labs-with-an-engineer-s-own-account.md"
