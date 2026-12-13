@@ -71,7 +71,13 @@ git commit -m 'docs: track report publication'
 hanmoto --server production publish report.html
 ```
 
-To adopt an existing publication, run `hanmoto --server staging publish report.html --publication PUB` and confirm the displayed publication, endpoint and current revision. Inside a worktree you can run from a subdirectory. Outside a worktree every invocation publishes one-off unless you supply an existing publication ID.
+To adopt an existing publication, find its ID with `hanmoto list`, which prints every publication you can see on the selected deployment as JSON, newest change first. Narrow it with `--query TEXT` (a title substring), `--status active|archived` and `--relation any|owned|managed|editable`.
+
+```bash
+hanmoto --server staging list --query report | jq -r '.[] | "\(.publication)\t\(.title)"'
+```
+
+Then run `hanmoto --server staging publish report.html --publication PUB` and confirm the displayed publication, endpoint and current revision. Inside a worktree you can run from a subdirectory. Outside a worktree every invocation publishes one-off unless you supply an existing publication ID.
 
 Keep the original input, account and options when retrying an interrupted tracked publish. The CLI saves the operation privately and uses the original publication and revision precondition. If a competing publish changed current, inspect history on that same server and use `--expected-current` with the revision you reviewed.
 

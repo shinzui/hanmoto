@@ -75,6 +75,7 @@ executable hanmoto
     hanmoto-api ==0.1.0.0,
     hanmoto-client ==0.1.0.0,
     hanmoto-core ==0.1.0.0,
+    http-api-data >=0.7 && <0.8,
     http-client >=0.7 && <0.8,
     http-client-tls >=0.3 && <0.5,
     http-types >=0.12 && <0.13,

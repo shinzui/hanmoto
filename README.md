@@ -87,7 +87,7 @@ permissioned pages, which is a different granularity from a site.
 
 ## Publish from the CLI
 
-Install the CLI with `nix profile install .#hanmoto`. Add the profiles from your operator to `${XDG_CONFIG_HOME:-$HOME/.config}/hanmoto/config.yaml` and choose a default. Publish with `hanmoto publish report.html` or select a destination with `hanmoto --server staging publish report.html`. A browser-enabled profile opens personal sign-in. In Git, remember the publication and commit the binding so colleagues can publish later revisions. [Publishing guide](docs/user/publish-and-revise.md)
+Install the CLI with `nix profile install .#hanmoto`. Add the profiles from your operator to `${XDG_CONFIG_HOME:-$HOME/.config}/hanmoto/config.yaml` and choose a default. Publish with `hanmoto publish report.html` or select a destination with `hanmoto --server staging publish report.html`. A browser-enabled profile opens personal sign-in. In Git, remember the publication and commit the binding so colleagues can publish later revisions. Run `hanmoto list --query TITLE` to find the ID of a publication you can see, for example one made in the browser, before adopting it with `--publication`. [Publishing guide](docs/user/publish-and-revise.md)
 
 ## Standalone management
 

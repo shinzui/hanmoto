@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-12-13
+* **Documentation**: Explain finding a publication to adopt with `hanmoto list`.
+
 ## 2026-12-05
 * **Documentation**: Document the Labs viewer rollout checks and clarify the CLI link fields.
 

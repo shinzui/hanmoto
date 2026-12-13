@@ -10,6 +10,12 @@ provenance:
     model: "claude-opus-5-5"
     harness: "claude-code"
     at: 2026-12-13T22:31:49Z
+  revisions:
+    - model: "claude-opus-5-5"
+      harness: "claude-code"
+      at: 2026-12-13T23:20:09Z
+      mode: "implement"
+      note: "Milestone 1 and the documentation half of Milestone 2 implemented"
 ---
 
 # List visible publications from the Hanmoto CLI
@@ -50,17 +56,29 @@ and observe a line such as `pub_01m91c17ggef2a4am0mz0dh6kf	Hanmoto Architecture`
 
 ## Progress
 
-- [ ] M1. `hanmoto list` pages through `GET /v1/publications`, passes `--status`, `--relation` and
+- [x] M1. `hanmoto list` pages through `GET /v1/publications`, passes `--status`, `--relation` and
   `--query`, prints one JSON array, and is covered by the CLI acceptance test in
   `hanmoto-server/test/CliAcceptance.hs` (`just management-test` passes).
+  Done 2026-12-13: `hanmoto list --help` prints the expected usage, `--relation nonsense` exits 2, and
+  `just management-test` reports "All 1 tests passed" with the new list, query, relation, archived,
+  privacy and invalid-value assertions.
 - [ ] M2. The publishing guide, README and capability catalog describe `hanmoto list` as the way to
   find a publication to adopt, `just docs-check` passes, and the command has been run against a real
   deployment (Labs or a disposable stack) by a signed-in person.
+  Handoff 2026-12-13: guide, README and CAP-6 updated with log lines; `just docs-check` passes. The run
+  against Labs is still open: this session had no saved Labs sign-in, so the command waited on the
+  browser and timed out. A signed-in person must run it and record the observation here.
 
 
 ## Surprises & Discoveries
 
-(None yet.)
+- The management fixture's `member` token is a person with no role on the agent's publications, so the
+  acceptance test proves the privacy rule directly: the person publishes "Member notes" through the
+  CLI, the agent's `hanmoto list` omits it, and the person's `hanmoto list --relation owned` includes it.
+  No reliance on the server listing tests was needed.
+- `Hanmoto.Api` exports `ServiceApi`'s fields individually and `Main.hs` imported only `session`;
+  `serviceClient.management.list` needs `ServiceApi (management, session)` in the import, otherwise
+  GHC reports an unresolved `HasField "list"` with an ambiguous result type.
 
 
 ## Decision Log

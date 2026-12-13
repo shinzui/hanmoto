@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-12-13
+* **Documentation**: Add `hanmoto list` to publication management with CLI acceptance evidence.
+
 ## 2026-11-28
 * **Documentation**: Back standalone discussion sources with the stored Mori project association.
 

@@ -23,7 +23,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
 import Data.Text.IO qualified as TextIO
-import Hanmoto.Api (ServiceApi (session))
+import Hanmoto.Api (ServiceApi (management, session))
 import Hanmoto.Api.Page (PageOutcome (..))
 import Hanmoto.Api.Publication hiding (Credentials)
 import Hanmoto.Api.Result (Outcome (..), Problem (..))
@@ -39,18 +39,19 @@ import Options.Applicative ((<**>))
 import Options.Applicative qualified as Options
 import PersonalAuth qualified
 import Relay.Pagination (Connection (edges, pageInfo), Edge (node), PageInfo (endCursor, hasNextPage))
-import Relay.Pagination.Servant (RelayPageError, forwardPage)
+import Relay.Pagination.Servant (ClientPage, RelayPageError, forwardPage)
 import Repository qualified as Repo
 import Servant.Client (ClientEnv, ClientError (..), ClientM, mkClientEnv, runClientM)
-import Servant.Client.Generic (AsClientT)
 import System.Environment (getArgs)
 import System.Exit (ExitCode (..), exitFailure, exitSuccess)
 import System.FilePath (takeBaseName)
 import System.IO (IOMode (ReadMode), hIsTerminalDevice, stderr, stdin, withBinaryFile)
 import System.IO.Error (ioeGetErrorString, isUserError)
+import Web.HttpApiData (FromHttpApiData (parseUrlPiece))
 
 data Command
   = Publish PublishOptions
+  | List !(Maybe PublicationStatusFilter) !(Maybe PublicationRelationFilter) !(Maybe Text)
   | Revisions !Text !(Maybe Text)
   | SetCurrent !Text !Text !(Maybe Text)
   | CreateShare !Text !(Maybe Text) !ShareDraft
@@ -207,10 +208,12 @@ execute connection = \case
       else printJson (publishOutput result)
     -- The revision is published; a failed association is still a failed command.
     unless (isNothing result.associationFailure) (liftIO exitFailure)
+  List status relation query ->
+    collectPages connection "publication" (\page -> serviceClient.management.list token Nothing page status relation query) >>= printJson
   Revisions publication label -> do
     api <- publicationClient <$> validatePublication publication
     case label of
-      Nothing -> collectRevisions connection api token >>= printJson
+      Nothing -> collectPages connection "revision" (\page -> api.history token Nothing page Nothing) >>= printJson
       Just selected -> call connection (api.labelled selected token Nothing) >>= printJson
   SetCurrent publication revision expected -> do
     api <- publicationClient <$> validatePublication publication
@@ -401,16 +404,17 @@ parseExpected = traverse $ \case
   "none" -> pure (CurrentPrecondition Nothing)
   revision -> CurrentPrecondition (Just revision) <$ checkRevision revision
 
-collectRevisions :: ClientConnection -> PublicationRoutes (AsClientT ClientM) -> Maybe Text -> Run [RevisionView]
-collectRevisions connection api token = walk Set.empty Nothing id
+-- | Gather every page of a Relay listing, refusing a server that repeats a cursor.
+collectPages :: ClientConnection -> Text -> (ClientPage -> ClientM (PageOutcome a)) -> Run [a]
+collectPages connection subject request = walk Set.empty Nothing id
   where
     walk seen cursor accumulate = do
-      page <- callWith connection decodePage (api.history token Nothing (forwardPage 100 cursor) Nothing)
+      page <- callWith connection decodePage (request (forwardPage 100 cursor))
       let append = accumulate . (map (.node) page.edges <>)
       if page.pageInfo.hasNextPage
         then case page.pageInfo.endCursor of
           Just next | Set.notMember next seen -> walk (Set.insert next seen) (Just next) append
-          _ -> throwError (Local "Hanmoto returned an invalid revision continuation")
+          _ -> throwError (Local ("Hanmoto returned an invalid " <> subject <> " continuation"))
         else pure (append [])
     decodePage = \case
       PageOk value -> Right value
@@ -488,6 +492,7 @@ parser =
     command =
       Options.hsubparser
         ( Options.command "publish" (Options.info (Publish <$> publishOptions <**> Options.helper) (Options.progDesc "Publish a file or directory"))
+            <> Options.command "list" (Options.info (list <**> Options.helper) (Options.progDesc "List publications you can see"))
             <> Options.command "revisions" (Options.info (revisions <**> Options.helper) (Options.progDesc "Read revision history or a label"))
             <> Options.command "current" (Options.info (current <**> Options.helper) (Options.progDesc "Move the current revision"))
             <> Options.command "share" (Options.info (sharing <**> Options.helper) (Options.progDesc "Create or revoke a guest link"))
@@ -500,6 +505,11 @@ parser =
                   (Options.progDesc "Manage personal sign-in")
               )
         )
+    list =
+      List
+        <$> Options.optional (urlPieceOption "status" "STATUS" "active (the default) or archived")
+        <*> Options.optional (urlPieceOption "relation" "RELATION" "any, owned, managed or editable")
+        <*> Options.optional (Options.strOption (Options.long "query" <> Options.metavar "TEXT" <> Options.help "Only titles containing TEXT"))
     revisions = Revisions <$> publicationOption <*> Options.optional (textOption "label" "LABEL")
     current = Options.hsubparser (Options.command "set" (Options.info (setCurrent <**> Options.helper) (Options.progDesc "Set the current revision")))
     setCurrent = SetCurrent <$> publicationOption <*> Options.strArgument (Options.metavar "REVISION") <*> Options.optional expectedOption
@@ -550,6 +560,13 @@ publicationOption = textOption "publication" "PUBLICATION"
 
 expectedOption :: Options.Parser Text
 expectedOption = textOption "expected-current" "REVISION|none"
+
+-- | Accept exactly the words the server accepts for a query parameter.
+urlPieceOption :: (FromHttpApiData a) => String -> String -> String -> Options.Parser a
+urlPieceOption name metavarName description =
+  Options.option
+    (Options.eitherReader (either (Left . Text.unpack) Right . parseUrlPiece . Text.pack))
+    (Options.long name <> Options.metavar metavarName <> Options.help description)
 
 textOption :: String -> String -> Options.Parser Text
 textOption name metavarName = Options.strOption (Options.long name <> Options.metavar metavarName)

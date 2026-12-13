@@ -4,7 +4,7 @@ import Data.Aeson (FromJSON, eitherDecode)
 import Data.ByteString qualified as Bytes
 import Data.ByteString.Lazy.Char8 qualified as Lazy
 import Data.Text qualified as Text
-import Hanmoto.Api.Publication (MutationResult (..), PublishResult (..), RevisionView (..))
+import Hanmoto.Api.Publication (MutationResult (..), PublicationSummary (..), PublishResult (..), RevisionView (..))
 import Hanmoto.Api.Result (Problem (..))
 import System.Directory (createDirectory, createFileLink)
 import System.Environment (getEnvironment)
@@ -25,14 +25,19 @@ exerciseCli port grantManager = withSystemTempDirectory "hanmoto-cli-input" $ \r
       environment =
         [("HANMOTO_ENDPOINT", "http://127.0.0.1:1"), ("HANMOTO_TOKEN", "incorrect"), ("HANMOTO_TOKEN_FILE", root </> "wrong-token")]
           <> filter ((`notElem` ["HANMOTO_ENDPOINT", "HANMOTO_TOKEN", "HANMOTO_TOKEN_FILE"]) . fst) inherited
-      run :: [String] -> IO (ExitCode, String, String)
-      run args = readCreateProcessWithExitCode ((proc "hanmoto" (["--endpoint", endpoint, "--token-file", tokenFile] ++ args)) {env = Just environment}) ""
-      success :: (FromJSON a) => [String] -> IO a
-      success args = do
-        (exit, stdout, stderr) <- run args
+      memberToken = root </> "member-token"
+      runAs :: FilePath -> [String] -> IO (ExitCode, String, String)
+      runAs credentials args = readCreateProcessWithExitCode ((proc "hanmoto" (["--endpoint", endpoint, "--token-file", credentials] ++ args)) {env = Just environment}) ""
+      run = runAs tokenFile
+      successAs :: (FromJSON a) => FilePath -> [String] -> IO a
+      successAs credentials args = do
+        (exit, stdout, stderr) <- runAs credentials args
         unlessSuccess exit stderr
         stderr @?= ""
         decode stdout
+      success :: (FromJSON a) => [String] -> IO a
+      success = successAs tokenFile
+      listed = map (\(summary :: PublicationSummary) -> (summary.publication, summary.title))
   Bytes.writeFile tokenFile "agent\n"
   Bytes.writeFile file "<p>Single file</p>"
   first <- success ["publish", file, "--title", "CLI report", "--expected-current", "none"]
@@ -67,6 +72,27 @@ exerciseCli port grantManager = withSystemTempDirectory "hanmoto-cli-input" $ \r
   Bytes.writeFile file "<p>Draft for review</p>"
   draft <- success (["publish", file, "--no-set-current"] ++ existing)
   (draft :: PublishResult).current @?= Just first.revision
+
+  -- A person's own page, on which the agent holds no role, must never be listed to the agent.
+  let memberFile = root </> "member.html"
+  Bytes.writeFile memberToken "member\n"
+  Bytes.writeFile memberFile "<p>Member notes</p>"
+  memberPage <- successAs memberToken ["publish", memberFile, "--title", "Member notes", "--expected-current", "none"]
+  visible <- listed <$> success ["list"]
+  assertBool "list shows the CLI publication" ((first.publication, "CLI report") `elem` visible)
+  assertBool "list hides a publication the caller cannot view" ((memberPage :: PublishResult).publication `notElem` map fst visible)
+  queried <- listed <$> success ["list", "--query", "CLI report"]
+  queried @?= [(first.publication, "CLI report")]
+  editable <- listed <$> success ["list", "--relation", "editable"]
+  assertBool "editable listing includes the CLI publication" ((first.publication, "CLI report") `elem` editable)
+  archived <- listed <$> success ["list", "--status", "archived"]
+  assertBool "archived listing excludes the active publication" (first.publication `notElem` map fst archived)
+  owned <- listed <$> successAs memberToken ["list", "--relation", "owned"]
+  assertBool "the person lists their own page" ((memberPage.publication, "Member notes") `elem` owned)
+  assertBool "the person does not own the agent's page" (first.publication `notElem` map fst owned)
+  (invalidStatus, invalidOut, _) <- run ["list", "--relation", "nonsense"]
+  invalidStatus @?= ExitFailure 2
+  invalidOut @?= ""
 
   createFileLink file (bundle </> "external.html")
   (escapeStatus, escapeOut, escapeError) <- run (["publish", bundle] ++ existing)
