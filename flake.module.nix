@@ -24,6 +24,7 @@
               })
               package else package;
       }];
+      cliRevision = builtins.substring 0 7 (inputs.self.shortRev or "dirty");
       # The image runs as an unprivileged user and needs a writable /tmp.
       imageTmp = pkgs.runCommand "hanmoto-image-tmp" { } "mkdir -p $out/tmp";
     in
@@ -81,6 +82,15 @@
                 then pkgs.haskell.lib.dontCheck package
                 else if name == "hanmoto-server"
                 then pkgs.haskell.lib.disableCabalFlag package "management-test"
+                else if name == "hanmoto-client"
+                then
+                  pkgs.haskell.lib.compose.overrideCabal
+                    (old: {
+                      configureFlags = (old.configureFlags or [ ]) ++ [
+                        "--ghc-option=-DGIT_HASH=${builtins.toJSON cliRevision}"
+                      ];
+                    })
+                    package
                 else package;
             })
             config.haskellProject.ownPackages))

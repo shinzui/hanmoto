@@ -47,6 +47,7 @@ import System.Exit (ExitCode (..), exitFailure, exitSuccess)
 import System.FilePath (takeBaseName)
 import System.IO (IOMode (ReadMode), hIsTerminalDevice, stderr, stdin, withBinaryFile)
 import System.IO.Error (ioeGetErrorString, isUserError)
+import Version (appVersionWithGit)
 import Web.HttpApiData (FromHttpApiData (parseUrlPiece))
 
 data Command
@@ -86,7 +87,8 @@ type Run a = ExceptT Failure IO a
 main :: IO ()
 main = do
   arguments <- getArgs
-  let info = Options.info (parser <**> Options.helper) (Options.fullDesc <> Options.progDesc "Publish and manage HTML revisions")
+  let version = Options.infoOption (Text.unpack appVersionWithGit) (Options.long "version" <> Options.help "Show the version and build revision")
+      info = Options.info (parser <**> Options.helper <**> version) (Options.fullDesc <> Options.progDesc "Publish and manage HTML revisions")
       parsed = Options.execParserPure Options.defaultPrefs info arguments
   (options, command) <- case parsed of
     Options.Failure failure

@@ -10,6 +10,14 @@ let planned =
         , status = AgentPlans.PlanStatus.NotStarted
         }
 
+let inProgress =
+      \(file : Text) ->
+        AgentPlans.ExposedPlan::{
+        , kind = AgentPlans.PlanKind.ExecPlan
+        , file
+        , status = AgentPlans.PlanStatus.InProgress
+        }
+
 let completed =
       \(file : Text) ->
         AgentPlans.ExposedPlan::{
@@ -29,9 +37,9 @@ in  AgentPlans.AgentPlansCatalog::{
         , kind = AgentPlans.PlanKind.MasterPlan
         , file =
             "docs/masterplans/6-add-version-reporting-help-guides-and-agent-assist-to-the-hanmoto-cli.md"
-        , status = AgentPlans.PlanStatus.NotStarted
+        , status = AgentPlans.PlanStatus.InProgress
         }
-      , planned "docs/plans/30-report-the-hanmoto-cli-version-and-build-revision.md"
+      , inProgress "docs/plans/30-report-the-hanmoto-cli-version-and-build-revision.md"
       , planned "docs/plans/31-embed-offline-guides-in-the-hanmoto-cli.md"
       , AgentPlans.ExposedPlan::{
         , kind = AgentPlans.PlanKind.ExecPlan

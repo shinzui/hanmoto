@@ -11,6 +11,12 @@ provenance:
     model: "gpt-6.3-astra"
     harness: "codex-cli"
     at: 2026-12-15T12:17:32Z
+  revisions:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-12-15T12:25:53Z
+      mode: "implement"
+      note: "Implement and verify compile-time build identification"
 ---
 
 # Report the Hanmoto CLI version and build revision
@@ -27,10 +33,12 @@ A bug report should identify the exact CLI someone ran, even on a laptop without
 
 ## Progress
 
-- [ ] A local Cabal build reports its package version and available Git revision before configuration.
+- [x] 2026-12-15. Cabal reported `hanmoto v0.1.0.0 (564a3a3)` with invalid configuration and from a different Git repository. The version and configuration suites passed.
 - [ ] The packaged Nix build reports its own revision and the source-only fallback is verified.
 
 ## Surprises & Discoveries
+
+The Nix override passes the macro as one configure argument. `builtins.toJSON` quotes the short revision for CPP. The dirty build reported `hanmoto v0.1.0.0 (dirty)` and a GHCi assertion covered all three pure rendering cases. The clean Nix comparison is pending.
 
 ## Decision Log
 

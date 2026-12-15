@@ -10,6 +10,12 @@ provenance:
     model: "gpt-6.3-astra"
     harness: "codex-cli"
     at: 2026-12-15T12:16:48Z
+  revisions:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-12-15T12:25:53Z
+      mode: "implement"
+      note: "Coordinate and verify all three CLI changes"
 ---
 
 # Add version reporting, help guides and agent assist to the Hanmoto CLI
@@ -42,7 +48,7 @@ The [version pattern](mori://shinzui/haskell-jitsurei/docs/cli-version-git-sha) 
 
 | # | Title | Path | Hard Deps | Soft Deps | Status |
 |---|-------|------|-----------|-----------|--------|
-| 30 | Report the Hanmoto CLI version and build revision | [docs/plans/30-report-the-hanmoto-cli-version-and-build-revision.md](../plans/30-report-the-hanmoto-cli-version-and-build-revision.md) | None | None | Not Started |
+| 30 | Report the Hanmoto CLI version and build revision | [docs/plans/30-report-the-hanmoto-cli-version-and-build-revision.md](../plans/30-report-the-hanmoto-cli-version-and-build-revision.md) | None | None | In Progress |
 | 31 | Embed offline guides in the Hanmoto CLI | [docs/plans/31-embed-offline-guides-in-the-hanmoto-cli.md](../plans/31-embed-offline-guides-in-the-hanmoto-cli.md) | None | None | Not Started |
 | 32 | Launch interactive agent assistance from the Hanmoto CLI | [docs/plans/32-launch-interactive-agent-assistance-from-the-hanmoto-cli.md](../plans/32-launch-interactive-agent-assistance-from-the-hanmoto-cli.md) | EP-31 | None | Not Started |
 
@@ -71,7 +77,7 @@ All checks must pass, including version on a clean revision, guides from outside
 
 ## Progress
 
-Planning complete. Version and guides are ready. Assist awaits guides. Combined packaged acceptance and publication regression checks remain open.
+Version reporting is in progress. Guides are next. Assist awaits guides. Combined packaged acceptance and publication regression checks remain open.
 
 ## Surprises & Discoveries
 
