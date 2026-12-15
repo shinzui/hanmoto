@@ -1,5 +1,6 @@
 module Main (main) where
 
+import AgentAssist qualified
 import Bundle (Asset (..), Bundle (..), readBundle, streamAsset)
 import CliConfig (BrowserClient, CliOptions, Credentials (..), Target (..), cliOptions, configExit, configure, isDiagnostic)
 import Control.Applicative ((<|>))
@@ -62,7 +63,7 @@ data Command
   | Dissociate !Text !(Maybe Text)
   | Logout
 
-data Invocation = Management Command | Guides Help.HelpCommand
+data Invocation = Management Command | Guides Help.HelpCommand | AgentAssist AgentAssist.AssistCommand
 
 data PublishOptions = PublishOptions
   { path :: !FilePath,
@@ -98,10 +99,14 @@ main = do
       | (_, ExitFailure _) <- Options.renderFailure failure "hanmoto" ->
           configExit 2 "Invalid command or configuration arguments. See hanmoto --help"
     _ -> Options.handleParseResult parsed
-  when (isDiagnostic options) (configure options >> exitSuccess)
+  let diagnosticOptions = case invocation of
+        Just (AgentAssist command) -> AgentAssist.assistCliOptions options command
+        _ -> options
+  when (isDiagnostic options) (configure diagnosticOptions >> exitSuccess)
   case invocation of
     Nothing -> configExit 2 "Specify a command. See hanmoto --help"
     Just (Guides command) -> Help.handleHelpCommand command
+    Just (AgentAssist command) -> AgentAssist.handleAssist options command
     Just (Management action) -> runManagement options action
 
 runManagement :: CliOptions -> Command -> IO ()
@@ -502,6 +507,7 @@ parser =
     command =
       Options.hsubparser
         ( Options.command "help" (Options.info (Guides <$> Help.helpCommandParser <**> Options.helper) (Options.progDesc "Read offline help topics"))
+            <> Options.command "agent" (Options.info (AgentAssist <$> AgentAssist.agentParser <**> Options.helper) (Options.progDesc "Get interactive publishing assistance"))
             <> management "publish" (Publish <$> publishOptions) "Publish a file or directory"
             <> management "list" list "List publications you can see"
             <> management "revisions" revisions "Read revision history or a label"

@@ -109,6 +109,10 @@ cli-help-test:
     cabal build exe:hanmoto
     python3 -B tests/acceptance/cli-help.py "$(cabal list-bin exe:hanmoto)"
 
+cli-assist-test:
+    cabal build exe:hanmoto
+    python3 -B tests/acceptance/cli-assist.py "$(cabal list-bin exe:hanmoto)"
+
 # Plan 6 M1: project association, slug uniqueness, Mori outage and discussion lookup.
 association-test:
     cabal test hanmoto-server:hanmoto-server-association

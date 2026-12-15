@@ -93,6 +93,7 @@ def check(cli, home):
     for args in [
         ("config", "extra"), ("--list", "config"), ("config", "--width", "0"),
         ("config", "--width", "-5"), ("config", "--width", "bad"),
+        ("config", "--width", "18446744073709551617"),
     ]:
         run("help", *args, code=2)
     run("--config", str(home / "missing.yaml"), "--check-config", "help", "config", code=3)
@@ -104,6 +105,7 @@ def check(cli, home):
     assert len({plain, narrow, capped, wide}) == 4
     assert narrow.startswith(b"PUBLISH HTML\n\n")
     assert narrow.split() == plain.split()
+    assert b"hanmoto.publications.json" in run("help", "publish", "--width", "8").split()
     assert [line for line in narrow.splitlines() if line.startswith(b"  ")] == [
         line for line in plain.splitlines() if line.startswith(b"  ")
     ]

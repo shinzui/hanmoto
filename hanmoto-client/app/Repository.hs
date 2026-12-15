@@ -8,6 +8,8 @@ module Repository
     Intent (..),
     Pending (..),
     findRepository,
+    findWorktree,
+    publicationMapping,
     withRepository,
     readBindings,
     readPending,
@@ -95,37 +97,44 @@ instance (FromJSON a) => FromJSON (Versioned a) where
 instance (ToJSON a) => ToJSON (Versioned a) where
   toJSON (Versioned entries) = object ["version" .= (1 :: Int), "publications" .= entries]
 
-findRepository :: FilePath -> IO (Maybe Repository)
-findRepository source = do
+findWorktree :: IO (Maybe (FilePath, FilePath))
+findWorktree = do
   discovered <- try @IOException (readProcessWithExitCode "git" ["rev-parse", "--show-toplevel", "--absolute-git-dir"] "")
-  case discovered of
+  pure $ case discovered of
     Right (ExitSuccess, result, _)
       | [root, metadata] <- lines result,
         isAbsolute root,
-        isAbsolute metadata -> do
-          canonicalRoot <- canonicalizePath root
-          canonicalSource <- canonicalizePath source
-          let relative = makeRelative canonicalRoot canonicalSource
-          pure $
-            if relativePath relative
-              then Just (Repository canonicalRoot (metadata </> "hanmoto") relative)
-              else Nothing
-    _ -> pure Nothing
+        isAbsolute metadata ->
+          Just (root, metadata)
+    _ -> Nothing
+
+findRepository :: FilePath -> IO (Maybe Repository)
+findRepository source =
+  findWorktree >>= \case
+    Nothing -> pure Nothing
+    Just (root, metadata) -> do
+      canonicalRoot <- canonicalizePath root
+      canonicalSource <- canonicalizePath source
+      let relative = makeRelative canonicalRoot canonicalSource
+      pure $
+        if relativePath relative
+          then Just (Repository canonicalRoot (metadata </> "hanmoto") relative)
+          else Nothing
 
 withRepository :: Repository -> IO a -> IO a
 withRepository repo action = do
   privateDirectory repo.private
   withLocalLock (repo.private </> "publish.lock") action
 
-mappingFile :: Repository -> FilePath
-mappingFile repo = repo.root </> "hanmoto.publications.json"
+publicationMapping :: FilePath -> FilePath
+publicationMapping root = root </> "hanmoto.publications.json"
 
 pendingFile :: Repository -> FilePath
 pendingFile repo = repo.private </> "pending.json"
 
 readBindings :: Repository -> IO [Binding]
 readBindings repo = do
-  entries <- readVersioned (mappingFile repo)
+  entries <- readVersioned (publicationMapping repo.root)
   unless (unique bindingKey entries && all validBinding entries) $
     throwIO (userError "Invalid paths, publication identities, revisions or duplicate entries in hanmoto.publications.json.")
   pure entries
@@ -201,7 +210,7 @@ finishPending repo pending current = do
   unless (previous == pending.base || previous == Just final) $
     throwIO (userError "The binding changed locally during publish. Keep the pending operation and reconcile the mapping.")
   when (previous /= Just final) $
-    writeVersioned (mappingFile repo) (sortOn bindingKey (final : filter ((/= key) . bindingKey) entries))
+    writeVersioned (publicationMapping repo.root) (sortOn bindingKey (final : filter ((/= key) . bindingKey) entries))
   removePending repo pending
 
 readVersioned :: (FromJSON a) => FilePath -> IO [a]

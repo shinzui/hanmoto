@@ -29,7 +29,7 @@ in  AgentPlans.AgentPlansCatalog::{
         , kind = AgentPlans.PlanKind.MasterPlan
         , file =
             "docs/masterplans/6-add-version-reporting-help-guides-and-agent-assist-to-the-hanmoto-cli.md"
-        , status = AgentPlans.PlanStatus.InProgress
+        , status = AgentPlans.PlanStatus.Complete
         }
       , completed "docs/plans/30-report-the-hanmoto-cli-version-and-build-revision.md"
       , completed "docs/plans/31-embed-offline-guides-in-the-hanmoto-cli.md"
@@ -37,7 +37,7 @@ in  AgentPlans.AgentPlansCatalog::{
         , kind = AgentPlans.PlanKind.ExecPlan
         , file =
             "docs/plans/32-launch-interactive-agent-assistance-from-the-hanmoto-cli.md"
-        , status = AgentPlans.PlanStatus.NotStarted
+        , status = AgentPlans.PlanStatus.Complete
         , dependencies =
           [ AgentPlans.PlanDependency::{
             , kind = AgentPlans.DependencyKind.Hard

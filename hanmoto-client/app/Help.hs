@@ -16,6 +16,7 @@ import Data.Text.IO qualified as TextIO
 import Options.Applicative qualified as Options
 import System.Console.Terminal.Size qualified as Terminal
 import System.IO (hIsTerminalDevice, stdout)
+import Text.Read (readMaybe)
 
 data Topic = Topic
   { name :: !Text,
@@ -29,7 +30,8 @@ topics =
     Topic "publish" "Publish a file or directory and find existing publications" $(makeRelativeToProject "help/publish.md" >>= embedFile),
     Topic "revisions" "Review, retry and promote revisions safely" $(makeRelativeToProject "help/revisions.md" >>= embedFile),
     Topic "share" "Share member links and manage guest links" $(makeRelativeToProject "help/share.md" >>= embedFile),
-    Topic "projects" "Associate publications with Mori projects" $(makeRelativeToProject "help/projects.md" >>= embedFile)
+    Topic "projects" "Associate publications with Mori projects" $(makeRelativeToProject "help/projects.md" >>= embedFile),
+    Topic "agent" "Preview context or launch an interactive publishing assistant" $(makeRelativeToProject "help/agent.md" >>= embedFile)
   ]
 
 topicSummaries :: [(Text, Text)]
@@ -46,8 +48,12 @@ helpCommandParser =
     topic = Options.strArgument (Options.metavar "TOPIC" <> Options.help ("Available topics: " <> Text.unpack topicNames))
     width =
       Options.option
-        (Options.auto >>= \columns -> if columns > 0 then pure columns else fail "Expected a positive width")
+        (Options.eitherReader positiveWidth)
         (Options.long "width" <> Options.metavar "COLUMNS" <> Options.help "Wrap topic prose to this width")
+
+    positiveWidth input = case readMaybe @Integer input of
+      Just columns | columns > 0 && columns <= toInteger (maxBound @Int) -> Right (fromInteger columns)
+      _ -> Left "Expected a positive width"
 
 topicNames :: Text
 topicNames = Text.intercalate ", " (map fst topicSummaries)

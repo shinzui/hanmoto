@@ -1,5 +1,11 @@
 # Bundle Update Log
 
+## 2026-12-15
+
+* **Update**: FRIC-26 accepted: Retained the runtime cohort after verifying both build paths and provider launch contracts.
+
+* **Addition**: FRIC-26 records detour tooling friction with mori://shinzui/haskell-nix: The retained Nix application scope uses an older Baikai release
+
 ## 2026-12-04
 
 * **Update**: FRIC-25 accepted: Keep both engine checks with a fixture boundary at their common viewer scenario.

@@ -5,20 +5,29 @@ module CliConfig
     CliOptions (..),
     cliOptions,
     configure,
+    Override,
+    AssistSettings (..),
+    SetupStatus (..),
+    assistOverrides,
+    withOverrides,
+    configureAssist,
     canonicalEndpoint,
     isDiagnostic,
     configExit,
   )
 where
 
+import Baikai.Interactive (InteractiveProvider (..), renderInteractiveProvider)
+import Baikai.ThinkingLevel (ThinkingLevel, parseThinkingLevel, renderThinkingLevel)
 import Control.Applicative (many, (<|>))
 import Control.Monad (guard)
 import Data.Aeson (encode, object, (.=))
 import Data.ByteString.Lazy qualified as Lazy
-import Data.Char (isAlphaNum, isAscii, toLower)
+import Data.Char (isAlphaNum, isAscii, isControl, toLower)
+import Data.Either (isRight)
 import Data.List (find, isInfixOf)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isJust)
+import Data.Maybe (catMaybes, fromMaybe, isJust)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -64,8 +73,19 @@ data Settings = Settings
     servers :: !(Either Text [Profile]),
     endpoint :: !(Either Text BaseUrl),
     token :: !(Maybe Text),
-    tokenFile :: !(Maybe Text)
+    tokenFile :: !(Maybe Text),
+    provider :: !(Maybe (Either Text InteractiveProvider)),
+    model :: !(Maybe (Either Text Text)),
+    effort :: !(Maybe (Either Text ThinkingLevel))
   }
+
+data AssistSettings = AssistSettings
+  { provider :: !InteractiveProvider,
+    model :: !(Maybe Text),
+    effort :: !(Maybe ThinkingLevel)
+  }
+
+data SetupStatus = ProfileSelected | UnknownProfile | DirectEndpoint | NoServerSelected
 
 data Override = GenericOverride !CliOverride | NamedOverride !Text !Key !Text
 
@@ -83,14 +103,29 @@ cliOptions =
       )
     <*> diagnosticModeOptions
   where
-    named name key metavarName help =
-      NamedOverride (Text.pack ("--" <> name)) key <$> Options.strOption (Options.long name <> Options.metavar metavarName <> Options.help help)
     -- Use Settei's reader through its public parser so key syntax and safe
     -- argument provenance agree with ordinary --set occurrences.
     overrideReader = Options.eitherReader $ \value ->
       case Options.execParserPure Options.defaultPrefs (Options.info overrideOptions mempty) ["--set", value] of
         Options.Success [parsed] -> Right parsed
         _ -> Left "expected a configuration KEY=VALUE"
+
+named :: String -> Key -> String -> String -> Options.Parser Override
+named name key metavarName help =
+  NamedOverride (Text.pack ("--" <> name)) key <$> Options.strOption (Options.long name <> Options.metavar metavarName <> Options.help help)
+
+assistOverrides :: Options.Parser [Override]
+assistOverrides =
+  catMaybes
+    <$> traverse
+      Options.optional
+      [ named "provider" providerKey "claude|codex" "Choose the interactive provider",
+        named "model" modelKey "MODEL" "Use this provider model",
+        named "effort" effortKey "LEVEL" "Set reasoning effort"
+      ]
+
+withOverrides :: CliOptions -> [Override] -> CliOptions
+withOverrides (CliOptions paths rootOverrides mode) overrides = CliOptions paths (rootOverrides <> overrides) mode
 
 isDiagnostic :: CliOptions -> Bool
 isDiagnostic (CliOptions _ _ mode) = mode /= NoDiagnostic
@@ -101,38 +136,79 @@ configure (CliOptions paths overrides mode) =
     DiagnosticRejected detail -> configExit 4 detail
     DiagnosticRendered output -> TextIO.putStr output >> exitSuccess
     DiagnosticNeedsRuntime runtime -> do
-      environment <- getEnvironment
-      defaultDir <- getXdgDirectory XdgConfig "hanmoto"
-      let defaultPath = defaultDir </> "config.yaml"
-      present <- doesPathExist defaultPath
-      files <- traverse load ([defaultPath | present] <> paths)
-      let snapshot = envSnapshot [(Text.pack key, Text.pack value) | (key, value) <- environment]
-          layers = [builtIn] <> files <> [environmentSource declarations snapshot] <> zipWith overrideSource [1 :: Int ..] overrides
-          hasFlag key = any ((== key) . overrideKey) overrides
+      (environment, resolved) <- resolveSettings (configExit 3) paths overrides
+      let hasFlag key = any ((== key) . overrideKey) overrides
           hasEnv name = isJust (lookup name environment)
           explicitServer = hasFlag serverKey || hasEnv "HANMOTO_SERVER"
           explicitEndpoint = hasFlag endpointKey || hasEnv "HANMOTO_ENDPOINT"
           explicitFile = hasFlag tokenFileKey
           selection = select explicitServer explicitEndpoint explicitFile (hasEnv "HANMOTO_TOKEN_FILE")
-          rules =
-            either (error . show) id $
-              validators
-                settings
-                [ check (InvariantRule "unique-server-names") [serversKey] "Server profile names must be unique" uniqueNames,
-                  invariant
-                    (InvariantRule "selected-target")
-                    [serverKey, serversKey, endpointKey, tokenKey, tokenFileKey]
-                    "Select a configured server or use a direct endpoint with legacy credentials"
-                    (either (pure . violationWithDetail) (const []) . selection)
-                ]
-          resolved = resolve (ResolveOptions RejectUnknownKeys) layers settings
-      case validatedDiagnostic runtime (validate rules (publicReport resolved)) of
+          targetRule =
+            invariant
+              (InvariantRule "selected-target")
+              [serverKey, serversKey, endpointKey, tokenKey, tokenFileKey]
+              "Select a configured server or use a direct endpoint with legacy credentials"
+              (either (pure . violationWithDetail) (const []) . selection)
+      case validatedDiagnostic runtime (validate (settingsValidators [targetRule]) (publicReport resolved)) of
         DiagnosticFailure problem -> configExit 4 problem
         DiagnosticOutput output -> TextIO.putStr output >> exitSuccess
         DiagnosticContinue values -> either (configExit 4) pure (selection values)
   where
-    load path = readYamlSource (yamlSourceOptions "configuration file") path >>= either (configExit 3 . renderYamlErrorsText) pure
     deployment = deploymentContract (ContractInputs (inputBindings declarations) [builtIn] Nothing) settings
+
+configureAssist :: CliOptions -> IO (SetupStatus, AssistSettings)
+configureAssist (CliOptions paths overrides _) = do
+  (environment, resolved) <- resolveSettings (const (configExit 3 "Could not load Hanmoto configuration.")) paths overrides
+  let explicitEndpoint = any ((== endpointKey) . overrideKey) overrides || isJust (lookup "HANMOTO_ENDPOINT" environment)
+      validated = validate (settingsValidators []) (publicReport resolved)
+      invalid = configExit 4 "Invalid Hanmoto configuration for agent assist. See hanmoto help agent."
+  case validated.answer of
+    Left _ -> invalid
+    Right values -> either (const invalid) pure ((,) <$> assistSetup explicitEndpoint values <*> assistSettings values)
+
+assistSetup :: Bool -> Settings -> Either Text SetupStatus
+assistSetup explicitEndpoint values = do
+  profiles <- values.servers
+  selected <- sequence values.server
+  _ <- values.endpoint
+  pure $ case selected of
+    Just name | any (\(Profile label _ _) -> label == name) profiles -> ProfileSelected
+    Just _ -> UnknownProfile
+    Nothing | explicitEndpoint -> DirectEndpoint
+    Nothing -> NoServerSelected
+
+assistSettings :: Settings -> Either Text AssistSettings
+assistSettings values =
+  AssistSettings
+    <$> (fromMaybe InteractiveClaude <$> sequence values.provider)
+    <*> sequence values.model
+    <*> sequence values.effort
+
+resolveSettings :: (Text -> IO Source) -> [FilePath] -> [Override] -> IO ([(String, String)], ResolveResult Settings)
+resolveSettings fileError paths overrides = do
+  environment <- getEnvironment
+  defaultDir <- getXdgDirectory XdgConfig "hanmoto"
+  let defaultPath = defaultDir </> "config.yaml"
+  present <- doesPathExist defaultPath
+  files <- traverse load ([defaultPath | present] <> paths)
+  let snapshot = envSnapshot [(Text.pack key, Text.pack value) | (key, value) <- environment]
+      layers = [builtIn] <> files <> [environmentSource declarations snapshot] <> zipWith overrideSource [1 :: Int ..] overrides
+  pure (environment, resolve (ResolveOptions RejectUnknownKeys) layers settings)
+  where
+    load path = readYamlSource (yamlSourceOptions "configuration file") path >>= either (fileError . renderYamlErrorsText) pure
+
+settingsValidators :: [Validator Settings] -> Validators Settings
+settingsValidators additional =
+  either (error . show) id $
+    validators settings $
+      [ check (InvariantRule "unique-server-names") [serversKey] "Server profile names must be unique" uniqueNames,
+        check
+          (InvariantRule "agent-assist-settings")
+          [providerKey, modelKey, effortKey]
+          "Use claude or codex, a nonempty model identifier and a supported reasoning effort"
+          (isRight . assistSettings)
+      ]
+        <> additional
 
 configExit :: Int -> Text -> IO a
 configExit code detail = do
@@ -200,7 +276,10 @@ publicReport resolved = resolved {Resolve.report = clean resolved.report}
       Map.fromList
         [ (serverKey, maybe "<invalid>" (render id) . (.server)),
           (serversKey, render renderProfiles . (.servers)),
-          (endpointKey, render (Text.pack . showBaseUrl) . (.endpoint))
+          (endpointKey, render (Text.pack . showBaseUrl) . (.endpoint)),
+          (providerKey, maybe "<invalid>" (render renderInteractiveProvider) . (.provider)),
+          (modelKey, maybe "<invalid>" (render id) . (.model)),
+          (effortKey, maybe "<invalid>" (render renderThinkingLevel) . (.effort))
         ]
 
 declarations :: Bindings
@@ -210,7 +289,10 @@ declarations =
       [ binding (EnvName "HANMOTO_SERVER") serverKey,
         binding (EnvName "HANMOTO_ENDPOINT") endpointKey,
         binding (EnvName "HANMOTO_TOKEN") tokenKey,
-        binding (EnvName "HANMOTO_TOKEN_FILE") tokenFileKey
+        binding (EnvName "HANMOTO_TOKEN_FILE") tokenFileKey,
+        binding (EnvName "HANMOTO_AGENT_ASSIST_PROVIDER") providerKey,
+        binding (EnvName "HANMOTO_AGENT_ASSIST_MODEL") modelKey,
+        binding (EnvName "HANMOTO_AGENT_ASSIST_EFFORT") effortKey
       ]
 
 builtIn :: Source
@@ -224,6 +306,28 @@ settings =
     <*> required (checkedPublic endpointKey "Direct Hanmoto management endpoint" (urlDecoder "an HTTPS management URL or an HTTP loopback URL" (managementUrl True)) (Text.pack . showBaseUrl))
     <*> optional (secretSetting tokenKey "Shomei access token for direct use" textDecoder)
     <*> optional (secretSetting tokenFileKey "Path to a file containing a Shomei token" textDecoder)
+    <*> optional (checkedPublic providerKey "Interactive provider for agent assist" providerDecoder renderInteractiveProvider)
+    <*> optional (checkedPublic modelKey "Provider model for agent assist" modelDecoder id)
+    <*> optional (checkedPublic effortKey "Reasoning effort for agent assist" effortDecoder renderThinkingLevel)
+
+providerDecoder :: Decoder InteractiveProvider
+providerDecoder = parsedDecoder "claude or codex" $ \case
+  "claude" -> Right InteractiveClaude
+  "codex" -> Right InteractiveCodex
+  _ -> Left ""
+
+modelDecoder :: Decoder Text
+modelDecoder = parsedDecoder "a nonempty model identifier without control characters or a leading dash" $ \raw ->
+  let model = Text.strip raw
+   in if Text.null model || "-" `Text.isPrefixOf` model || Text.any isControl raw then Left "" else Right model
+
+effortDecoder :: Decoder ThinkingLevel
+effortDecoder = parsedDecoder "minimal, low, medium, high, xhigh or max" (maybe (Left "") Right . parseThinkingLevel)
+
+providerKey, modelKey, effortKey :: Key
+providerKey = settingKey "agent.assist.provider"
+modelKey = settingKey "agent.assist.model"
+effortKey = settingKey "agent.assist.effort"
 
 serverKey, serversKey, endpointKey, tokenKey, tokenFileKey :: Key
 serverKey = settingKey "server"

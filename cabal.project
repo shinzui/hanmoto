@@ -36,5 +36,14 @@ constraints:
   settei-yaml ==0.3.0.0,
   unicode-data ==0.9.0
 
--- Build the released SDK against the versions retained by the Nix application scope.
-allow-newer: unkai:crypton, unkai:crypton-x509, unkai:crypton-x509-store, unkai-core:base64, unkai-core:http-api-data
+-- Match the SDK compatibility exceptions in the retained Nix application scope.
+allow-newer:
+  -- mori://MercuryTechnologies/claude/packages/claude uses ToHttpApiData,
+  -- which is retained in 0.7, and builds with the retained TLS client.
+  unkai:crypton,
+  unkai:crypton-x509,
+  unkai:crypton-x509-store,
+  unkai-core:base64,
+  unkai-core:http-api-data,
+  claude:http-api-data,
+  claude:http-client-tls

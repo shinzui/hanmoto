@@ -11,6 +11,12 @@ provenance:
     model: "gpt-6.3-astra"
     harness: "codex-cli"
     at: 2026-12-15T12:17:32Z
+  revisions:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-12-15T12:32:29Z
+      mode: "implement"
+      note: "Implement preview and both interactive provider launches"
 ---
 
 # Launch interactive agent assistance from the Hanmoto CLI
@@ -27,16 +33,24 @@ A publisher can ask an interactive coding assistant how to configure Hanmoto, fi
 
 ## Progress
 
-- [ ] Debug mode prints useful, reproducible context from the current workspace and shipped guides without launching a provider or authenticating.
-- [ ] Both interactive providers receive the previewed context and requested settings, respect their safety policies and return their exit codes in Cabal and packaged tests.
+- [x] 2026-12-15. The packaged preview matched the real help index and passed checks inside and outside a temporary Git worktree, with no provider installed.
+- [x] 2026-12-15. Cabal and the packaged CLI passed provider argument, environment, diagnostics, state, configuration precedence and exit-code checks using fakes. The incompatible-safety check refused before spawn and used the sanitized exit 1 path.
 
 ## Surprises & Discoveries
+
+The pinned Nix application scope selects Baikai 0.8.0.0 with the 0.7.1.1 Claude and OpenAI launchers. Verified releases and tags for that cohort support both launch policies and share an effort vocabulary of minimal through max. Cabal and Nix use the same released API. Cabal needed the same two SDK upper-bound exceptions already applied in the Nix runtime for `http-api-data` and `http-client-tls`. Baikai removes surrounding whitespace from the system context. Hanmoto passes the context body unchanged and adds the stdout line terminator only for the preview. [FRIC-26](../friction-log/26-the-retained-nix-application-scope-uses-an-older-baikai-release.md)
 
 ## Decision Log
 
 2026-12-15. Start with Claude Code as the documented default and offer Codex explicitly. Keep the user question separate from trusted guidance. Limit repository discovery to worktree and mapping-file presence so a repository cannot inject publication content or instructions into the system prompt. Hanmoto has no installed skill kit to attach.
 
+2026-12-15. Apply named assist flags as the final Settei layer for both assist and root diagnostics. Diagnostics still enforce management target selection and exit before any provider launch.
+
 ## Outcomes & Retrospective
+
+The preview and both provider launches use the same context body. Tests compare it against the help index and observe both providers with isolated homes. Both providers received the caller's working directory and preserved the question as one positional argument. See [ADR 020](../adr/020-keep-cli-discovery-and-assist-outside-management.md) for the dispatch, data and permission boundaries.
+
+Accepted [FRIC-26](../friction-log/26-the-retained-nix-application-scope-uses-an-older-baikai-release.md) after verifying the retained cohort in Cabal and Nix.
 
 ## Context and Orientation
 
@@ -104,6 +118,16 @@ python3 -B tests/acceptance/cli-assist.py "$out/bin/hanmoto"
 Create `tests/acceptance/cli-assist.py` taking one absolute executable path. Use temporary homes, controlled PATH, timeouts, no live credentials and fake executables named `claude` and `codex` that write received arguments, working directory and selected environment presence checks to a fixture file. Ensure tests cannot fall through to installed providers. Compare debug output inside and outside a temporary Git repo, before and after creating a mapping file. Confirm topic parity including the new agent guide. A missing config, no default server and no provider must still permit a preview. A broken explicit file must fail safely. Use sentinel values in environment, token file, mapping, pending state and configuration. Verify no sentinel reaches output or provider arguments, no Hanmoto environment survives launch and no state is created or changed. Debug and diagnostics must never invoke the fakes.
 
 Test default and explicit provider selection, YAML, environment, root overrides, named options, invalid values and precedence. Require Claude's system prompt to match the preview and Codex's positional prompt to contain the same context before the question. Verify the separator, model, translated effort and Codex policy, with no extra permissions. A question containing spaces, shell punctuation or a leading dash after the separator must remain data. Have each fake exit 0 and 17 and verify exact propagation. Test a missing executable and a refused request with no retry. Exercise a deliberately incompatible safety request through a small Haskell test of the Baikai command builder and Hanmoto's refusal handler if normal options cannot construct it. No paid session is needed.
+
+The refusal check uses the released Claude command builder with a Codex-only policy, then passes the launcher's refusal through Hanmoto's handler. Run this in `cabal repl exe:hanmoto` and expect the fixed safety-policy error and `Left (ExitFailure 1)`.
+
+```haskell
+:module *AgentAssist
+import System.Exit (ExitCode)
+let incompatible = (Interactive.interactiveLaunchRequest "fixture") {Interactive.safety = Interactive.CodexSandbox Interactive.CodexReadOnly Interactive.CodexApprovalOnRequest}
+let cfg = Claude.defaultClaudeInteractiveConfig
+case Claude.claudeInteractiveCommand cfg incompatible of { Left _ -> try @ExitCode (Claude.launchClaudeInteractive cfg incompatible >>= finishLaunch "claude" . Right) >>= print; Right _ -> putStrLn "Unexpectedly accepted incompatible safety request" }
+```
 
 ## Idempotence and Recovery
 

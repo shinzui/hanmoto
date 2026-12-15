@@ -91,6 +91,8 @@ Install the CLI with `nix profile install .#hanmoto`. Add the profiles from your
 
 Run `hanmoto --version` to identify the installed version and build revision. Run `hanmoto help` to list the offline guides or `hanmoto help publish` to get started.
 
+Run `hanmoto agent assist --debug` to preview the local publishing context. Omit `--debug` to send the context and your optional question to an interactive Claude Code session, or add `--provider codex` for Codex. See `hanmoto help agent` for settings and permissions.
+
 ## Standalone management
 
 Run the Hanmoto migrations, load [the publication schema](config/publication.en)

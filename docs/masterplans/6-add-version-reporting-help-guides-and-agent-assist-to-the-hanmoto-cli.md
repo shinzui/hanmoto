@@ -50,7 +50,7 @@ The [version pattern](mori://shinzui/haskell-jitsurei/docs/cli-version-git-sha) 
 |---|-------|------|-----------|-----------|--------|
 | 30 | Report the Hanmoto CLI version and build revision | [docs/plans/30-report-the-hanmoto-cli-version-and-build-revision.md](../plans/30-report-the-hanmoto-cli-version-and-build-revision.md) | None | None | Complete |
 | 31 | Embed offline guides in the Hanmoto CLI | [docs/plans/31-embed-offline-guides-in-the-hanmoto-cli.md](../plans/31-embed-offline-guides-in-the-hanmoto-cli.md) | None | None | Complete |
-| 32 | Launch interactive agent assistance from the Hanmoto CLI | [docs/plans/32-launch-interactive-agent-assistance-from-the-hanmoto-cli.md](../plans/32-launch-interactive-agent-assistance-from-the-hanmoto-cli.md) | EP-31 | None | Not Started |
+| 32 | Launch interactive agent assistance from the Hanmoto CLI | [docs/plans/32-launch-interactive-agent-assistance-from-the-hanmoto-cli.md](../plans/32-launch-interactive-agent-assistance-from-the-hanmoto-cli.md) | EP-31 | None | Complete |
 
 ## Dependency Graph
 
@@ -73,11 +73,11 @@ for suite in cli-version cli-help cli-assist; do
 done
 ```
 
-All checks must pass, including version on a clean revision, guides from outside the checkout and matching debug and provider context. During implementation record the durable local dispatch and provider data boundary in `docs/adr/` if adopted. Review the three decision logs for further durable changes at closeout.
+All checks must pass, including version on a clean revision, guides from outside the checkout and matching debug and provider context. The local dispatch and provider data boundary are recorded in [ADR 020](../adr/020-keep-cli-discovery-and-assist-outside-management.md). Review the three decision logs for further durable changes at closeout.
 
 ## Progress
 
-Version reporting and offline guides passed their Cabal and packaged checks. Assist is ready. Combined packaged acceptance and publication regression checks remain open.
+All three children are complete. The combined packaged acceptance and publication regression checks passed on 2026-12-15.
 
 ## Surprises & Discoveries
 
@@ -86,3 +86,7 @@ Version reporting and offline guides passed their Cabal and packaged checks. Ass
 2026-12-15. Share a single topic registry between the CLI and the assistant so guidance stays discoverable when topics change. This makes guides a prerequisite for assist. The version option can ship on its own.
 
 ## Outcomes & Retrospective
+
+The installed CLI reports its build version and embeds six offline guides. The interactive publishing assistant previews its context before launch and provides that same context to the chosen provider. One shared guide registry drives the index, topic usage and assistant context. [ADR 020](../adr/020-keep-cli-discovery-and-assist-outside-management.md)
+
+The version, guide and assist suites passed against Cabal and the same packaged CLI. The clean build reported its Git revision, the source-only rendering omitted the suffix and both fake providers preserved their exit codes. The existing CLI configuration and PostgreSQL-backed management and publication tests passed through `just cli-publish-test`.
