@@ -34,17 +34,19 @@ A bug report should identify the exact CLI someone ran, even on a laptop without
 ## Progress
 
 - [x] 2026-12-15. Cabal reported `hanmoto v0.1.0.0 (564a3a3)` with invalid configuration and from a different Git repository. The version and configuration suites passed.
-- [ ] The packaged Nix build reports its own revision and the source-only fallback is verified.
+- [x] 2026-12-15. The clean Nix build reported `hanmoto v0.1.0.0 (c34e89a)` and passed the exact-revision suite. The dirty build and all three pure rendering cases passed.
 
 ## Surprises & Discoveries
 
-The Nix override passes the macro as one configure argument. `builtins.toJSON` quotes the short revision for CPP. The dirty build reported `hanmoto v0.1.0.0 (dirty)` and a GHCi assertion covered all three pure rendering cases. The clean Nix comparison is pending.
+The Nix override passes the macro as one configure argument. `builtins.toJSON` quotes the short revision for CPP. The dirty build reported `hanmoto v0.1.0.0 (dirty)` and a GHCi assertion covered all three pure rendering cases.
 
 ## Decision Log
 
 2026-12-15. Use the package's generated version and compile-time revision. Running Git at invocation would identify the user's publication repository instead of the executable.
 
 ## Outcomes & Retrospective
+
+The root version option works before configuration in the Cabal and packaged executables. Cabal uses the revision from compilation. Nix embeds the source snapshot revision. Builds without either source of revision metadata omit the suffix.
 
 ## Context and Orientation
 

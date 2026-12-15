@@ -32,6 +32,7 @@ import Hanmoto.Publication.Identity (parseRevisionId)
 import Hanmoto.Publication.Manifest qualified as Manifest
 import Hanmoto.Publication.Revision (operationKey)
 import Hanmoto.Session.Api (SessionRoutes (current), SessionView (..))
+import Help qualified
 import Network.HTTP.Client qualified as HTTP
 import Network.HTTP.Client.TLS (tlsManagerSettings)
 import Network.HTTP.Types.Status (statusCode)
@@ -60,6 +61,8 @@ data Command
   | Associate !Text !(Maybe Text) !AssociationRequest
   | Dissociate !Text !(Maybe Text)
   | Logout
+
+data Invocation = Management Command | Guides Help.HelpCommand
 
 data PublishOptions = PublishOptions
   { path :: !FilePath,
@@ -90,15 +93,20 @@ main = do
   let version = Options.infoOption (Text.unpack appVersionWithGit) (Options.long "version" <> Options.help "Show the version and build revision")
       info = Options.info (parser <**> Options.helper <**> version) (Options.fullDesc <> Options.progDesc "Publish and manage HTML revisions")
       parsed = Options.execParserPure Options.defaultPrefs info arguments
-  (options, command) <- case parsed of
+  (options, invocation) <- case parsed of
     Options.Failure failure
       | (_, ExitFailure _) <- Options.renderFailure failure "hanmoto" ->
           configExit 2 "Invalid command or configuration arguments. See hanmoto --help"
     _ -> Options.handleParseResult parsed
-  let missingCommand = configExit 2 "Specify a command. See hanmoto --help"
-  when (isNothing command && not (isDiagnostic options)) missingCommand
+  when (isDiagnostic options) (configure options >> exitSuccess)
+  case invocation of
+    Nothing -> configExit 2 "Specify a command. See hanmoto --help"
+    Just (Guides command) -> Help.handleHelpCommand command
+    Just (Management action) -> runManagement options action
+
+runManagement :: CliOptions -> Command -> IO ()
+runManagement options action = do
   (target, credentials) <- configure options
-  action <- maybe missingCommand pure command
   case action of
     Logout -> logout target credentials >> exitSuccess
     _ -> pure ()
@@ -485,7 +493,7 @@ putSigned connection upload asset target = do
         _ | attempts > 0 -> liftIO (threadDelay 250_000) >> send request (attempts - 1)
         _ -> throwError (Local "The staging upload failed")
 
-parser :: Options.Parser (CliOptions, Maybe Command)
+parser :: Options.Parser (CliOptions, Maybe Invocation)
 parser =
   (,)
     <$> cliOptions
@@ -493,20 +501,19 @@ parser =
   where
     command =
       Options.hsubparser
-        ( Options.command "publish" (Options.info (Publish <$> publishOptions <**> Options.helper) (Options.progDesc "Publish a file or directory"))
-            <> Options.command "list" (Options.info (list <**> Options.helper) (Options.progDesc "List publications you can see"))
-            <> Options.command "revisions" (Options.info (revisions <**> Options.helper) (Options.progDesc "Read revision history or a label"))
-            <> Options.command "current" (Options.info (current <**> Options.helper) (Options.progDesc "Move the current revision"))
-            <> Options.command "share" (Options.info (sharing <**> Options.helper) (Options.progDesc "Create or revoke a guest link"))
-            <> Options.command "associate" (Options.info (associate <**> Options.helper) (Options.progDesc "Associate a publication with a Mori project and slug"))
-            <> Options.command "dissociate" (Options.info (dissociate <**> Options.helper) (Options.progDesc "Remove a publication's Mori project association"))
-            <> Options.command
-              "auth"
-              ( Options.info
-                  (Options.hsubparser (Options.command "logout" (Options.info (pure Logout <**> Options.helper) (Options.progDesc "Clear this server's saved personal sign-in"))) <**> Options.helper)
-                  (Options.progDesc "Manage personal sign-in")
-              )
+        ( Options.command "help" (Options.info (Guides <$> Help.helpCommandParser <**> Options.helper) (Options.progDesc "Read offline help topics"))
+            <> management "publish" (Publish <$> publishOptions) "Publish a file or directory"
+            <> management "list" list "List publications you can see"
+            <> management "revisions" revisions "Read revision history or a label"
+            <> management "current" current "Move the current revision"
+            <> management "share" sharing "Create or revoke a guest link"
+            <> management "associate" associate "Associate a publication with a Mori project and slug"
+            <> management "dissociate" dissociate "Remove a publication's Mori project association"
+            <> management "auth" auth "Manage personal sign-in"
         )
+    management name action description =
+      Options.command name (Options.info (Management <$> action <**> Options.helper) (Options.progDesc description))
+    auth = Options.hsubparser (Options.command "logout" (Options.info (pure Logout <**> Options.helper) (Options.progDesc "Clear this server's saved personal sign-in")))
     list =
       List
         <$> Options.optional (urlPieceOption "status" "STATUS" "active (the default) or archived")

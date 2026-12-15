@@ -11,6 +11,12 @@ provenance:
     model: "gpt-6.3-astra"
     harness: "codex-cli"
     at: 2026-12-15T12:17:32Z
+  revisions:
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-12-15T12:29:05Z
+      mode: "implement"
+      note: "Ship and verify embedded offline help topics"
 ---
 
 # Embed offline guides in the Hanmoto CLI
@@ -27,8 +33,8 @@ A first-time publisher can read setup instructions before configuring Hanmoto. B
 
 ## Progress
 
-- [ ] The offline index and config guide work with a broken user config and retain normal parser help and diagnostics.
-- [ ] All publishing guides ship in Cabal and Nix, with tested terminal wrapping and verbatim redirected output.
+- [x] 2026-12-15. The index and config guide work from an isolated directory with broken YAML. Root and nested usage, sanitized failures and diagnostic precedence passed.
+- [x] 2026-12-15. Cabal and the packaged Nix executable passed the byte-for-byte, source distribution and pseudo-terminal checks for all five guides. Existing configuration tests passed.
 
 ## Surprises & Discoveries
 
@@ -37,6 +43,8 @@ A first-time publisher can read setup instructions before configuring Hanmoto. B
 2026-12-15. Keep the index deterministic and noninteractive for this small catalog. Use a shared registry for index, lookup, usage and assistant discovery. Send unknown topics to stderr with exit 2, consistent with Hanmoto usage errors.
 
 ## Outcomes & Retrospective
+
+The binary embeds five guides and uses one topic registry for lookup, index and usage. A diagnostic request always takes the existing configuration path. Guides use local dispatch and therefore also work before initial setup. The same registry is ready for assistant context.
 
 ## Context and Orientation
 
