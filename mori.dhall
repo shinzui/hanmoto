@@ -27,6 +27,7 @@ let documentationProfile = \(exportName : Text) ->
 
 in  Schema.Project::{
     , project = Schema.ProjectIdentity::{
+      , stableId = Some "project_01ma097e66er7bax5tdxp7w0nw"
       , name = "hanmoto"
       , namespace = "shinzui"
       , type = Schema.PackageType.Application
