@@ -1,7 +1,7 @@
--- Upstream has no release tags; the pin is the commit `mori schema upgrade` selected (2026-11-24).
+-- Upstream has no release tags; the pin is the commit `mori schema upgrade` selected (2026-12-16).
 let Schema =
-      https://raw.githubusercontent.com/shinzui/mori-schema/1ed7527a9132dd3f4f2251c2ab7891fadb7006e8/package.dhall
-        sha256:30f64b8cbeb90ab5afa76a523b05da707006bc31e886eec0aeb79e36f8b0afa1
+      https://raw.githubusercontent.com/shinzui/mori-schema/b8e715402b0f2174763590946d4573d32d292ca0/package.dhall
+        sha256:04ed841410adb9a6c574b903aa10633127b3f0ba4344a242f434f6482a5f6886
 
 let package = \(suffix : Text) ->
       Schema.Package::{

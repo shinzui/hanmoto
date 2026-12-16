@@ -1,5 +1,5 @@
 let AgentPlans =
-      https://raw.githubusercontent.com/shinzui/mori-schema/1ed7527a9132dd3f4f2251c2ab7891fadb7006e8/extensions/agent-plans/package.dhall
+      https://raw.githubusercontent.com/shinzui/mori-schema/b8e715402b0f2174763590946d4573d32d292ca0/extensions/agent-plans/package.dhall
         sha256:0b567808087da1924fb121df044c9432f676bb81305d5373809e3182d054943b
 
 let planned =
