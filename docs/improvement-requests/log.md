@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-12-17
+* **Add**: Propose IR-6 for granting, verifying, and revoking named publication access through the Hanmoto CLI.
+
 ## 2026-12-07
 * **Add**: Propose IR-5 from `mori://shinzui/kizashi/plans/63-route-resource-changes-to-shiori-followers`: carry the unpinned association reference current at commit time on every fact that makes a revision current, so Kizashi can route the change to Shiori followers through Kawa without calling Hanmoto.
 * **Add**: Propose IR-4 from `mori://shinzui/shiori/plans/5-resolve-targets-through-their-owners`: map a Mori publication reference to its publication under the caller's own authority, with hidden and unknown publications indistinguishable, so Shiori can drop its indexer credential.
