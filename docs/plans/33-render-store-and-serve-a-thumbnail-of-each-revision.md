@@ -10,6 +10,18 @@ provenance:
     model: "claude-fable-5-2"
     harness: "claude-code"
     at: 2026-12-17T03:25:57Z
+  reviews:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-18T03:39:19Z
+      verdict: "changes-requested"
+      note: "The CLI accepted 404 and navigated pages. Require observable capture, enforce network isolation and use Nagare’s shared image."
+  revisions:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-18T03:39:19Z
+      mode: "update"
+      note: "Specify tested Playwright and CDP capture, isolated asset delivery, early Linux checks, lease safety and one shared image."
 ---
 
 # Render, store and serve a thumbnail of each revision
@@ -22,24 +34,22 @@ Record friction met while implementing in the friction-log bundle as it occurs (
 
 ## Purpose / Big Picture
 
-People find a publication in a list by its title today, and titles are often alike. After this
-change every revision has a small picture of the top of its entry page, a **thumbnail**, and a
-client such as the web console can show it next to the title so a person recognizes the page
-at a glance.
+People find publications by title today, and titles are often alike. A **thumbnail** is
+a small picture of the top of a revision's entry page. The web console can show it next
+to the title so readers recognize the page at a glance.
 
-Hanmoto takes the picture itself, once, shortly after a revision is published. It keeps the
-picture with the revision's other bytes, serves it only to callers who may read that revision,
-and deletes it when the revision is withdrawn or the publication is erased. A client gets it
-with one request:
+Hanmoto queues a capture at publish time, stores the first successful picture beside
+the revision's other bytes and deletes it on withdrawal or erasure. An authorized client
+can request it with one call.
 
 ```text
 GET /v1/publications/{publication}/revisions/{revision}/thumbnail
 ```
 
 The answer is a 640×400 WebP image with an `ETag`, or `404` with the problem code
-`thumbnail_unavailable` while no picture exists. You can see it working by publishing a page
-with the `hanmoto` command, waiting a few seconds, and saving that URL to a file with `curl`:
-the file opens as a picture of the page you published.
+`thumbnail_unavailable` while the picture is pending or if capture fails. Publish a page
+with `hanmoto`, wait a few seconds and save that URL to a file with `curl`. Open the file
+to see the first screen of the page.
 
 The console that asked for this is planned in
 `mori://shinzui/hanmoto-ui/plans/9-show-publication-thumbnails-that-hanmoto-renders-and-stores`.
@@ -48,7 +58,8 @@ That plan builds against the route above and turns its feature on once this plan
 
 ## Progress
 
-- [ ] Milestone 1: the renderer turns a stored revision into a picture. `just renderer-test`
+- [ ] Milestone 1: the isolated renderer captures the intended entry. The Linux image passes
+      its sandbox, network and process cleanup checks. `just renderer-test`
       passes and leaves `.dev/renderer-test-architecture.webp`, a 640×400 picture of
       `docs/artifacts/hanmoto-architecture.html` that a person can open.
 - [ ] Milestone 2: Hanmoto queues, stores and deletes thumbnails. Publishing queues one, the
@@ -67,12 +78,14 @@ That plan builds against the route above and turns its feature on once this plan
 
 ## Surprises & Discoveries
 
-Document unexpected behaviors, bugs, optimizations, or insights discovered during
-implementation. Provide concise evidence. Friction with the tools, documents, and processes
-used to do the work belongs in the friction log (see FRICTION.md); cite an entry's FRIC-N
-handle here only when it also changed the plan.
+On 2026-12-17 the proposed Chromium command returned success and a valid 640×400
+WebP both for a missing entry and for a page that navigated to that error. The two files
+were 1,192 bytes each. The ordinary architecture page still produced 24,508 bytes.
+A screenshot file alone cannot prove the entry was captured. See the experiments below.
 
-(None yet.)
+Nagare rejects a worker with a different image in `checkImageAgreement` before deployment.
+The shared-image constraint is explicit in [ADR 008](../adr/008-consume-platform-buckets-and-rotating-key-sets.md)
+and `mori://shinzui/nagare/docs/user-manual` (`deploying-apps.md`, “Multi-workload applications”).
 
 
 ## Decision Log
@@ -86,39 +99,39 @@ handle here only when it also changed the plan.
   client cannot do it: the console's preview frame is a sandboxed frame on another origin that
   the embedding page cannot read, and the gateway forbids screen capture with
   `Permissions-Policy: display-capture=()`. A console that rendered on its own server would
-  need a view grant per picture, which writes a `view_granted` activity entry for
-  administrators and counts a Kansoku page view, and it would keep copies that Hanmoto's
-  erasure cannot reach. The API calls the renderer, instead of the renderer polling the API,
+  need a view grant per picture. An inherited administrator grant writes a `view_granted`
+  activity entry, and a completed entry delivery can count a Kansoku page view.
+  Copies held by the console would also escape Hanmoto's erasure path.
+  The API calls the renderer, instead of the renderer polling the API,
   because then the renderer needs no credential for the API and no knowledge of the queue; it
   is a function from a revision to a picture.
   Date: 2026-12-16
 
-- Decision: The renderer reads publication storage with a read-only grant and serves the
-  revision's files to the browser itself, on a loopback port, with the gateway's response
-  headers. It does not load the page through the public gateway with a view grant, and the
-  API does not send it the files.
-  Rationale: Loading through the gateway would need a grant for a caller that is not a person,
-  a change to the gateway so the load is not counted as a page view, a path from the browser
-  to a public host, and HTTPS in every test. Sending the files would move up to 100 MB per
-  revision to draw one screen. Reading storage directly needs none of that and lets the
-  browser be cut off from every address except one loopback port. The cost is that the
-  renderer holds the same read access to all publications that the gateway holds. That is an
-  existing trust level in this system, and the renderer adds a browser sandbox between page
-  scripts and that access.
-  Date: 2026-12-16
+- **2026-12-17 — Keep storage reads in the trusted Haskell renderer.** It reads the
+  manifest once and supplies only requested files from that manifest over private pipes
+  to a fresh browser driver. The browser sees a synthetic HTTPS origin with gateway headers.
+  This supersedes the loopback HTTP server. It preserves relative asset loading without
+  giving the browser a network path or moving a whole 100 MB revision through the API.
+  The parent retains read access to the bucket like the gateway. It must never accept an
+  object key, digest or fetch URL from the page. A public gateway load would require a
+  grant and could count a page view.
 
-- Decision: The renderer drives Chromium through its command line (`--screenshot`), one
-  process per picture, started from Haskell. It never passes `--no-sandbox`. The browser is
-  given a proxy that does not exist and a bypass list naming only the loopback port that
-  serves the revision.
-  Rationale: The command line alone produced the wanted picture in 0.2 to 0.5 seconds in the
-  experiments recorded under Context and Orientation, so no Node.js driver, WebSocket client
-  or long-lived browser is needed. One process per picture means no state is shared between
-  publications and a stuck page is ended by killing its process. With the proxy flags a page
-  could reach nothing but the revision's own files; without the bypass list a page script
-  could navigate to another loopback listener and to link-local addresses, where cloud
-  metadata servers live.
-  Date: 2026-12-16
+- **2026-12-17 — Keep headless Chromium and replace the proposed screenshot command
+  with Playwright and the Chrome DevTools Protocol (CDP).** Playwright controls a real
+  browser, observes the entry response and navigation, and can answer requests from
+  memory. CDP is Chromium's control interface. Its screenshot command outputs WebP
+  directly and scales the visible rectangle. This adds Node and a matching driver to
+  the image, but avoids a second image encoder and catches the false successes above.
+  Use a fresh browser for each picture. Static HTML renderers miss script-driven pages.
+  A pool would need a separate proof of state isolation and recovery from hung scripts.
+
+- **2026-12-17 — Isolate the browser at the operating system boundary.** On Linux
+  put the driver and its descendants in a private network namespace (their own network
+  stack with no route out) and a private process ID namespace for teardown. Keep
+  Chromium's own sandbox enabled. Proxy settings and page policy alone cannot demonstrate
+  the required isolation. Package the runtime in the existing shared image and launch it
+  only in the renderer workload. This increases image size for all workloads. Prove the
+  combination early, before relying on it for queue and deployment work.
 
 - Decision: The picture is an object in publication storage, `thumbnails/<publication>/<revision>.webp`,
   written by the API. Its state lives in a PostgreSQL table. The picture is not stored in
@@ -140,15 +153,13 @@ handle here only when it also changed the plan.
   record would let an administrator read the first screen of every publication unseen.
   Recording an entry per thumbnail would bury the activity feed, because a list page asks for
   many at once. Withholding keeps the existing promise and costs administrators a placeholder
-  on publications where they hold no role of their own. This is the owner's call to change:
-  the alternative is to delete one check in the handler, and the console shows whatever the
-  route returns.
+  on publications where they hold no role of their own.
   Date: 2026-12-16
 
 - Decision: One picture per revision: the top 1280×800 CSS pixels of the entry page, scaled to
   640×400, WebP, at most 262,144 bytes, never rendered again once stored.
-  Rationale: Revisions are immutable, so the picture never goes stale and its `ETag` never
-  changes. These are the numbers the console plan builds against. 1280×800 is a common laptop
+  Rationale: The first stored capture fixes the preview and its `ETag` even for a page
+  whose JavaScript depends on time or randomness. These are the numbers the console plan builds against. 1280×800 is a common laptop
   viewport, and half scale keeps headings readable at 24 KB.
   Date: 2026-12-16
 
@@ -269,8 +280,8 @@ style-src 'unsafe-inline' <origin> data: blob:; font-src <origin> data: blob:;
 img-src <origin> data: blob:; media-src <origin> data: blob:; connect-src <origin>
 ```
 
-The page's scripts run, but in a sandbox with no origin of its own, and they can load nothing
-except the revision's own files. `serveFile` in the same module adds
+Scripts run in a sandbox with an opaque origin. The policy restricts resource loads.
+A top-level document can still attempt to navigate away. `serveFile` in the same module adds
 `Access-Control-Allow-Origin: null` and `Cross-Origin-Resource-Policy: cross-origin` to
 styles, scripts, fonts, images, audio and video (`embeddableAsset`), because a sandboxed page
 could not load them otherwise. `requestedFile` maps a request path to a manifest file. The
@@ -387,7 +398,8 @@ No ADR covers derived renditions of a revision or running a browser. Milestone 1
 
 ### What the experiments showed
 
-All of this was measured on 2026-12-16 on macOS with the headless Chromium that Playwright
+The CLI commands here are historical evidence. Use the driver under Interfaces
+and Dependencies for implementation. The original experiments ran on 2026-12-16 on macOS with the headless Chromium that Playwright
 installs (`chrome-headless-shell`, the browser without a window or user interface), against
 `docs/artifacts/hanmoto-architecture.html` served from a loopback server with the gateway's
 Content Security Policy.
@@ -414,20 +426,30 @@ that never stops was captured normally. `--timeout=3000` bounds the wait for a p
 image never finishes loading. Neither flag stops a script that loops forever: that process
 had to be killed from outside, and wrote no file.
 
-A proxy that does not exist cuts the browser off, but only with the right bypass list.
-With `--proxy-server=http://127.0.0.1:9` alone, a page could still open any loopback port and
-`localhost`, a script could navigate the page to another loopback listener, and the link-local
-address `169.254.169.254` was attempted directly. With
-`--proxy-bypass-list=<-loopback>;127.0.0.1:<port>` added, where `<port>` is the server holding
-the revision, the page loaded and every other target failed at the proxy: another loopback
-port, `localhost`, the link-local address, a private address and a public name. A page whose
-script navigated to another loopback listener produced a blank picture, not that listener's
-content.
+The earlier proxy tests blocked selected HTTP destinations with a custom bypass list.
+A blocked navigation still produced a blank picture. Those tests establish neither the
+identity of the captured document nor isolation of every network protocol.
 
-The package set this repository pins has what a Linux image needs, for `x86_64-linux`:
-`playwright-driver.components.chromium-headless-shell` (Playwright 1.61.1), `chromium` 152,
-and `noto-fonts-cjk-sans`. Whether Chromium's sandbox starts inside a Nagare pod was not
-tested and is the main risk of milestone 5.
+On 2026-12-17 the review repeated the command with the original 3-second virtual budget,
+10-second timeout and proxy flags on macOS using Playwright 1.65.1's Chromium headless
+shell (build 1255). A 404 response and a script assigning `location.href="/missing"`
+both passed the proposed exit, format, size and dimension checks. Playwright rejected
+the former by status and detected the latter through request interception.
+
+A second prototype fulfilled `https://render.invalid/~g/render/index.html` in memory with
+the gateway policy, waited three real seconds and used the CDP options below. The
+architecture page decoded to 640×400 at 23,926 bytes. A separate fixture loaded relative
+CSS with a blue border at desktop width and changed its background to green after two
+seconds. Decoded pixels at (300,20) and (300,200) were RGB (0,0,255) and (0,255,1).
+That valid page was only 1,926 bytes. A minimum byte count would reject real content.
+Setting only the Playwright device scale to 0.5 gave a 1280×800 CDP result in the first
+trial. Set the device scale to 1 and scale the capture rectangle explicitly.
+
+A local Apple container running Debian 13 as UID 65532 started the namespace command
+below with only loopback and PID 1. Remounting `/proc` was refused. This checked the
+launcher only. Chromium inside those namespaces with the image's fonts, the platform's
+restrictions and the read-only storage parent remains unverified.
+
 
 ### The design in one page
 
@@ -435,14 +457,14 @@ A new table, `hanmoto.revision_thumbnails`, has one row per revision that should
 picture, in state `pending`, `ready` or `failed`. Publishing inserts a `pending` row in the
 committing transaction. A migration inserts rows for revisions that already exist.
 
-A loop inside `hanmoto-server` claims a few due rows at a time and, for each, sends
-`POST /render` with the two identifiers to `hanmoto-renderer`. The renderer reads the manifest
-from storage, starts a web server on a free loopback port that serves that one revision's
-files with the gateway's headers, runs one Chromium process against it with the flags above,
-and returns the WebP. The API checks the bytes, writes them to
+A loop inside `hanmoto-server` claims one due row immediately before sending
+`POST /render` with its identifiers to `hanmoto-renderer`. The renderer reads the
+manifest, starts an isolated driver and supplies only that revision's assets on demand.
+After a successful entry load and a bounded wait, the driver captures the first screen.
+The API checks the returned WebP, writes it to
 `thumbnails/<publication>/<revision>.webp`, and marks the row `ready` with the object's
-generation and a digest. A page that fails is retried with growing delays up to five times
-and then marked `failed`.
+generation and a digest. A capture that fails five times with growing delays between
+attempts is marked `failed`.
 
 Withdrawing a revision or erasing a publication deletes the rows in the committing
 transaction and queues the objects for deletion, exactly as manifests are handled.
@@ -450,8 +472,8 @@ transaction and queues the objects for deletion, exactly as manifests are handle
 The route reads the row. A `ready` row answers 200 with the object's bytes, or 304 when the
 caller already has that `ETag`. Anything else answers `404 thumbnail_unavailable`.
 
-When no renderer is configured, rows stay `pending` and the route answers 404. Nothing else
-changes, so the feature can ship dark.
+Without a renderer, new rows stay `pending` and return 404. Previously stored
+pictures remain readable until retirement. Cleanup runs in either configuration.
 
 
 ## Plan of Work
@@ -462,10 +484,19 @@ At the end of this milestone a new program, `hanmoto-renderer`, answers `POST /r
 WebP of a revision it finds in storage. Nothing else in Hanmoto uses it yet. It is verified on
 its own with a real browser.
 
-Start with the decision record. Write
+Start with a small driver using the capture contract below and an in-memory fixture.
+Run it in the shared Linux image as UID 65532 with the exact production launcher. Use
+the Linux checks under Concrete Steps before building out storage or the queue. Proceed
+when the fixture renders, network isolation holds and a timed-out child leaves no browser.
+If the target runtime refuses the sandbox or namespaces, keep rendering disabled there
+and record the specific restriction. A host-only screenshot cannot satisfy this check.
+
+After the proof, write
 `docs/adr/021-render-thumbnails-in-an-isolated-worker-and-store-them-beside-manifests.md` in
 the form of the existing ADRs: a title line `# ADR 021. …`, `Status accepted, <date>.`, then
-`## Context`, `## Decision` and `## Consequences`. Its content is this plan's Decision Log.
+`## Context`, `## Decision` and `## Consequences`. Summarize the chosen boundaries, their
+cost and the evidence for them. Update ADR 008's workload count and grants when the
+worker is declared. Check the next available ADR number before writing.
 This plan is already listed in `mori/agent-plans.dhall` as `planned`, because the console plan
 refers to it by its `mori://` address. Replace that entry with an `AgentPlans.ExposedPlan`
 whose status is `AgentPlans.PlanStatus.InProgress`, following the two `InProgress` entries at
@@ -476,8 +507,9 @@ Share the gateway's content rules so the renderer cannot drift from them. Create
 three things from `Hanmoto.Gateway` into it: `requestedFile`, `embeddableAsset`, and the
 header builder, renamed `contentHeaders` and changed to take the list of frame ancestors as
 text instead of the whole `GatewaySettings`. Add a function `representationHeaders` that
-returns the per-file headers `serveFile` computes today (content type, the two cross-origin
-headers for embeddable assets and JSON). `Hanmoto.Gateway` imports them and behaves exactly as
+returns the entry-aware content type and the null-origin CORS header for embeddable
+assets or JSON. Keep the resource policy in `contentHeaders`, passing `cross-origin`
+only for `embeddableAsset` and `same-site` otherwise. `Hanmoto.Gateway` imports them and behaves exactly as
 before; `just gateway-test` proves that.
 
 Add the shared constants and checks to a new module in the core library,
@@ -490,63 +522,67 @@ Add the renderer as a library and an executable in `hanmoto-server/hanmoto-serve
 way the gateway is split into `library content-gateway` and `executable hanmoto-gateway`: a
 `library thumbnail-renderer` with `hs-source-dirs: renderer`, an
 `executable hanmoto-renderer` with `hs-source-dirs: renderer-app`, and a
-`test-suite hanmoto-server-renderer` with `main-is: RendererTest.hs`. The library has three
-modules.
+`test-suite hanmoto-server-renderer` with `main-is: RendererTest.hs`. Give the test
+binary a `--serve-fixtures` mode using the same HTTP app and filesystem storage on
+loopback for acceptance on macOS. Keep this mode out of the production executable.
+The library has three modules.
 
-`Hanmoto.Renderer.Content` builds the loopback web application for one revision. It serves
-`GET` and `HEAD` for `/~g/render/<path>` when `requestedFile` finds the path in the manifest,
-streams the blob with `readBlob`, and answers 404 for everything else. The fixed prefix
-`/~g/render/` mirrors the gateway's `/~g/<grant>/` so that a page with a link starting at `/`
-breaks in the thumbnail the same way it breaks for a reader. Headers come from
-`contentHeaders` with the frame ancestors `'none'` and the origin `http://127.0.0.1:<port>`.
+`Hanmoto.Renderer.Content` resolves requests against the loaded manifest. Keep the
+gateway's `/~g/<grant>/` path shape with `render` in place of a grant. Strip the fixed
+prefix, percent-decode each path segment once as UTF-8 and use `requestedFile`. Ignore
+the query for lookup. Reject malformed paths and encoded separators. Only allow GET
+and HEAD. An unknown asset gets 404. Use `readBlob` for the selected digest and check
+the declared and actual lengths as `serveFile` does. Supply `contentHeaders` with
+`frame-ancestors 'none'` and origin `https://render.invalid`. Preserve UTF-8 for the entry,
+media types, opaque-origin access to assets and JSON, and resource policy. Omit the
+selection bridge and analytics. A failed read for a declared file fails the render even
+if the browser finishes loading. Propagate temporary storage errors as 503.
 
-`Hanmoto.Renderer.Chromium` runs the browser. A pure function builds the argument list, so a
-test can state it exactly. The list is the one under Interfaces and Dependencies. The process
-is started with `System.Process` in its own process group, with an environment that contains
-only `HOME`, `TMPDIR`, `PATH` and `FONTCONFIG_FILE`, so the renderer's token and storage
-credentials are not in the browser's environment. Each run gets a fresh temporary directory
-for the profile and the output file, removed afterwards. If the process has not exited after
-20 seconds the whole group is killed. The result is the file's bytes when the process exited
-with status 0 and the file is a WebP of exactly 640×400 and at most 262,144 bytes; otherwise a
-failure naming which check failed.
+`Hanmoto.Renderer.Chromium` uses `System.Process` to start the Node driver
+`hanmoto-server/renderer/capture.mjs` with private input and output pipes. Follow the
+protocol and lifecycle below. The parent owns the storage reader and token. Pass a fresh
+temporary home and temp directory, the runtime path, test browser cache path and font configuration only. Pass
+absolute module and browser paths as arguments where needed. Close unrelated file
+descriptors. Never forward credentials, proxy settings, caller headers or page-controlled
+arguments. Discard raw browser output after draining it with bounded memory. Log only
+failure categories and sanitized startup diagnostics.
 
-`Hanmoto.Renderer` is the HTTP application: `POST /render` with the bearer check, a JSON body
-naming the publication and revision, and the answers listed under Interfaces and Dependencies.
-For each request it reads the manifest, starts the content application with Warp's
-`withApplication` (which binds a free loopback port and passes it to a callback), and runs the
-browser against the entry page. A semaphore limits concurrent renders to the configured
-number, one by default. `GET /health/live` always answers 200. `GET /health/ready` answers 200
-only after a self-test at start: the renderer renders a page it holds in memory through the
-same path and requires a 640×400 WebP. If the self-test fails the program logs the browser's
-standard error and exits with a non-zero status. This is how a host where Chromium's sandbox
-cannot start is detected; the renderer never works around it with `--no-sandbox`.
+`Hanmoto.Renderer` authenticates `POST /render`, bounds the JSON body to 4 KiB,
+parses typed identifiers, takes a free render slot or returns 503, and reads the
+manifest with the gateway's 1,000,000-byte limit. Release the slot after cleanup on
+every exit. Start with one slot. Serve `/health/live` throughout startup and return
+503 from `/health/ready` until a known in-memory entry and CSS pass the same capture
+path with the expected dimensions and colors. Exit unsuccessfully on self-test failure.
+Test sandbox and namespace enforcement separately from image correctness.
 
-`hanmoto-server/renderer-app/Main.hs` reads the settings with Settei exactly as
-`gateway-app/Main.hs` does, including the same three ways to name storage (a filesystem root,
-a bucket name, or the platform's bucket variables), and uses `readOnlyStorageScope` for
-Google credentials.
+In `hanmoto-server/renderer-app/Main.hs` follow `hanmoto-server/gateway-app/Main.hs`
+for Settei, `--check-config`, storage selection and `readOnlyStorageScope`. Production
+always uses the isolated launcher. On macOS only the test harness may run the driver
+directly against synthetic or checked-in fixtures. Keep the production executable
+closed to live publications on unsupported hosts.
 
-The test suite has two parts. Tests that need no browser always run: the argument list, the
-content application's status codes and headers against a manifest in a temporary directory,
-the bearer check, and `webpDimensions` on bytes built in the test. Tests that need a browser
-run when `HANMOTO_RENDERER_CHROMIUM` names an executable, as the gateway suite runs its
-browser test only when `HANMOTO_BROWSER_ENTRY` is set. They publish small revisions into a
-temporary directory with `filesystemWriter` and assert on what the renderer returns: an
-ordinary page with a stylesheet and an image gives a 640×400 WebP; a page whose script
-replaces its heading after a two-second timer is captured after the change (compare with a
-render of the same page without the script: the bytes differ); a page whose script navigates
-to a second loopback server started by the test does not make that server see a request; a
-page with `<img src="http://127.0.0.1:<other port>/…">` likewise; a page with
-`for(;;){}` gives the `timeout` failure within 25 seconds; a revision that is not in storage
-gives 404. One more browser test publishes `docs/artifacts/hanmoto-architecture.html` as a
-one-file revision, renders it through `POST /render` with the bearer, and writes the answer to
-`.dev/renderer-test-architecture.webp` (the directory is ignored by Git), so a person can look
-at what the renderer produces. Add the recipe `renderer-test` to the `justfile` as written
-under Concrete Steps.
+Add `hanmoto-server/test/RendererTest.hs`. Always test token rejection, manifest lookup,
+method and path rejection, headers, short reads, protocol limits, malformed WebP and
+failure mapping. Run browser cases when the test recipe sets `HANMOTO_PLAYWRIGHT_MODULE`.
+Use `filesystemWriter` to seed revisions. Decode the actual WebP in a clean, trusted
+test page via an image and canvas, with no authored script. For the desktop fixture,
+use a blue 100 CSS pixel border only above 1200 CSS pixels, red background turning lime
+after two seconds, and a local image at a known location. Assert the three colors at
+interior pixels with tolerance for lossy encoding. Place a fourth marker below the
+fold and check it stays out of frame. Repeat with the timer removed and expect red.
+Use a local font fixture and compare loaded and fallback text metrics.
 
-Acceptance: `just gateway-test` passes unchanged, `just renderer-test` passes, and the saved
-file opens as a picture of the top of the architecture page with its Japanese title drawn in
-real glyphs.
+Require a missing manifest to give 404. Simulate an entry error, a script navigation,
+a refresh to a second document and a never-finishing load. Each must fail without
+a picture. Check that a separate loopback listener sees no navigation, image or fetch
+request. Exercise an endless script, require timeout within 25 seconds, verify cleanup
+and immediately render a healthy page. Include an oversized output and a busy worker.
+Finally render `docs/artifacts/hanmoto-architecture.html` through authenticated
+`POST /render` and save `.dev/renderer-test-architecture.webp`.
+
+Acceptance requires the Linux checks, unchanged `just gateway-test` and
+`just browser-isolation-test`, and passing `just renderer-test`. Open the saved
+architecture picture and confirm the top of the page and the 版元 glyphs are legible.
 
 ### Milestone 2: Hanmoto queues, stores and deletes thumbnails
 
@@ -568,15 +604,22 @@ or keep them private and put the new functions in `Publish.hs` if that reads bet
 operations are: claim due rows; store a picture; record a failure; give an attempt back; read
 a `ready` row; list and delete queued objects.
 
-Claiming is one statement that selects up to the requested number of `pending` rows whose
-`next_attempt_at` has passed, newest `requested_at` first, with `FOR UPDATE SKIP LOCKED`, and
-in the same statement adds one to `attempts` and moves `next_attempt_at` forward by two
-minutes doubled for each earlier attempt. Moving the time at claim is what makes a crashed
-worker harmless: the row becomes due again by itself.
+Claim one row immediately before each request. Select the publication of the newest
+due row and take `withPublicationLock` for it. Inside the lock a single statement takes
+that publication's newest due `pending` row with `FOR UPDATE SKIP LOCKED`, increments `attempts`,
+assigns a fresh random `claim_id` and advances `next_attempt_at` by two minutes doubled
+per prior attempt, capped at 32 minutes. A crashed worker's row becomes due again.
+A batch of four 60-second requests could outlive the first two-minute lease. Never
+preclaim the batch. Guard every completion, failure and return by both identifiers,
+`pending` and the exact claim ID. Clear the ID when releasing the claim. A returned
+attempt number can be reused, so it cannot identify the claimant.
 
-Storing runs inside `withPublicationLock`. It checks that the row still exists and is
-`pending`, and stops quietly if not. It inspects the object key; if an object is there from an
-attempt that died before it could record success, it deletes that generation. It creates the
+Release the publication lock before the HTTP request. If a competing worker claimed
+the last eligible row, retry selection. Keep object I/O outside SQL transactions.
+
+Storing takes `withPublicationLock` again and checks that the row is still `pending`
+with this claim ID. Stop quietly otherwise. Inspect the object key and delete any
+stale generation left by a crash before recording success. The worker creates the
 object, then updates the row to `ready` with the generation, the byte count, the time and the
 lower-case hexadecimal SHA-256 of the bytes.
 
@@ -599,12 +642,13 @@ meantime because its row is gone. Deleting by inspection is safe because once th
 nothing creates that object again: storing checks the row under the same lock.
 
 Add the worker in a new module, `hanmoto-server/src/Hanmoto/Server/Thumbnails.hs`. One pass
-claims up to four rows and handles them one after another. It sends the request to the
+handles up to four rows, claiming each only as it starts. It sends the request to the
 renderer with the `http-client` manager the server already has, with a 60-second response
-timeout, and acts on the answer. A 200 whose body passes the same three checks the renderer
-applies is stored. A 404 marks the row `failed` with the reason `revision_unavailable`. A 422
+timeout and no redirects. Stream at most 262,145 bytes. Store only a 200 with
+`image/webp` and a bounded WebP passing `validThumbnail`. Treat malformed or oversized 200 answers
+as failed captures, the same as 422. A 404 marks the row `failed` with the reason `revision_unavailable`. A 422
 leaves the row `pending` for its next attempt, or marks it `failed` with the renderer's reason
-when this was the fifth attempt. Anything else — the renderer is down, answers 401 or 5xx, or
+on the fifth or any later attempt. Anything else — the renderer is down, answers 401 or 5xx, or
 times out — is not the page's fault: the attempt is given back by subtracting one from
 `attempts` and setting `next_attempt_at` to thirty seconds from now. The loop runs a pass
 every five seconds and logs one line per failure.
@@ -625,7 +669,9 @@ a queued deletion left behind is finished by `cleanThumbnails`, and by `sweepSto
 for a row that was withdrawn in the meantime writes nothing. Add `hanmoto-server/test/ThumbnailsTest.hs` as
 `test-suite hanmoto-server-thumbnails` with a stub renderer, a small WAI application started
 with Warp's `testWithApplication`, to prove the worker's handling of 200, 404, 422 five times,
-a refused connection, an oversized body and a body with the wrong dimensions. Add the recipe
+a refused connection, an oversized body and a body with the wrong dimensions.
+Expire one lease and reclaim it. A late success, failure or return from the old worker
+must leave the new claim and any stored object untouched. Add the recipe
 `thumbnail-store-test` for it.
 
 Acceptance: `just publish-recovery-test`, `just thumbnail-store-test` and `just test` pass.
@@ -665,7 +711,8 @@ is the existing `storage_unavailable`. The handler writes no activity entry.
 
 Both the 200 and the 304 carry `Cache-Control: private, no-cache`, which lets a browser keep
 the picture and ask before each use. Change `protectManagement` so it adds
-`private, no-store` only to responses that carry no `Cache-Control` of their own.
+`private, no-store` to every management response except a successful thumbnail 200
+or 304. Preserve exactly one cache policy on each response, including errors.
 
 If the Haskell client package (`hanmoto-client`) derives a client from `PublicationRoutes`,
 give the new content type the instance it needs to compile; no command is added to the
@@ -698,12 +745,14 @@ the real renderer and a real browser.
 Write `tests/acceptance/thumbnails.py` on `standalone_stack.py`. It picks a free port and a
 random token for the renderer, starts the stack with `extra_server_env` naming them, then
 starts `hanmoto-renderer` with `HANMOTO_RENDERER_FS_ROOT` set to the stack's storage
-directory, the same token, and `HANMOTO_RENDERER_CHROMIUM`. It adds a person, publishes
+directory, the same token and the driver settings from milestone 1. On macOS use
+the test binary with `--serve-fixtures` when `HANMOTO_RENDERER_FIXTURE_MODE=1`.
+Wait for readiness. The script adds a person, publishes
 `docs/artifacts/hanmoto-architecture.html` with the `hanmoto` command the way
 `tests/acceptance/interface-workflows.py` does, and then checks, in order: polling the route
 for up to 60 seconds yields 200; the body starts with `RIFF`, has `WEBP` at offset 8, and its
-header says 640×400; the size is between 5,000 and 262,144 bytes (a blank picture is far
-smaller, so this catches a page that rendered empty); repeating the request with the `ETag`
+header says 640×400; the size is at most 262,144 bytes and the decoded picture
+contains the architecture heading (compare visually with the milestone 1 reference); repeating the request with the `ETag`
 yields 304; a second person with no role gets what they get for the revision itself; the
 publication's activity feed has no `view_granted` entry; a second revision whose only script
 is `for(;;){}` never gets a thumbnail while the first one still answers 200, and publishing it
@@ -716,35 +765,21 @@ Add one check to the upgrade journey that `just member-upgrade-test` runs. That 
 with the previous release's migrations (`previous=True`) and then applies the current ones.
 The check: a revision published before the upgrade has a `pending` row afterwards.
 
-Acceptance: `just thumbnail-test` passes on a development machine and prints the path of the
-saved picture; open it and compare it with the page.
+Acceptance requires `just thumbnail-test` and `just member-upgrade-test` to pass.
+Open the saved picture and compare it with the page.
 
 ### Milestone 5: the renderer runs on Nagare and the owner accepts it
 
 At the end of this milestone the Labs deployment renders thumbnails and the console can turn
 its feature on.
 
-Build a second image. In `flake.module.nix`, beside `dockerImage`, add `rendererImage` with
-the same builder: the Haskell executables, the certificate bundle, the temporary directory,
-a headless Chromium, and fonts. Take the browser from
-`pkgs.playwright-driver.components.chromium-headless-shell` and link its executable to
-`/bin/chrome-headless-shell` with a small derivation that locates the file inside that one
-package at build time, as sketched under Concrete Steps. Set `FONTCONFIG_FILE` to the result
-of `pkgs.makeFontsConf` over `noto-fonts`, `noto-fonts-cjk-sans` and
-`noto-fonts-color-emoji`; without fonts every page is drawn as empty boxes, and Hanmoto's own
-pages contain Japanese. The command is `/bin/hanmoto-renderer`, the user `65532:65532`, the
-exposed port 8082. A separate image keeps a browser out of the API's and the gateway's
-containers.
-
-Prove the sandbox before touching the deployment. Load the image into a local Linux
-container, preferring Apple's `container` tool (`container run --arch amd64 …`), mount a
-directory holding a revision published by milestone 4's test, and request a render. The
-self-test at start is the proof: the program reaches ready only if Chromium started with its
-sandbox. If it does not start, read the browser's error, and decide with evidence: the usual
-causes are a container runtime that forbids unprivileged user namespaces or a seccomp profile
-that blocks them. Fixing that belongs to the platform. Do not ship a renderer that passes
-`--no-sandbox`; record the finding in Surprises & Discoveries and stop for the owner's
-decision.
+Use the shared `dockerImage` from milestone 1. In `flake.module.nix` keep the API as
+the default command and UID 65532. Include `hanmoto-renderer`, the pinned Node runtime,
+the capture script, matched Playwright core and Chromium headless shell, the namespace
+launcher and fonts. Add port 8082. Set `FONTCONFIG_FILE` for the driver from
+`pkgs.makeFontsConf` over `noto-fonts`, `noto-fonts-cjk-sans` and
+`noto-fonts-color-emoji`. Set runtime paths explicitly. Never locate executables by
+scanning the Nix store. Repeat the milestone 1 smoke test on the release image.
 
 Declare the workload. In `nagare/Buckets.hs` add a `ReadOnly` grant on the publications
 bucket for the workload `hanmoto-renderer`, without URL signing. In `nagare/Config.hs` add a
@@ -755,20 +790,17 @@ Give the renderer's token to both sides from one dedicated Secret, the way `kans
 `HANMOTO_ANALYTICS_POLICY_TOKEN` to the API and the gateway, and add
 `HANMOTO_RENDERER_URL=http://hanmoto-renderer:8082` to the API's environment. Make all of it
 conditional on a new planning variable, `HANMOTO_NAGARE_RENDERER_SECRET`, so a deployment
-without it is unchanged. Read the renderer's image name from
-`HANMOTO_NAGARE_RENDERER_IMAGE`.
-
-One platform question is open: `nagarectl app deploy` takes a single `--image-resource`, and
-this application would have workloads on two images. Check
-`mori://shinzui/nagare/docs/user-manual` (`deploying-apps.md`, `workers.md`) and try
-`nagarectl app deploy --dry-run` with the new configuration. If Nagare accepts one image per
-application only, the choices are to put the browser and fonts into the one image, or to ask
-Nagare for per-workload images; record the choice in the Decision Log before proceeding.
+without it retains the existing workload and grant set. Use `imageName settings` and
+`PrebuiltImage tag` exactly like the gateway. Verify the rendered worker references the
+same image, lacks database, signing and analytics credentials, and has no public route.
+Run the isolation smoke test with the actual pod's security settings before enabling
+claims on real revisions. If the kernel or platform blocks it, leave the worker disabled,
+record the error and resolve platform support before rollout. Do not weaken the sandbox.
 
 Extend `tests/deployment/render.py` to check that the rendered renderer environment is
 accepted by `hanmoto-renderer`'s diagnostic mode, as it does for the other two executables,
 and that the rendering without the new variable has no renderer. Update
-`docs/user/deploy-on-nagare.md` (building and publishing the second image, creating the token
+`docs/user/deploy-on-nagare.md` (building and publishing the shared image, creating the token
 with `openssl rand -base64 32 | tr '+/' '-_' | tr -d '='`, the new variables) and
 `docs/user/operate-standalone.md` (the two server settings and the renderer's settings). Add a
 capability document to the `docs/capabilities/` bundle in the form of its neighbours, and a
@@ -804,8 +836,35 @@ Intention: intention_01ma0zq38ze2e96wd1ex59fcrw
 
 ### Milestone 1
 
-The recipe to add to the `justfile`. It keeps the downloaded browser inside `.dev/` so the
-test can find it without searching anywhere else:
+First add a `--capture-self-test` diagnostic to `hanmoto-renderer`. It runs the
+fixture, isolation, timeout and recovery checks using the production driver without
+storage credentials or a public listening port. Add the shared image inputs described in
+milestone 5 now. Use a local Apple container with an x86_64 Linux build when supported.
+Run these from the repository root after including the new sources in the flake.
+
+```bash
+mkdir -p .dev
+nix build .#packages.x86_64-linux.dockerImage --no-link
+nix run .#packages.x86_64-linux.dockerImage.copyTo -- docker-archive:.dev/hanmoto.tar:hanmoto:thumbnail-test
+container image load --input .dev/hanmoto.tar
+container run --arch amd64 --rm --cpus 1 --memory 1g --user 65532:65532 \
+  --entrypoint /bin/hanmoto-renderer hanmoto:thumbnail-test --capture-self-test
+```
+
+Require exit zero and a report of the browser version, sandbox checks, namespace
+isolation, fixture colors, timeout cleanup and successful next render. Check the
+driver's network namespace differs from the parent's and has no external interface.
+Have the driver try a parent-owned test listener on loopback directly, outside browser
+routing. Require zero hits and a successful parent control request. Check Chromium's
+actual launch arguments for sandbox-disabling switches and verify its renderer process
+sandbox with Linux process diagnostics. A successful image alone proves neither.
+If emulation prevents a representative run, repeat on native x86_64 Linux and record
+which environment passed. Repeat this command on the release candidate.
+
+Add this recipe to `justfile`. Let Playwright choose the exact installed shell for its
+version. Use a test-only entry point built from the renderer library for macOS fixtures
+and keep it out of the deployment image.
+
 
 ```just
 # Render real and hostile pages with a headless Chromium.
@@ -815,9 +874,8 @@ renderer-test:
     export PLAYWRIGHT_BROWSERS_PATH="$PWD/.dev/hanmoto-browser/browsers"
     npm install --prefix .dev/hanmoto-browser --no-save --package-lock=false playwright@1.65.1
     .dev/hanmoto-browser/node_modules/.bin/playwright install --only-shell chromium
-    HANMOTO_RENDERER_CHROMIUM="$(find "$PLAYWRIGHT_BROWSERS_PATH" -type f \( -name chrome-headless-shell -o -name headless_shell \) | head -n 1)"
-    test -x "$HANMOTO_RENDERER_CHROMIUM"
-    export HANMOTO_RENDERER_CHROMIUM
+    export HANMOTO_PLAYWRIGHT_MODULE="$PWD/.dev/hanmoto-browser/node_modules/playwright-core/index.mjs"
+    export HANMOTO_CAPTURE_SCRIPT="$PWD/hanmoto-server/renderer/capture.mjs"
     cabal test hanmoto-server:hanmoto-server-renderer
 ```
 
@@ -825,10 +883,11 @@ Run the checks:
 
 ```bash
 just gateway-test
+just browser-isolation-test
 just renderer-test
 ```
 
-Both end with a line like this, with the suite's name:
+The suites end with a line like this, with the suite's name:
 
 ```text
 1 of 1 test suites (1 of 1 test cases) passed.
@@ -845,7 +904,7 @@ open .dev/renderer-test-architecture.webp
 .dev/renderer-test-architecture.webp: RIFF (little-endian) data, WebP image, ICC profile, 640x400
 ```
 
-To call a renderer by hand, start it against any storage directory that holds a published
+On Linux with the packaged runtime paths set, start the renderer against a directory holding a published
 revision, such as the `HANMOTO_STORAGE_ROOT` of a development server, with `ROOT`, `PUB` and
 `REV` set to that directory and the revision's two identifiers. Stop it with the process
 identifier saved when it was started, never by name:
@@ -853,8 +912,8 @@ identifier saved when it was started, never by name:
 ```bash
 export HANMOTO_RENDERER_TOKEN="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
 HANMOTO_RENDERER_FS_ROOT="$ROOT" HANMOTO_RENDERER_PORT=8082 \
-  HANMOTO_RENDERER_CHROMIUM="$HANMOTO_RENDERER_CHROMIUM" \
   "$(cabal list-bin exe:hanmoto-renderer)" & echo $! > .dev/renderer.pid
+curl -fsS --retry 12 --retry-connrefused --retry-delay 1 http://127.0.0.1:8082/health/ready
 curl -sS -o .dev/thumbnail.webp -w '%{http_code} %{content_type} %{size_download}\n' \
   -H "Authorization: Bearer $HANMOTO_RENDERER_TOKEN" -H 'Content-Type: application/json' \
   -d "{\"publication\":\"$PUB\",\"revision\":\"$REV\"}" http://127.0.0.1:8082/render
@@ -864,7 +923,7 @@ kill "$(cat .dev/renderer.pid)"
 Expected, with a size that depends on the page:
 
 ```text
-200 image/webp 24508
+200 image/webp 23926
 ```
 
 ### Milestone 2
@@ -918,25 +977,33 @@ thumbnail-test:
     cabal build exe:hanmoto-server exe:hanmoto-gateway exe:hanmoto-renderer exe:hanmoto-migrate exe:hanmoto
     export HANMOTO_SERVER="$(cabal list-bin exe:hanmoto-server)"
     export HANMOTO_GATEWAY="$(cabal list-bin exe:hanmoto-gateway)"
-    export HANMOTO_RENDERER="$(cabal list-bin exe:hanmoto-renderer)"
+    if [[ "$(uname -s)" == Darwin ]]; then
+      cabal build test:hanmoto-server-renderer
+      export HANMOTO_RENDERER="$(cabal list-bin test:hanmoto-server-renderer)"
+      export HANMOTO_RENDERER_FIXTURE_MODE=1
+    else
+      export HANMOTO_RENDERER="$(cabal list-bin exe:hanmoto-renderer)"
+    fi
     export HANMOTO_MIGRATE="$(cabal list-bin exe:hanmoto-migrate)"
     export HANMOTO_CLI="$(cabal list-bin exe:hanmoto)"
     export PLAYWRIGHT_BROWSERS_PATH="$PWD/.dev/hanmoto-browser/browsers"
     npm install --prefix .dev/hanmoto-browser --no-save --package-lock=false playwright@1.65.1
     .dev/hanmoto-browser/node_modules/.bin/playwright install --only-shell chromium
-    HANMOTO_RENDERER_CHROMIUM="$(find "$PLAYWRIGHT_BROWSERS_PATH" -type f \( -name chrome-headless-shell -o -name headless_shell \) | head -n 1)"
-    export HANMOTO_RENDERER_CHROMIUM
+    export HANMOTO_PLAYWRIGHT_MODULE="$PWD/.dev/hanmoto-browser/node_modules/playwright-core/index.mjs"
+    export HANMOTO_CAPTURE_SCRIPT="$PWD/hanmoto-server/renderer/capture.mjs"
     python3 -B tests/acceptance/thumbnails.py
 ```
 
 ```bash
 just thumbnail-test
+# Set HANMOTO_PREVIOUS_SERVER and HANMOTO_PREVIOUS_MIGRATE to the deployed binaries.
+just member-upgrade-test
 ```
 
-The script prints one line per check and the saved picture's path, ending like this:
+The thumbnail script prints one line per check and the saved picture's path, ending like this:
 
 ```text
-ok  thumbnail is a 640x400 WebP (24508 bytes)
+ok  thumbnail is a 640x400 WebP (23926 bytes)
 ok  304 for a matching If-None-Match
 ok  a stranger gets what the revision route gives
 ok  no view_granted activity
@@ -961,40 +1028,9 @@ Cache-Control: private, no-cache
 
 ### Milestone 5
 
-The derivation that puts the browser on the image's path. The `find` runs during the build,
-inside the one package named, and the build fails if the file is not there:
-
-```nix
-rendererBrowser = pkgs.runCommand "hanmoto-renderer-browser" { } ''
-  mkdir -p $out/bin
-  shell=$(find ${pkgs.playwright-driver.components.chromium-headless-shell} -type f \
-    \( -name chrome-headless-shell -o -name headless_shell \) | head -n 1)
-  test -n "$shell"
-  ln -s "$shell" $out/bin/chrome-headless-shell
-'';
-rendererFonts = pkgs.makeFontsConf {
-  fontDirectories = [ pkgs.noto-fonts pkgs.noto-fonts-cjk-sans pkgs.noto-fonts-color-emoji ];
-};
-```
-
-Build and try the image locally before deploying:
-
-```bash
-nix build .#packages.x86_64-linux.rendererImage
-nix run .#packages.x86_64-linux.rendererImage.copyTo -- docker-archive:hanmoto-renderer.tar:hanmoto-renderer:local
-container image load --input hanmoto-renderer.tar
-container run --arch amd64 --rm --publish 8082:8082 --volume "$ROOT:/publications" \
-  --env HANMOTO_RENDERER_FS_ROOT=/publications --env HANMOTO_RENDERER_TOKEN="$HANMOTO_RENDERER_TOKEN" \
-  hanmoto-renderer:local
-```
-
-These `container` subcommands and flags existed in the version installed on 2026-12-16; the
-tool is young, so check `container run --help` if one is refused. The image is built for
-`x86_64-linux` only, so the build needs a builder for that system, and on Apple silicon the
-container runs under emulation, where a browser may be slow or refuse to start. If it does
-not start there for a reason that is about emulation and not about the sandbox, repeat the
-check on an `x86_64-linux` host before drawing a conclusion. A started renderer logs one line
-saying the self-test passed and then answers the `curl` from milestone 1.
+Repeat the Linux smoke test from milestone 1. Extend `deployment-render-test` in
+`justfile` to build and export `HANMOTO_RENDERER` alongside the gateway and server.
+Check the default configuration and the renderer-enabled variant.
 
 ```bash
 just deployment-render-test
@@ -1008,7 +1044,8 @@ Then deploy as `docs/user/deploy-on-nagare.md` describes, with the new variables
 The feature is accepted when all of the following can be observed. The first six are the
 criteria the console's plan asks for, restated; the last two are this repository's own.
 
-After a revision is published, `GET /v1/publications/{publication}/revisions/{revision}/thumbnail`
+After the architecture fixture is published on an idle stack,
+`GET /v1/publications/{publication}/revisions/{revision}/thumbnail`
 with the publisher's token answers 200 within a minute with a 640×400 WebP of at most 262,144
 bytes that shows the entry page as a reader sees it, and an `ETag`. The same request with that
 `ETag` in `If-None-Match` answers 304 without a body. `just thumbnail-test` checks both.
@@ -1027,34 +1064,34 @@ Withdrawing a revision or erasing a publication removes its row at once and its 
 through the cleanup queue, which the API retries every minute. `just publish-recovery-test`
 checks rows, objects, the retry and the sweep.
 
-Page scripts run without credentials and can reach nothing but the revision's own files.
-`just renderer-test` checks that a page cannot make a second loopback server see a request,
-by navigation or by a sub-resource, and that a page that loops forever is killed and yields
-no picture. Publishing does not wait for rendering: the `pending` row is the only thing the
-publish transaction adds.
+Page scripts receive only the revision's content, with no credentials. The driver has
+no external network route on Linux. The milestone 1 tests check the entry, asset pixels,
+script timing, sandbox, network isolation, bounded memory and cleanup after a timeout.
+An error document, navigation away or endless script produces no thumbnail. Publishing
+does not wait for rendering. Only the pending row is added to the publish transaction.
 
 Revisions published before the feature get thumbnails: the migration queues them, and the
 upgrade journey checks a `pending` row exists after upgrading. `docs/openapi.json` describes
 the route and `just openapi-check` passes.
 
-With no renderer configured, every existing test passes unchanged and the route answers
-`404 thumbnail_unavailable`.
+With no renderer configured, existing tests pass. New revisions answer
+`404 thumbnail_unavailable` and existing ready pictures remain readable.
 
 On Nagare the renderer becomes ready with Chromium's sandbox on, and the Labs deployment
 serves a thumbnail of a page published there.
 
-The early check of an uncertain interface is the first step of milestone 3: generating the
-OpenAPI document for a route that answers an image. The other uncertain interface, the browser
-inside a container on the platform, is checked at the start of milestone 5 before any
-deployment change.
+Exercise the browser in the Linux image at the start of milestone 1, the binary
+OpenAPI route at the start of milestone 3 and the actual pod before enabling rendering.
 
 Run before calling the plan complete:
 
 ```bash
 just format
 just test
+just browser-isolation-test
 just renderer-test
 just thumbnail-test
+just member-upgrade-test
 just openapi-check
 just docs-check
 just deployment-render-test
@@ -1066,7 +1103,7 @@ just deployment-render-test
 The migration only creates two tables and inserts rows with `ON CONFLICT DO NOTHING`.
 Nothing existing is altered, and the `hanmoto-migrate` program applies each file once.
 Rolling the feature back needs no schema change: unset `HANMOTO_RENDERER_URL` and
-`HANMOTO_RENDERER_TOKEN` and the worker does not start; rows stay as they are and the route
+`HANMOTO_RENDERER_TOKEN` and the capture worker stops. Cleanup continues and the route
 keeps serving pictures already stored.
 
 Every worker step can be repeated. A claim that is never finished becomes due again when its
@@ -1094,8 +1131,9 @@ Background processes started by hand are stopped with the process identifier sav
 were started, as in Concrete Steps. The acceptance script stops what it starts, the way
 `standalone_stack.py` does for the other programs.
 
-If the browser's sandbox cannot start on the platform, stop at that point of milestone 5.
-Milestones 1 to 4 remain shipped and inert, which costs nothing.
+If either isolation check fails, keep the renderer disabled and preserve the pending
+queue. Retry the same self-test after the runtime is fixed. No production fallback
+may disable the sandbox or run a browser in the parent's network namespace.
 
 
 ## Interfaces and Dependencies
@@ -1154,8 +1192,11 @@ Content-Type: application/json
 200  image/webp, the picture
 401  missing or wrong bearer
 404  {"code": "revision_unavailable"}          the manifest is not in storage
-422  {"code": "render_failed", "detail": "timeout" | "exit" | "missing" | "too_large" | "dimensions"}
+400  invalid identifiers or malformed request
+413  request too large
+422  {"code": "render_failed", "detail": "timeout" | "navigation" | "entry" | "exit" | "limit" | "too_large" | "dimensions"}
 503  {"code": "storage_unavailable"}           storage could not be read
+503  {"code": "renderer_unavailable"}          busy or not ready
 
 GET /health/live     200 always
 GET /health/ready    200 once the start-up self-test has passed
@@ -1168,45 +1209,86 @@ For `hanmoto-server`, both or neither: `HANMOTO_RENDERER_URL`, the renderer's or
 base64url.
 
 For `hanmoto-renderer`: `HANMOTO_RENDERER_TOKEN`, the same value; `HANMOTO_RENDERER_PORT`,
-default 8082; `HANMOTO_RENDERER_CHROMIUM`, the browser executable, default
-`/bin/chrome-headless-shell`; `HANMOTO_RENDERER_CONCURRENCY`, 1 to 4, default 1; and exactly
-one way to name storage, `HANMOTO_RENDERER_FS_ROOT`, `HANMOTO_RENDERER_BUCKET`, or the
-platform's `NAGARE_BUCKET_HANMOTO_PUBLICATIONS_BACKEND` with
-`NAGARE_BUCKET_HANMOTO_PUBLICATIONS_NAME`.
+default 8082, and `HANMOTO_RENDERER_CONCURRENCY`, initially 1. Require exactly one of
+`HANMOTO_RENDERER_FS_ROOT`, `HANMOTO_RENDERER_BUCKET` or
+`NAGARE_BUCKET_HANMOTO_PUBLICATIONS_BACKEND=gcs` with
+`NAGARE_BUCKET_HANMOTO_PUBLICATIONS_NAME`. Supply absolute paths for
+`HANMOTO_CAPTURE_SCRIPT`, `HANMOTO_PLAYWRIGHT_MODULE` and `HANMOTO_RENDERER_CHROMIUM`
+in the image wrapper. Development tests use Playwright's installed browser when the
+last setting is absent. The driver receives those paths from the parent, never the
+renderer environment.
 
-### The browser's arguments
 
-In this order, where `<dir>` is the render's temporary directory, `<port>` the content
-server's port and `<entry>` the entry page's path with each segment percent-encoded:
+### Browser isolation and capture protocol
+
+Run one Node process per render. On Linux use the following argument vector with
+absolute executable paths, no shell and a private working directory. The launcher
+creates a new user namespace mapping the current non-root identity, a network
+namespace with only an inactive loopback device and a process namespace whose descendants
+die when its first process exits. Use [the unshare manual](https://man7.org/linux/man-pages/man1/unshare.1.html)
+for the launcher semantics. A network namespace isolates network devices and
+routes. It does not hide files. Treat the Haskell parent and Node driver as trusted
+code. Chromium's sandbox remains essential because the parent holds read-only storage
+authority. Close unrelated descriptors and never expose a file URL or browser control
+endpoint to page code.
 
 ```text
---headless
---no-first-run
---no-default-browser-check
---disable-gpu
---disable-dev-shm-usage
---disable-extensions
---disable-background-networking
---disable-component-update
---disable-sync
---disable-breakpad
---mute-audio
---hide-scrollbars
---user-data-dir=<dir>/profile
---window-size=1280,800
---force-device-scale-factor=0.5
---virtual-time-budget=3000
---timeout=10000
---proxy-server=http://127.0.0.1:9
---proxy-bypass-list=<-loopback>;127.0.0.1:<port>
---screenshot=<dir>/thumbnail.webp
-http://127.0.0.1:<port>/~g/render/<entry>
+unshare --map-current-user --net --pid --fork --kill-child -- node capture.mjs <module> <browser>
 ```
 
-`<-loopback>` removes Chromium's built-in rule that loopback and link-local addresses skip the
-proxy; the second entry then lets exactly one address through. Port 9 is the discard port, on
-which nothing listens. The list was run as written on 2026-12-16 and produced the picture
-described under Context and Orientation. `--no-sandbox` must never be added.
+Use newline-delimited UTF-8 JSON control messages on the pipes. Send the encoded
+entry URL first. The driver writes one request at a time with method and path.
+The parent replies with status, headers and byte count followed immediately by
+exactly that many raw bytes on the same pipe. Finish with either a failure code
+or an image length followed by raw WebP bytes on standard output. Limit control
+lines to 64 KiB, bound the queue to 4,000 requests, and reject truncated frames or extra output.
+Use the manifest limits for distinct file bytes, cache repeated reads within the
+job and bound total requests and transfers (start at 4,000 requests and 200 MB).
+Reject an overrun with `limit`. Capture never writes authored paths to disk.
+
+Use the [Playwright launch options](https://playwright.dev/docs/api/class-browsertype#browser-type-launch)
+with `chromiumSandbox: true` explicitly. The default disables this protection.
+Use a fresh browser context with a 1280×800 viewport, device scale 1, scripts on,
+service workers blocked, no downloads and no bypass of content policy. Hide scrollbars.
+Use Playwright's control pipe and expose no debugging port.
+
+Install `context.route("**/*", handler)` before opening the page. Answer requests
+using `route.fulfill` from the parent. Abort unknown origins, credentials in URLs,
+wrong ports or paths outside `https://render.invalid/~g/render/`. Never continue to
+the network. Percent-encode each segment of the entry path separately. Allow exactly
+one main document GET at the resulting URL. Mark the job failed on further document
+requests, a different committed main document, popup, crash or download, even when
+the request was blocked. Track navigation events throughout capture. Allow fragment
+changes within the same document. Preserve the browser's normal inline, data and
+blob behavior subject to the gateway policy.
+
+Require `page.goto` to reach `load` within ten seconds with a 200 HTML response
+from that exact entry. Reject a null response, redirects and error pages. Wait three
+real seconds using a driver timer for asynchronous scripts. Then wait for
+`document.fonts.ready`, decoding of visible images and two animation frames. Treat
+a failed declared visible asset as a failed capture. The hard deadline covers every
+wait. Do not require network silence or stopped animations. A page can keep a clock
+running. Recheck the document, failure flag and URL before and after capture. Ignore
+the fragment, scroll to the top before the final frames and capture only the viewport.
+
+```javascript
+const session = await context.newCDPSession(page)
+const { data } = await session.send("Page.captureScreenshot", {
+  format: "webp", quality: 80, fromSurface: true, captureBeyondViewport: false,
+  clip: { x: 0, y: 0, width: 1280, height: 800, scale: 0.5 }
+})
+const bytes = Buffer.from(data, "base64")
+```
+
+Check the actual dimensions and size. Reject an oversized result with `too_large`.
+Only return 200 after a complete successful exchange, clean exit and valid bytes.
+The parent enforces a 20-second wall deadline independent of page code, including
+launch and asset reads. On cancellation, timeout or protocol failure close pipes,
+terminate the owned launcher, force termination if necessary, reap it and remove
+the private directory before releasing the slot. Verify descendant cleanup even if
+the browser detached from the driver's process group. For macOS fixture tests use
+a driver watchdog that closes its own browser and verify teardown independently.
+
 
 ### The schema
 
@@ -1216,6 +1298,7 @@ CREATE TABLE hanmoto.revision_thumbnails (
     revision_id text NOT NULL,
     state text NOT NULL DEFAULT 'pending',
     requested_at timestamptz NOT NULL,
+    claim_id text,
     attempts integer NOT NULL DEFAULT 0,
     next_attempt_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     failure text,
@@ -1284,10 +1367,10 @@ thumbnailKey :: PublicationId -> RevisionId -> ObjectKey    -- thumbnails/<pub>/
 In `hanmoto-core/storage/Hanmoto/Publication/Storage/Thumbnail.hs`:
 
 ```haskell
-data ThumbnailClaim = ThumbnailClaim {publication :: !PublicationId, revision :: !RevisionId, attempt :: !Int}
+data ThumbnailClaim = ThumbnailClaim {publication :: !PublicationId, revision :: !RevisionId, attempt :: !Int, claimId :: !Text}
 data StoredThumbnail = StoredThumbnail {generation :: !Generation, digest :: !Text, bytes :: !Word64}
 
-claimThumbnails :: (Store :> es) => Int -> Eff es [ThumbnailClaim]
+claimThumbnail :: (PublicationEffects es) => Publisher -> Text -> Eff es (Maybe ThumbnailClaim)  -- fresh claim ID
 storeThumbnail :: (PublicationEffects es) => Publisher -> ThumbnailClaim -> ByteString -> Eff es (Either PublishFailure Bool)
 failThumbnail :: (Store :> es) => ThumbnailClaim -> Text -> Eff es ()
 returnThumbnail :: (Store :> es) => ThumbnailClaim -> Eff es ()
@@ -1295,7 +1378,7 @@ readThumbnail :: (Store :> es) => PublicationId -> RevisionId -> Eff es (Maybe S
 cleanThumbnails :: (PublicationEffects es) => Publisher -> Maybe PublicationId -> Eff es (Either PublishFailure Int)
 ```
 
-`storeThumbnail` returns `False` when the row was gone or no longer `pending`.
+`storeThumbnail` returns `False` when the row was gone, no longer `pending` or claimed again.
 `cleanThumbnails` deletes queued objects, for one publication or, given `Nothing`, for up to
 100 queue rows, and returns how many it finished.
 
@@ -1311,15 +1394,15 @@ representationHeaders :: ManifestFile -> Bool -> ResponseHeaders
 In `hanmoto-server/renderer/Hanmoto/Renderer.hs` and its two neighbours:
 
 ```haskell
+data Driver = Driver {script :: !FilePath, playwright :: !FilePath, chromium :: !(Maybe FilePath)}
 data RendererSettings = RendererSettings
-  { reader :: !ObjectReader, token :: !RendererToken, chromium :: !FilePath, concurrency :: !Int, maxManifestBytes :: !Word64 }
-data RenderFailure = RevisionUnavailable | StorageUnavailable | RenderFailed !Text
+  { reader :: !ObjectReader, token :: !RendererToken, driver :: !Driver, concurrency :: !Int, maxManifestBytes :: !Word64 }
+data RenderFailure = RevisionUnavailable | StorageUnavailable | RendererUnavailable | RenderFailed !Text
 
 mkRenderer :: RendererSettings -> IO Application
 renderRevision :: RendererSettings -> PublicationId -> RevisionId -> IO (Either RenderFailure ByteString)
-revisionApplication :: ObjectReader -> Manifest -> Int -> Application      -- Hanmoto.Renderer.Content; the Int is the port
-captureArguments :: FilePath -> Int -> Text -> [String]                    -- Hanmoto.Renderer.Chromium
-capture :: FilePath -> Int -> Text -> IO (Either Text ByteString)
+resolveAsset :: Manifest -> [Text] -> Maybe ManifestFile  -- validated path below the fixed prefix
+capture :: Driver -> ObjectReader -> Manifest -> IO (Either RenderFailure ByteString)
 ```
 
 In `hanmoto-server/src/Hanmoto/Server/Thumbnails.hs`:
@@ -1335,21 +1418,32 @@ runThumbnailWorker :: ThumbnailWorker -> IO a   -- a pass every five seconds, fo
 
 ### Dependencies
 
-The renderer uses `process` for the browser, `temporary` or `directory` for the per-render
-directory, `unix` to kill a process group, and `warp` 3.4, whose `withApplication` and
-`testWithApplication` bind a free loopback port. `process` and `temporary` are already used by
-test suites in `hanmoto-server/hanmoto-server.cabal`; the bounds there are the ones to copy.
-Before adding or widening any bound, look the package up with `mori` and confirm the released
-version, as this workspace's instructions require.
+Use `process` for the launcher and pipes, `temporary` for the private directory,
+`unix` for termination and `warp` for the renderer's HTTP API and test servers.
+`hanmoto-server/hanmoto-server.cabal` already uses these test patterns. Before
+choosing bounds or pins, look up sources with Mori and verify current package
+registry releases and upstream tags.
 
-The browser comes from Playwright's download in development and tests (version 1.65.1, as the
-other browser recipes use) and from the pinned package set in the image
-(`playwright-driver.components.chromium-headless-shell`). The two are different Chromium
-builds. The flags used are long-standing ones, but the renderer's start-up self-test and
-`just renderer-test` are what actually prove a given build works.
+Use the project's existing Playwright installation for development. Package Node,
+the Playwright core module, matching headless shell and `unshare` from util-linux
+in the Linux build. Start from the pinned package set's `playwright-driver` and
+`playwright-driver.components.chromium-headless-shell`. Verify the actual module
+entry point and executable at build time, compare the driver's expected browser
+revision with the packaged shell and fail the build on mismatch. If the driver
+only exports a CLI, package its matching `playwright-core` module explicitly.
+No downloads on startup. Record versions with the smoke result and rerun it on
+browser upgrades. Follow the [Playwright container guidance](https://playwright.dev/docs/docker)
+for non-root sandbox requirements. Keep the runtime patched before handling
+untrusted pages.
 
 The console's side of the contract is
 `mori://shinzui/hanmoto-ui/plans/9-show-publication-thumbnails-that-hanmoto-renders-and-stores`.
 Its client is generated from `docs/openapi.json` by `mori://shinzui/hanmoto-ts-client`; that
 generator parses every answer as JSON today, so the console fetches this route directly. A
 change to the route's shape after milestone 3 must be told to that plan.
+
+
+**Revision note (2026-12-17).** Replaced CLI-only capture after reproducing successful
+screenshots of error pages. Added visual and isolation checks, moved the shared-image
+proof to milestone 1 and guarded queue claims against late results. The console route,
+image contract and five milestones are unchanged.
