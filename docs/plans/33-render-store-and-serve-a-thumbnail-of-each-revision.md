@@ -27,6 +27,11 @@ provenance:
       at: 2026-12-18T03:59:59Z
       mode: "implement"
       note: "Implement the isolated thumbnail renderer, publication integration, and acceptance checks."
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-12-18T11:48:28Z
+      mode: "implement"
+      note: "Record the Labs deployment and authenticated thumbnail check, with the one-day backfill count pending."
 ---
 
 # Render, store and serve a thumbnail of each revision
@@ -78,10 +83,11 @@ That plan builds against the route above and turns its feature on once this plan
       architecture thumbnail, returned 304, withheld it from a stranger,
       served it while another revision timed out, and removed it on withdrawal.
       The upgrade journey verified that both earlier revisions were backfilled.
-- [ ] Milestone 5. The Nagare renderer declaration and both configuration
-      variants passed `just deployment-render-test`. The live workload smoke
-      test, rollout, owner acceptance and next-day backfill count are pending.
-      The context guard blocked the rollout before any cluster write.
+- [ ] Milestone 5. On 2026-12-18, `just deployment-render-test` and the Labs
+      isolation smoke passed. Revision `hanmoto-00013` serves all traffic on
+      `d2f3d4a`. The Labs acceptance publisher fetched a 640×400 WebP and
+      verified a bodyless 304. The [release record](../acceptance/2026-12-18-labs-revision-thumbnails.md)
+      has the evidence. The one-day backfill count is due on 2026-12-19.
 
 
 ## Surprises & Discoveries
@@ -216,17 +222,20 @@ Bubblewrap as UID 65532 under a systemd scope with a one-CPU quota and a
 parent loopback check and the renderer namespace and seccomp checks. A timed-out
 capture left no owned browser process, and the next capture succeeded.
 
-The live rollout is blocked until the Labs operator credentials attribute
-quota to `tan-ng-labs`. After the context guard passes, rerun the smoke under
-the actual renderer pod security profile and complete the rollout and owner
-acceptance before notifying the console.
+The Labs operator shell loaded the scoped credentials documented in
+`mori://tan/tan-ng-labs/docs/readme` and passed the context guard for
+`tan-ng-labs`. The isolated renderer passed its actual pod smoke test before
+capture was enabled. Revision `hanmoto-00013` serves the release and the
+authenticated thumbnail and cache checks passed. The [release record](../acceptance/2026-12-18-labs-revision-thumbnails.md)
+includes the brief readiness interruption during promotion and tracks the
+remaining one-day backfill check.
 
 - [FRIC-27](../friction-log/27-installed-nagare-cli-cannot-render-the-deployment-declarations.md)
   was accepted. Select the compatible CLI through `NAGARECTL`.
 - [FRIC-28](../friction-log/28-rosetta-aborts-chromium-sandbox-process-diagnostics.md)
   was accepted. Run representative Chromium process diagnostics on native amd64 Linux.
 - [FRIC-29](../friction-log/29-labs-rollout-is-blocked-by-the-adc-quota-project.md)
-  stays logged while the Labs credential configuration blocks the live check.
+  was resolved when the Labs operator shell selected the project-scoped credentials.
 
 ## Context and Orientation
 

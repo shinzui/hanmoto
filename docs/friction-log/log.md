@@ -2,6 +2,9 @@
 
 ## 2026-12-18
 
+* **Update**: FRIC-29 resolved: Verified the documented Labs credentials during the thumbnail rollout.
+
+
 * **Update**: FRIC-28 accepted: Kept the native x86_64 check as the representative image test.
 
 
