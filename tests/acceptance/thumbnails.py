@@ -107,8 +107,8 @@ def exercise(stack, directory):
         time.sleep(0.5)
     assert headers["content-type"] == "image/webp"
     assert headers["cache-control"] == "private, no-cache"
-    assert len(image) <= 262144 and dimensions(image) == (640, 400)
-    print(f"ok  thumbnail is a 640x400 WebP ({len(image)} bytes)")
+    assert len(image) <= 262144 and dimensions(image) == (1920, 1200)
+    print(f"ok  thumbnail is a 1920x1200 WebP ({len(image)} bytes)")
     cached = get(services.server_port, thumbnail, owner.token, 'W/' + headers["etag"])
     assert cached[0] == 304 and cached[1]["etag"] == headers["etag"] and cached[2] == b""
     print("ok  304 for a matching If-None-Match")
@@ -139,7 +139,7 @@ def exercise(stack, directory):
     request(services.server_port, "POST", revision + "/withdraw", token=owner.token,
             headers={"Idempotency-Key": str(uuid4())}, data={"reason": "Acceptance test"})
     assert get(services.server_port, thumbnail, owner.token)[0] == 404
-    assert not (Path(filesystem) / "thumbnails" / first["publication"] / (first["revision"] + ".webp")).exists()
+    assert not (Path(filesystem) / "thumbnails" / first["publication"] / (first["revision"] + ".1920x1200.webp")).exists()
     print("ok  withdrawn: no thumbnail, no object")
     target = ROOT / ".dev/thumbnail-acceptance.webp"
     target.write_bytes(image)

@@ -4,6 +4,7 @@ module Hanmoto.Publication.Thumbnail
     maxThumbnailBytes,
     webpDimensions,
     validThumbnail,
+    validLegacyThumbnail,
     RendererToken,
     rendererToken,
     rendererAuthorization,
@@ -22,8 +23,8 @@ import Data.Text.Encoding (encodeUtf8)
 import Data.Word (Word64)
 
 thumbnailWidth, thumbnailHeight :: Int
-thumbnailWidth = 640
-thumbnailHeight = 400
+thumbnailWidth = 1920
+thumbnailHeight = 1200
 
 maxThumbnailBytes :: Word64
 maxThumbnailBytes = 262144
@@ -68,9 +69,15 @@ webpDimensions bytes = do
     number offset count = sum [fromIntegral (Bytes.index bytes (offset + i)) `shiftL` (8 * i) | i <- [0 .. count - 1]]
 
 validThumbnail :: ByteString -> Bool
-validThumbnail bytes =
+validThumbnail = validThumbnailAt (thumbnailWidth, thumbnailHeight)
+
+validLegacyThumbnail :: ByteString -> Bool
+validLegacyThumbnail = validThumbnailAt (640, 400)
+
+validThumbnailAt :: (Int, Int) -> ByteString -> Bool
+validThumbnailAt dimensions bytes =
   fromIntegral (Bytes.length bytes) <= maxThumbnailBytes
-    && webpDimensions bytes == Just (thumbnailWidth, thumbnailHeight)
+    && webpDimensions bytes == Just dimensions
 
 newtype RendererToken = RendererToken ByteString
 

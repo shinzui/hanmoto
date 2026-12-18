@@ -5,6 +5,7 @@ module Hanmoto.Publication.Storage
     blobKey,
     manifestKey,
     thumbnailKey,
+    legacyThumbnailKey,
     stagingKey,
     Generation (..),
     ObjectInfo (..),
@@ -52,8 +53,14 @@ manifestKey publication revision =
   ObjectKey ("manifests/" <> KindID.toText publication <> "/" <> revisionIdText revision <> ".json")
 
 thumbnailKey :: PublicationId -> RevisionId -> ObjectKey
-thumbnailKey publication revision =
-  ObjectKey ("thumbnails/" <> KindID.toText publication <> "/" <> revisionIdText revision <> ".webp")
+thumbnailKey publication revision = thumbnailObjectKey publication revision ".1920x1200.webp"
+
+legacyThumbnailKey :: PublicationId -> RevisionId -> ObjectKey
+legacyThumbnailKey publication revision = thumbnailObjectKey publication revision ".webp"
+
+thumbnailObjectKey :: PublicationId -> RevisionId -> Text -> ObjectKey
+thumbnailObjectKey publication revision suffix =
+  ObjectKey ("thumbnails/" <> KindID.toText publication <> "/" <> revisionIdText revision <> suffix)
 
 stagingKey :: UploadId -> Sha256 -> ObjectKey
 stagingKey upload digest =

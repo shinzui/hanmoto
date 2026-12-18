@@ -222,7 +222,7 @@ browserChecks driver = withSystemTempDirectory "hanmoto-render-browser" $ \root 
   response.simpleStatus @?= status200
   lookup hContentType response.simpleHeaders @?= Just "image/webp"
   let image = Lazy.toStrict response.simpleBody
-  webpDimensions image @?= Just (640, 400)
+  webpDimensions image @?= Just (1920, 1200)
   Bytes.writeFile (project </> ".dev/renderer-test-architecture.webp") image
 
 call :: Application -> RequestHeaders -> Lazy.ByteString -> IO SResponse

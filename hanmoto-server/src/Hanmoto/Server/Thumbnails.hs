@@ -89,6 +89,8 @@ sendRender worker claim = Http.withResponse request worker.manager $ \response -
           pure $ case Lazy.toStrict <$> body of
             Left _ -> Rejected "too_large"
             Right bytes | validThumbnail bytes -> Captured bytes
+            -- An older renderer can still answer while a new version rolls out.
+            Right bytes | validLegacyThumbnail bytes -> Retry
             _ -> Rejected "dimensions"
         _ -> pure (Rejected "invalid_response")
     status | status == status404 -> pure (Rejected "revision_unavailable")

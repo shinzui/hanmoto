@@ -8,6 +8,8 @@ const prefix = "/~g/render/"
 const maxLine = 64 * 1024
 const maxAsset = 25_000_000
 const maxImage = 262_144
+const viewport = { width: 1280, height: 800 }
+const captureScale = 1.5
 let input = Buffer.alloc(0)
 const scratch = Buffer.alloc(8192)
 
@@ -68,8 +70,8 @@ function parsed(raw) {
 
 async function capture(browser, entry) {
   const context = await browser.newContext({
-    viewport: { width: 1280, height: 800 },
-    deviceScaleFactor: 1,
+    viewport,
+    deviceScaleFactor: captureScale,
     serviceWorkers: "block",
     acceptDownloads: false,
   })
@@ -155,14 +157,16 @@ async function capture(browser, entry) {
   })
   if (exceptionDetails) throw new Error("entry")
   checkPage()
-  const { data } = await cdp.send("Page.captureScreenshot", {
-    format: "webp", quality: 80, fromSurface: true, captureBeyondViewport: false,
-    clip: { x: 0, y: 0, width: 1280, height: 800, scale: 0.5 },
-  })
-  checkPage()
-  const image = Buffer.from(data, "base64")
-  if (image.length > maxImage) throw new Error("too_large")
-  return image
+  for (const quality of [80, 65, 50, 35, 20, 10]) {
+    const { data } = await cdp.send("Page.captureScreenshot", {
+      format: "webp", quality, fromSurface: true, captureBeyondViewport: false,
+      clip: { x: 0, y: 0, ...viewport, scale: captureScale },
+    })
+    checkPage()
+    const image = Buffer.from(data, "base64")
+    if (image.length <= maxImage) return image
+  }
+  throw new Error("too_large")
 }
 
 async function verifyLoopback(port) {
@@ -230,13 +234,13 @@ async function verifyPixels(browser, image) {
       const icon = new Image()
       icon.src = "data:image/webp;base64," + data
       await icon.decode()
-      if (icon.width !== 640 || icon.height !== 400) return []
+      if (icon.width !== 1920 || icon.height !== 1200) return []
       const canvas = document.createElement("canvas")
       canvas.width = icon.width
       canvas.height = icon.height
       const ctx = canvas.getContext("2d")
       ctx.drawImage(icon, 0, 0)
-      return [[300, 20], [300, 200], [30, 120], [300, 390]].map(([x, y]) =>
+      return [[900, 60], [900, 600], [90, 360], [900, 1170]].map(([x, y]) =>
         Array.from(ctx.getImageData(x, y, 1, 1).data).slice(0, 3))
     }, image.toString("base64"))
     const expected = [[0, 0, 255], [0, 255, 0], [255, 255, 0], [0, 255, 0]]
@@ -296,5 +300,6 @@ try {
 if (failure) send({ kind: "failure", reason: failure })
 else {
   send({ kind: "image", length: image.length, version })
-  write(image)
+  // The final image can exceed the capacity of the stdout pipe.
+  process.stdout.write(image)
 }

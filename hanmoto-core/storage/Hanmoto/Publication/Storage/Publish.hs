@@ -657,7 +657,8 @@ data ThumbnailClaim = ThumbnailClaim
 data StoredThumbnail = StoredThumbnail
   { generation :: !Generation,
     digest :: !Text,
-    bytes :: !Word64
+    bytes :: !Word64,
+    highResolution :: !Bool
   }
   deriving stock (Eq, Show)
 
@@ -672,7 +673,8 @@ claimThumbnail publisher nonce = runExceptT select
             statement
               """
               SELECT publication_id FROM hanmoto.revision_thumbnails
-              WHERE state = 'pending' AND next_attempt_at <= clock_timestamp() AND $1::jsonb IS NOT NULL
+              WHERE (state = 'pending' OR (state = 'ready' AND refresh_pending))
+                AND next_attempt_at <= clock_timestamp() AND $1::jsonb IS NOT NULL
               ORDER BY requested_at DESC, publication_id, revision_id LIMIT 1
               """
               (Dec.rowMaybe (Dec.column (Dec.nonNullable publicationIdColumn)))
@@ -689,7 +691,8 @@ claimThumbnail publisher nonce = runExceptT select
                       SELECT t.publication_id, t.revision_id
                       FROM hanmoto.revision_thumbnails t
                       WHERE t.publication_id = ($1->>'publication')
-                        AND t.state = 'pending' AND t.next_attempt_at <= clock_timestamp()
+                        AND (t.state = 'pending' OR (t.state = 'ready' AND t.refresh_pending))
+                        AND t.next_attempt_at <= clock_timestamp()
                       ORDER BY t.requested_at DESC, t.revision_id LIMIT 1 FOR UPDATE SKIP LOCKED
                     )
                     UPDATE hanmoto.revision_thumbnails t
@@ -722,7 +725,7 @@ storeThumbnail publisher claim bytes = runExceptT $ withPublicationLock publishe
           """
           SELECT 1 FROM hanmoto.revision_thumbnails
           WHERE publication_id = $1->>'publication' AND revision_id = $1->>'revision'
-            AND state = 'pending' AND claim_id = $1->>'claim'
+            AND claim_id = $1->>'claim'
           """
           (Dec.rowMaybe (Dec.column (Dec.nonNullable Dec.int4)))
   case current of
@@ -738,9 +741,10 @@ storeThumbnail publisher claim bytes = runExceptT $ withPublicationLock publishe
           """
           UPDATE hanmoto.revision_thumbnails
           SET state = 'ready', failure = NULL, claim_id = NULL, generation = $1->>'generation',
+              high_resolution = true, refresh_pending = false,
               digest = $1->>'digest', bytes = ($1->>'bytes')::bigint, rendered_at = clock_timestamp()
           WHERE publication_id = $1->>'publication' AND revision_id = $1->>'revision'
-            AND state = 'pending' AND claim_id = $1->>'claim'
+            AND claim_id = $1->>'claim'
           """
           ( Json.toJSON $
               Map.fromList $
@@ -755,10 +759,12 @@ failThumbnail claim reason =
     write
       """
       UPDATE hanmoto.revision_thumbnails
-      SET state = CASE WHEN attempts >= 5 OR $1->>'reason' = 'revision_unavailable' THEN 'failed' ELSE 'pending' END,
+      SET state = CASE WHEN state = 'pending' AND (attempts >= 5 OR $1->>'reason' = 'revision_unavailable')
+                       THEN 'failed' ELSE state END,
+          refresh_pending = refresh_pending AND attempts < 5 AND $1->>'reason' <> 'revision_unavailable',
           failure = $1->>'reason', claim_id = NULL
       WHERE publication_id = $1->>'publication' AND revision_id = $1->>'revision'
-        AND state = 'pending' AND claim_id = $1->>'claim'
+        AND claim_id = $1->>'claim'
       """
       (Json.toJSON (Map.fromList (("reason", reason) : claimPayload claim)))
 
@@ -770,7 +776,7 @@ returnThumbnail claim =
       UPDATE hanmoto.revision_thumbnails
       SET attempts = attempts - 1, claim_id = NULL, next_attempt_at = clock_timestamp() + interval '30 seconds'
       WHERE publication_id = $1->>'publication' AND revision_id = $1->>'revision'
-        AND state = 'pending' AND claim_id = $1->>'claim'
+        AND claim_id = $1->>'claim'
       """
       (Json.toJSON (Map.fromList (claimPayload claim)))
 
@@ -780,7 +786,7 @@ readThumbnail publication revision =
     Tx.statement (Json.toJSON (Map.fromList (thumbnailIdentity publication revision))) $
       statement
         """
-        SELECT generation, digest, bytes FROM hanmoto.revision_thumbnails
+        SELECT generation, digest, bytes, high_resolution FROM hanmoto.revision_thumbnails
         WHERE publication_id = $1->>'publication' AND revision_id = $1->>'revision' AND state = 'ready'
         """
         ( Dec.rowMaybe $
@@ -788,6 +794,7 @@ readThumbnail publication revision =
               <$> (Generation <$> Dec.column (Dec.nonNullable Dec.text))
               <*> Dec.column (Dec.nonNullable Dec.text)
               <*> (fromIntegral <$> Dec.column (Dec.nonNullable Dec.int8))
+              <*> Dec.column (Dec.nonNullable Dec.bool)
         )
 
 -- The caller holds this publication's lock. A missing object is a completed deletion.
@@ -804,6 +811,7 @@ deleteThumbnailObject publisher key = do
 deleteQueuedThumbnail :: (PublicationEffects es) => Publisher -> PublicationId -> RevisionId -> Publish es ()
 deleteQueuedThumbnail publisher publication revision = do
   deleteThumbnailObject publisher (thumbnailKey publication revision)
+  deleteThumbnailObject publisher (legacyThumbnailKey publication revision)
   sql $
     write
       """

@@ -26,7 +26,7 @@ evidence:
 
 # Serve revision thumbnails
 
-An authorized management client can retrieve a 640 × 400 WebP preview of the
+An authorized management client can retrieve a 1920 × 1200 WebP preview of the
 top of the revision's entry page. Capture runs asynchronously in an optional
 isolated renderer. The image is stored in publication storage and removed
 when the revision is withdrawn or the publication is erased.

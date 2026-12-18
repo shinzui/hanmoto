@@ -35,12 +35,13 @@ uploads, pagination, idempotency, and handling errors.
 ## Revision thumbnails
 
 `GET /v1/publications/{publication}/revisions/{revision}/thumbnail` returns a
-640 × 400 WebP of the first screen of the revision's entry page. It carries an
-`ETag` and `Cache-Control: private, no-cache`. Send the ETag in `If-None-Match`
-to reuse the cached image on a bodyless 304 response.
+1920 × 1200 WebP of the first screen of the revision's entry page. Existing
+640 × 400 previews stay available until a new capture succeeds. The response
+carries an `ETag` and `Cache-Control: private, no-cache`. Send the ETag in
+`If-None-Match` to reuse the cached image on a bodyless 304 response.
 
 Thumbnails usually appear a few seconds after publishing when the renderer is
-enabled. A pending or failed capture returns `404 thumbnail_unavailable`.
+enabled. Revisions without a successful capture return `404 thumbnail_unavailable`.
 The usual revision permissions apply, including history permissions where
 required. Deployment administrators need a role of their own on the
 publication to receive its thumbnail. Accessing a thumbnail records no

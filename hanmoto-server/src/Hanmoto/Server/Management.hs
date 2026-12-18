@@ -63,7 +63,7 @@ import Hanmoto.Publication.Storage.Publish qualified as Storage
 import Hanmoto.Publication.Storage.SignedUpload qualified as Storage
 import Hanmoto.Publication.Storage.TextMap qualified as TextMap
 import Hanmoto.Publication.Store qualified as Store
-import Hanmoto.Publication.Thumbnail (maxThumbnailBytes, validThumbnail)
+import Hanmoto.Publication.Thumbnail (maxThumbnailBytes, validLegacyThumbnail, validThumbnail)
 import Hanmoto.Server.Authority qualified as Auth
 import Hanmoto.Server.Mori (MoriProjects (..), ProjectResolution (..))
 import Hanmoto.Server.PolicyLinks qualified as PolicyLinks
@@ -569,7 +569,8 @@ revisionThumbnail environment caller publication revision validators = do
   when administrative (throwError unavailable)
   stored <- db environment (Storage.readThumbnail publication revision) >>= maybe (throwError unavailable) pure
   let etag = "\"" <> Text.take 32 stored.digest <> "\""
-      key = Storage.thumbnailKey publication revision
+      key = (if stored.highResolution then Storage.thumbnailKey else Storage.legacyThumbnailKey) publication revision
+      validateImage = if stored.highResolution then validThumbnail else validLegacyThumbnail
       matches token =
         let candidate = Text.strip token
          in candidate == "*" || fromMaybe candidate (Text.stripPrefix "W/" candidate) == etag
@@ -584,7 +585,7 @@ revisionThumbnail environment caller publication revision validators = do
             bytes <- Storage.readBounded key info.bytes source
             pure $ case Lazy.toStrict <$> bytes of
               Right image
-                | fromIntegral (Bytes.length image) == info.bytes && validThumbnail image ->
+                | fromIntegral (Bytes.length image) == info.bytes && validateImage image ->
                     Right (ThumbnailFound (ThumbnailBytes image) etag)
               _ -> Left unavailable
   case loaded of
