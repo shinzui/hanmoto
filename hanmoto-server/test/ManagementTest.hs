@@ -30,6 +30,7 @@ import Hanmoto.Publication.Grant qualified as Grant
 import Hanmoto.Publication.Manifest (defaultManifestLimits, digestText, hashBytes)
 import Hanmoto.Publication.Storage.Filesystem (filesystemReader, filesystemWriter)
 import Hanmoto.Publication.Storage.Publish (Publisher (..))
+import Hanmoto.Publication.Storage.Publish qualified as Storage
 import Hanmoto.Publication.Store (rebuildPublicationProjection)
 import Hanmoto.Server.App (mkAppWithManagement)
 import Hanmoto.Server.Authority qualified as Auth
@@ -40,7 +41,7 @@ import Hasql.Connection.Settings qualified as Settings
 import Keiro.Test.Postgres (StoreRunner (..), withFreshResourceStoresSameDatabaseWithConnection)
 import Network.HTTP.Client (defaultManagerSettings, newManager)
 import Network.HTTP.Client qualified as Http
-import Network.HTTP.Types (hAuthorization, status200, status401, status404)
+import Network.HTTP.Types (hAuthorization, status200, status304, status401, status403, status404)
 import Network.Wai.Handler.Warp (testWithApplication)
 import Relay.Pagination (Connection (..), Direction (..), Edge (..), PageInfo (..), PageRequest (..))
 import Relay.Pagination.Conformance (checkConformance, conformancePassed, defaultConformanceConfig, renderConformanceReport)
@@ -332,6 +333,49 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
 
             first <- publishPage (Just "first") (encodeUtf8 "<p>🧭 <span hidden>secret</span>Serving   HTML tail</p>") (Just (CurrentPrecondition Nothing))
             second <- publishPage (Just "second") "<p>Two Serving HTML end</p>" (Just (CurrentPrecondition (Just first.revision)))
+            let thumbnailPath identifier = "/v1/publications/" <> KindID.toText publication <> "/revisions/" <> identifier <> "/thumbnail"
+                getApi relative bearer extras = do
+                  request <- Http.parseRequest ("http://127.0.0.1:" <> show port <> Text.unpack relative)
+                  Http.httpLbs
+                    request
+                      { Http.requestHeaders = [(hAuthorization, encodeUtf8 token) | Just token <- [bearer]] <> extras
+                      }
+                    manager
+                getThumbnail identifier = getApi (thumbnailPath identifier)
+                thumbnailProblem code status response = do
+                  Http.responseStatus response @?= status
+                  payload <- maybe (assertFailure "Expected a problem document") pure (decode @Value (Http.responseBody response))
+                  parseEither (withObject "problem" (.: "code")) payload @?= (Right code :: Either String Text)
+                picture = Bytes.pack [82, 73, 70, 70, 44, 0, 0, 0, 87, 69, 66, 80, 86, 80, 56, 76, 31, 0, 0, 0, 47, 127, 194, 99, 0, 7, 208, 255, 136, 254, 7, 0, 20, 233, 255, 127, 138, 232, 127, 234, 127, 255, 251, 223, 255, 254, 247, 191, 255, 11, 2, 0]
+            pendingPicture <- getThumbnail second.revision owner []
+            thumbnailProblem "thumbnail_unavailable" status404 pendingPicture
+            let savePicture nonce = do
+                  claim <-
+                    (requireRight =<< (requireRight =<< runStore (Storage.claimThumbnail publisher nonce)))
+                      >>= maybe (assertFailure "Expected pending thumbnail") pure
+                  (requireRight =<< (requireRight =<< runStore (Storage.storeThumbnail publisher claim picture))) >>= (@?= True)
+            savePicture "newest"
+            savePicture "previous"
+            thumbnailResponse <- getThumbnail second.revision owner [("Accept", "image/webp")]
+            Http.responseStatus thumbnailResponse @?= status200
+            Http.responseBody thumbnailResponse @?= Lazy.fromStrict picture
+            lookup "Content-Type" (Http.responseHeaders thumbnailResponse) @?= Just "image/webp"
+            let cache response = [value | (name, value) <- Http.responseHeaders response, name == "Cache-Control"]
+            cache thumbnailResponse @?= ["private, no-cache"]
+            tag <- maybe (assertFailure "Missing thumbnail ETag") pure (lookup "ETag" (Http.responseHeaders thumbnailResponse))
+            cachedPicture <- getThumbnail second.revision owner [("If-None-Match", "\"other\", W/" <> tag)]
+            Http.responseStatus cachedPicture @?= status304
+            Http.responseBody cachedPicture @?= ""
+            cache cachedPicture @?= ["private, no-cache"]
+            getThumbnail second.revision Nothing [] >>= thumbnailProblem "invalid_credentials" status401
+            beforePictures <- call (api.activity owner Nothing noPageArgs [ActivityKindParam "view_granted"])
+            getThumbnail second.revision administrator [] >>= thumbnailProblem "thumbnail_unavailable" status404
+            afterPictures <- call (api.activity owner Nothing noPageArgs [ActivityKindParam "view_granted"])
+            afterPictures @?= beforePictures
+            getThumbnail second.revision member [] >>= ((@?= status200) . Http.responseStatus)
+            getThumbnail first.revision member [] >>= thumbnailProblem "permission_denied" status403
+            unrelated <- getApi ("/v1/publications/" <> KindID.toText publication) owner []
+            cache unrelated @?= ["private, no-store"]
             adminSession <- call (serviceClient.session.current administrator Nothing) >>= success
             assertBool "deployment capability is present" ("administer" `elem` adminSession.capabilities)
             call (serviceClient.administration.publications owner Nothing noPageArgs Nothing Nothing Nothing) >>= \case
@@ -436,6 +480,11 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
             call (api.viewGrant first.revision member (Just "member-proof")) >>= assertProblem "authorization_unavailable"
             writeIORef outage False
             _ <- call (api.withdraw second.revision member Nothing (Just "withdraw-second") (WithdrawRequest "Superseded" Nothing)) >>= success
+            withdrawnPicture <- getThumbnail second.revision member []
+            let withdrawnPath = "/v1/publications/" <> KindID.toText publication <> "/revisions/" <> second.revision
+            withdrawnRevision <- getApi withdrawnPath member []
+            Http.responseStatus withdrawnPicture @?= Http.responseStatus withdrawnRevision
+            decode @Value (Http.responseBody withdrawnPicture) @?= decode @Value (Http.responseBody withdrawnRevision)
             call (memberSource (Just second.sequence) (Just secondToken)) >>= assertProblem "revision_withdrawn"
             surviving <- call (memberSource Nothing Nothing) >>= success
             surviving.revision @?= DiscussionRevision first.sequence firstToken

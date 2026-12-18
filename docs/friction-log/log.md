@@ -1,5 +1,20 @@
 # Bundle Update Log
 
+## 2026-12-18
+
+* **Update**: FRIC-28 accepted: Kept the native x86_64 check as the representative image test.
+
+
+* **Update**: FRIC-27 accepted: Verified the deployment render with Nagare 0.33.0 selected through NAGARECTL.
+
+
+* **Addition**: FRIC-29 records blocked environment friction with mori://shinzui/nagare: Labs rollout is blocked by the ADC quota project
+
+
+* **Addition**: FRIC-28 records detour environment friction with https://developer.apple.com/documentation/virtualization/running-intel-binaries-in-linux-vms-with-rosetta: Rosetta aborts Chromium sandbox process diagnostics
+
+* **Addition**: FRIC-27 records detour tooling friction with mori://shinzui/nagare: Installed Nagare CLI cannot render the deployment declarations
+
 ## 2026-12-15
 
 * **Update**: FRIC-26 accepted: Retained the runtime cohort after verifying both build paths and provider launch contracts.

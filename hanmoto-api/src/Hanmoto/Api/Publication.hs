@@ -1,4 +1,5 @@
 {-# LANGUAGE DeriveAnyClass #-}
+{-# LANGUAGE UndecidableInstances #-}
 
 module Hanmoto.Api.Publication
   ( ManagementRoutes (..),
@@ -34,6 +35,9 @@ module Hanmoto.Api.Publication
     PublicationRelationFilter (..),
     RevisionView (..),
     ViewGrant (..),
+    ThumbnailBytes (..),
+    ThumbnailResult (..),
+    ThumbnailOutcome (..),
     DiscussionSource (..),
     DiscussionRevision (..),
     PassagePosition (..),
@@ -59,6 +63,7 @@ import Data.ByteString.Lazy qualified as Lazy
 import Data.Int (Int64)
 import Data.OpenApi (NamedSchema (..), ToSchema (..), fromAesonOptions, genericDeclareNamedSchema)
 import Data.OpenApi.ParamSchema (binarySchema)
+import Data.SOP (I (..), NS (..))
 import Data.Text (Text)
 import Data.Time (UTCTime)
 import Data.Word (Word64)
@@ -66,10 +71,11 @@ import GHC.Generics (Generic)
 import Hanmoto.Api.Page (Paged)
 import Hanmoto.Api.Publication.Access
 import Hanmoto.Api.Publication.Activity
-import Hanmoto.Api.Result (Outcome, Problem, ProblemJson, Responses)
+import Hanmoto.Api.Result (Outcome (..), Problem, ProblemJson, ProblemResponses, Responses)
+import Network.HTTP.Media ((//))
 import Relay.Pagination.Servant (RelayPage)
-import Servant.API (Capture, Capture', Header, JSON, Lenient, MimeRender (..), MimeUnrender (..), NamedRoutes, NoFraming, OctetStream, Optional, QueryParam, QueryParam', QueryParams, ReqBody, ReqBody', Required, SourceIO, StdMethod (..), StreamBody, Strict, (:-), (:>))
-import Servant.API.MultiVerb (MultiVerb)
+import Servant.API (Accept (..), Capture, Capture', Header, JSON, Lenient, MimeRender (..), MimeUnrender (..), NamedRoutes, NoFraming, OctetStream, Optional, QueryParam, QueryParam', QueryParams, ReqBody, ReqBody', Required, SourceIO, StdMethod (..), StreamBody, Strict, (:-), (:>))
+import Servant.API.MultiVerb (AsUnion (..), MultiVerb, RespondAs, RespondEmpty, WithHeaders)
 import Web.HttpApiData (FromHttpApiData (..), ToHttpApiData (..))
 
 type Credentials api = Header "Authorization" Text :> Header "X-En-Biscuit" Text :> api
@@ -77,6 +83,50 @@ type Credentials api = Header "Authorization" Text :> Header "X-En-Biscuit" Text
 type Retriable api = Credentials (Header "Idempotency-Key" Text :> api)
 
 type Reply method description result = MultiVerb method '[JSON, ProblemJson] (Responses description result) (Outcome result)
+
+data WebP
+
+instance Accept WebP where
+  contentType _ = "image" // "webp"
+
+newtype ThumbnailBytes = ThumbnailBytes ByteString
+  deriving stock (Eq, Show)
+
+instance ToSchema ThumbnailBytes where
+  declareNamedSchema _ = pure (NamedSchema Nothing binarySchema)
+
+instance MimeRender WebP ThumbnailBytes where
+  mimeRender _ (ThumbnailBytes bytes) = Lazy.fromStrict bytes
+
+instance MimeUnrender WebP ThumbnailBytes where
+  mimeUnrender _ = Right . ThumbnailBytes . Lazy.toStrict
+
+data ThumbnailResult
+  = ThumbnailFound !ThumbnailBytes !Text
+  | ThumbnailNotModified !Text
+  deriving stock (Eq, Show)
+
+newtype ThumbnailOutcome = ThumbnailOutcome (Outcome ThumbnailResult)
+  deriving stock (Eq, Show)
+
+type ThumbnailResponses =
+  WithHeaders '[Header "ETag" Text] (ThumbnailBytes, Text) (RespondAs WebP 200 "Revision thumbnail" ThumbnailBytes)
+    ': WithHeaders '[Header "ETag" Text] Text (RespondEmpty 304 "Thumbnail not modified")
+    ': ProblemResponses
+
+type ThumbnailReply = MultiVerb 'GET '[WebP, ProblemJson] ThumbnailResponses ThumbnailOutcome
+
+instance AsUnion ThumbnailResponses ThumbnailOutcome where
+  toUnion (ThumbnailOutcome outcome) =
+    case toUnion @(Responses "" ThumbnailResult) outcome of
+      Z (I (ThumbnailFound bytes etag)) -> Z (I (bytes, etag))
+      Z (I (ThumbnailNotModified etag)) -> S (Z (I etag))
+      S problem -> S (S problem)
+  fromUnion =
+    ThumbnailOutcome . \case
+      Z (I (bytes, etag)) -> Success (ThumbnailFound bytes etag)
+      S (Z (I etag)) -> Success (ThumbnailNotModified etag)
+      S (S problem) -> fromUnion @(Responses "" ThumbnailResult) (S problem)
 
 type DiscussionRef = QueryParam' '[Required, Strict] "canonicalRef" Text
 
@@ -106,6 +156,7 @@ data PublicationRoutes mode = PublicationRoutes
     setCurrent :: mode :- "current" :> Retriable (ReqBody '[JSON] MoveCurrent :> Reply 'PUT "Current revision set" MutationResult),
     history :: mode :- "revisions" :> Credentials (RelayPage 20 100 :> QueryParam' '[Optional, Lenient] "includeWithdrawn" Bool :> Paged 'GET "Revision history" RevisionView),
     revision :: mode :- "revisions" :> Capture "revision" Text :> Credentials (Reply 'GET "Requested revision" RevisionView),
+    thumbnail :: mode :- "revisions" :> Capture "revision" Text :> "thumbnail" :> Credentials (Header "If-None-Match" Text :> ThumbnailReply),
     viewGrant :: mode :- "revisions" :> Capture "revision" Text :> "view-grant" :> Credentials (Reply 'POST "Revision view grant" ViewGrant),
     discussionSource :: mode :- "discussion-source" :> Credentials (DiscussionRef :> QueryParam "revisionNumber" Int64 :> QueryParam "manifestDigest" Text :> Reply 'GET "Authorized discussion source" DiscussionSource),
     validatePassage :: mode :- "discussion-source" :> "validate-passage" :> Credentials (DiscussionRef :> ReqBody' '[Required, Lenient] '[JSON] PassageCapture :> Reply 'POST "Passage verified on the captured revision" ValidatedPassage),

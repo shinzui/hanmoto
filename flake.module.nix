@@ -25,6 +25,51 @@
               package else package;
       }];
       cliRevision = builtins.substring 0 7 (inputs.self.shortRev or "dirty");
+      # Keep the npm driver and its bundled browser on the same upstream release.
+      playwrightVersion = "1.66.1";
+      chromiumRevision = "1260";
+      chromiumVersion = "161.0.8219.4";
+      playwrightArchive = pkgs.fetchurl {
+        url = "https://registry.npmjs.org/playwright-core/-/playwright-core-${playwrightVersion}.tgz";
+        hash = "sha512-lP5efAl+gYWinAxY57w9Nmrx84KG5xTxwNkMp+wygEFVXHLLjSIoVqRqW0DgJlLcTdr4qOKjyiyMb3tLHxJBAg==";
+      };
+      playwright = pkgs.runCommand "hanmoto-playwright-core-${playwrightVersion}" { } ''
+        mkdir -p "$out"
+        tar -xzf ${playwrightArchive} --strip-components=1 -C "$out"
+      '';
+      shell = pkgs.playwright-driver.components.chromium-headless-shell.overrideAttrs (previous: {
+        src = pkgs.fetchurl {
+          url = "https://cdn.playwright.dev/builds/cft/${chromiumVersion}/linux64/chrome-headless-shell-linux64.zip";
+          hash = "sha256-WnK71z+QMerKlaYE2ODCqIKGvzUQnyA2koyijAFSpDA=";
+        };
+        nativeBuildInputs = previous.nativeBuildInputs ++ [ pkgs.unzip ];
+        sourceRoot = ".";
+      });
+      captureScript = ./hanmoto-server/renderer/capture.mjs;
+      captureFonts = pkgs.makeFontsConf {
+        fontDirectories = [ pkgs.noto-fonts pkgs.noto-fonts-cjk-sans pkgs.noto-fonts-color-emoji ];
+      };
+      chromium = "${shell}/chrome-headless-shell-linux64/chrome-headless-shell";
+      captureRuntime = pkgs.runCommand "hanmoto-capture-runtime"
+        {
+          nativeBuildInputs = [ pkgs.jq ];
+        } ''
+        set -eu
+        module=${playwright}/index.mjs
+        test -f "$module"
+        test -x ${chromium}
+        revision=$(jq -r '.browsers[] | select(.name == "chromium-headless-shell") | .revision' ${playwright}/browsers.json)
+        test "$revision" = ${lib.escapeShellArg chromiumRevision}
+        expected=$(jq -r '.browsers[] | select(.name == "chromium-headless-shell") | .browserVersion' ${playwright}/browsers.json)
+        test "$expected" = ${lib.escapeShellArg chromiumVersion}
+        actual=$(${chromium} --version)
+        case "$actual" in
+          *" $expected") ;;
+          *) echo "Playwright expects Chromium $expected but the image has $actual" >&2; exit 1 ;;
+        esac
+        mkdir -p "$out/etc"
+        touch "$out/etc/hanmoto-capture-checked"
+      '';
       # The image runs as an unprivileged user and needs a writable /tmp.
       imageTmp = pkgs.runCommand "hanmoto-image-tmp" { } "mkdir -p $out/tmp";
     in
@@ -118,7 +163,7 @@
         hanmoto-worker = executables config.haskellProject.applicationScope.hanmoto-workers;
         default = config.packages.hanmoto-server;
       } // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-        # One image for the three workloads in nagare/Config.hs. The API is the
+        # One image for all workloads in nagare/Config.hs. The API is the
         # default command. The gateway and the release hook name their executable.
         # Export an archive for `nagarectl app image-plan` with
         #   nix run .#dockerImage.copyTo -- docker-archive:hanmoto.tar:hanmoto:TAG
@@ -128,7 +173,7 @@
           copyToRoot = [
             (pkgs.buildEnv {
               name = "hanmoto-image-root";
-              paths = [ config.packages.hanmoto-server config.packages.hanmoto-migrate pkgs.cacert ];
+              paths = [ config.packages.hanmoto-server config.packages.hanmoto-migrate pkgs.cacert captureRuntime ];
               pathsToLink = [ "/bin" "/etc" ];
             })
             imageTmp
@@ -136,9 +181,15 @@
           perms = [{ path = imageTmp; regex = "/tmp"; mode = "1777"; }];
           config = {
             Cmd = [ "/bin/hanmoto-server" ];
-            ExposedPorts = { "8080/tcp" = { }; "8081/tcp" = { }; };
+            ExposedPorts = { "8080/tcp" = { }; "8081/tcp" = { }; "8082/tcp" = { }; };
             Env = [
               "PATH=/bin"
+              "HANMOTO_RENDERER_NODE=${pkgs.nodejs}/bin/node"
+              "HANMOTO_RENDERER_UNSHARE=${pkgs.util-linux}/bin/unshare"
+              "HANMOTO_CAPTURE_SCRIPT=${captureScript}"
+              "HANMOTO_PLAYWRIGHT_MODULE=${playwright}/index.mjs"
+              "HANMOTO_RENDERER_CHROMIUM=${chromium}"
+              "FONTCONFIG_FILE=${captureFonts}"
               "SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
               # Uploads are spooled and the federated Google token is kept here.
               "TMPDIR=/tmp"

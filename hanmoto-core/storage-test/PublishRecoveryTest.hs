@@ -105,7 +105,35 @@ main = withHanmotoSuite $ \fixture ->
               _ <- twice =<< first (stageFile publisher left actor (key "publish") leftAttempt.uploadId file.sha256Digest leftSource)
               _ <- twice =<< second (stageFile publisher right actor (key "publish") rightAttempt.uploadId file.sha256Digest rightSource)
               _ <- concurrently (first (publish left leftAttempt) >>= twice) (second (publish right rightAttempt) >>= twice)
-              let blocked = publisher {writer = failManifestDeletes publisher.writer}
+              Just newest <- twice =<< first (claimThumbnail publisher "first-owner")
+              Just previous <- twice =<< second (claimThumbnail publisher "second-owner")
+              let byPublication target = if newest.publication == target then newest else previous
+                  leftClaim = byPublication left
+                  rightClaim = byPublication right
+                  leftObject = thumbnailKey left leftAttempt.revisionId
+                  rightObject = thumbnailKey right rightAttempt.revisionId
+                  picture = Bytes.pack [82, 73, 70, 70, 44, 0, 0, 0, 87, 69, 66, 80, 86, 80, 56, 76, 31, 0, 0, 0, 47, 127, 194, 99, 0, 7, 208, 255, 136, 254, 7, 0, 20, 233, 255, 127, 138, 232, 127, 234, 127, 255, 251, 223, 255, 254, 247, 191, 255, 11, 2, 0]
+              leftClaim.revision @?= leftAttempt.revisionId
+              rightClaim.revision @?= rightAttempt.revisionId
+              -- Simulate a crash between the storage write and the SQL commit.
+              abandoned <- body picture
+              old <- requireRight =<< publisher.writer.createObject leftObject (fromIntegral (Bytes.length picture)) abandoned
+              (twice =<< first (storeThumbnail publisher leftClaim picture)) >>= (@?= True)
+              (twice =<< second (storeThumbnail publisher rightClaim picture)) >>= (@?= True)
+              ready <- (requireRight =<< first (readThumbnail left leftAttempt.revisionId)) >>= requireJust
+              assertBool "stale generation was replaced" (ready.generation /= old.generation)
+              objectInfo <- requireRight =<< publisher.reader.inspectObject leftObject
+              objectInfo.generation @?= ready.generation
+              (twice =<< first (storeThumbnail publisher leftClaim picture)) >>= (@?= False)
+              let manifestFailure = failManifestDeletes publisher.writer
+                  blocked =
+                    publisher
+                      { writer =
+                          manifestFailure
+                            { deleteObject = \object generation ->
+                                if object == leftObject then pure (Left (UnavailableObject object)) else manifestFailure.deleteObject object generation
+                            }
+                      }
               retired <- requireRight =<< first (withdrawRevision blocked left actor (key "withdraw") leftAttempt.revisionId "withdraw" Nothing)
               case retired of
                 Left (CleanupPending _ (StorageFailure (UnavailableObject _))) -> pure ()
@@ -113,11 +141,18 @@ main = withHanmotoSuite $ \fixture ->
               absent <- requireRight =<< first (resolveRevision left Current)
               absent @?= Nothing
               _ <- requireRight =<< readManifest publisher.reader 10_000 left leftAttempt.revisionId
+              (requireRight =<< first (readThumbnail left leftAttempt.revisionId)) >>= (@?= Nothing)
+              (twice =<< first (storeThumbnail publisher leftClaim picture)) >>= (@?= False)
+              _ <- requireRight =<< publisher.reader.inspectObject leftObject
               cutoff <- addUTCTime (-60) <$> getCurrentTime
               _ <- twice =<< second (sweepStorage publisher cutoff)
+              publisher.reader.inspectObject leftObject >>= (@?= Left (MissingObject leftObject))
+              (twice =<< second (cleanThumbnails publisher Nothing)) >>= (@?= 0)
               readerMissing publisher left leftAttempt
               _ <- requireRight =<< publisher.reader.inspectObject (blobKey file.sha256Digest)
               _ <- twice =<< second (erasePublication publisher right actor (key "erase"))
+              (requireRight =<< second (readThumbnail right rightAttempt.revisionId)) >>= (@?= Nothing)
+              publisher.reader.inspectObject rightObject >>= (@?= Left (MissingObject rightObject))
               _ <- twice =<< second (sweepStorage publisher cutoff)
               readerMissing publisher right rightAttempt
               let blob = blobKey file.sha256Digest

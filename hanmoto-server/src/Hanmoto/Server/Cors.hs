@@ -10,10 +10,10 @@ import Network.HTTP.Types (HeaderName, hAuthorization, hContentType, methodOptio
 import Network.Wai (Middleware, mapResponseHeaders, pathInfo, requestHeaders, requestMethod, responseLBS)
 
 allowedRequestHeaders :: [HeaderName]
-allowedRequestHeaders = [hAuthorization, hContentType, "Idempotency-Key", "X-En-Biscuit"]
+allowedRequestHeaders = [hAuthorization, hContentType, "Idempotency-Key", "X-En-Biscuit", "If-None-Match"]
 
 exposedResponseHeaders :: [HeaderName]
-exposedResponseHeaders = ["WWW-Authenticate", "Retry-After"]
+exposedResponseHeaders = ["WWW-Authenticate", "Retry-After", "ETag"]
 
 managementCors :: [Text] -> Middleware
 managementCors [] application request respond = application request respond

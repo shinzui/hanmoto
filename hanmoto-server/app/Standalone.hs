@@ -33,6 +33,7 @@ import Hanmoto.Publication.Storage.Gcs (GcsEnvironment, gcsReader, gcsWriter)
 import Hanmoto.Publication.Storage.Publish (Publisher (..))
 import Hanmoto.Publication.Storage.SignedUpload (iamSignBlob, signStagedPut)
 import Hanmoto.Publication.Store (recoverAnalyticsConfirmations)
+import Hanmoto.Publication.Thumbnail (RendererToken, rendererToken)
 import Hanmoto.Server.Authority (Authority (linkPolicies), AuthorityFailure (..))
 import Hanmoto.Server.BrowserSession (BrowserConfig (..), BrowserKey, BrowserSession, browserKey, newBrowserSession, pruneBrowserSessions)
 import Hanmoto.Server.En (bindStandaloneEn, reconcileMeiboTeams)
@@ -41,6 +42,7 @@ import Hanmoto.Server.Meibo (AgentScope (..), MeiboConfig (..), newMeiboOwners)
 import Hanmoto.Server.Mori (bindMori, unavailableMori)
 import Hanmoto.Server.PolicyLinks qualified as PolicyLinks
 import Hanmoto.Server.Shomei (ShomeiPolicy (..), authenticateShomei)
+import Hanmoto.Server.Thumbnails (ThumbnailWorker (..), runThumbnailCleanup, runThumbnailWorker)
 import Hasql.Connection.Settings qualified as Settings
 import Hasql.Decoders qualified as Dec
 import Hasql.Encoders qualified as Enc
@@ -81,6 +83,8 @@ data StandaloneConfig = StandaloneConfig
     moriToken :: !(Maybe Text),
     eventRetentionDays :: !(Maybe Int),
     analyticsReader :: !(Maybe PolicyReaderToken),
+    rendererUrl :: !(Maybe Text),
+    rendererToken :: !(Maybe RendererToken),
     meiboOwners :: !(Maybe MeiboSettings)
   }
 
@@ -155,6 +159,11 @@ standaloneConfig =
       <*> optional
         ( secretSetting (managementKey "analytics-policy-token") "Gateway analytics policy reader token" $
             parsedDecoder "32 random base64url-encoded bytes" (maybe (Left "Invalid analytics policy reader token") Right . policyReaderToken)
+        )
+      <*> optional (publicShowSetting (managementKey "renderer-url") "Private thumbnail renderer origin" (parsedDecoder "renderer origin" rendererOrigin))
+      <*> optional
+        ( secretSetting (managementKey "renderer-token") "Thumbnail renderer token" $
+            parsedDecoder "32 random base64url-encoded bytes" (maybe (Left "Invalid renderer token") Right . rendererToken)
         )
       <*> whenConfig
         ( withDefault
@@ -277,6 +286,8 @@ hanmotoBindings =
       ("MORI_TOKEN", "mori-token"),
       ("EVENTS_RETENTION_DAYS", "events-retention-days"),
       ("ANALYTICS_POLICY_TOKEN", "analytics-policy-token"),
+      ("RENDERER_URL", "renderer-url"),
+      ("RENDERER_TOKEN", "renderer-token"),
       ("MEIBO_OWNERS_ENABLED", "meibo-owners-enabled"),
       ("MEIBO_URL", "meibo-url"),
       ("MEIBO_CLIENT_ID", "meibo-client-id"),
@@ -305,10 +316,21 @@ originValue allowClusterService value = case parseURI (Text.unpack value) of
         Right (Text.dropWhileEnd (== '/') value)
   _ -> Left "Expected an HTTPS origin or a numeric loopback HTTP origin"
 
+rendererOrigin :: Text -> Either Text Text
+rendererOrigin value =
+  case parseURI (Text.unpack value) of
+    Just uri
+      | Just authority <- uri.uriAuthority,
+        authority.uriRegName == "hanmoto-renderer" ->
+          let loopback = uri {uriAuthority = Just authority {uriRegName = "127.0.0.1"}}
+           in Text.dropWhileEnd (== '/') value <$ originValue True (Text.pack (show loopback))
+    _ -> originValue True value
+
 withStandalone :: Text -> StandaloneConfig -> (Maybe BrowserSession -> Management -> IO a) -> IO a
 withStandalone connection config action = do
   (shares, storage, signing) <- either (fail . Text.unpack) pure (validateStandalone config)
   manager <- Http.newManager tlsManagerSettings
+  renderer <- traverse (Http.parseRequest . Text.unpack) config.rendererUrl
   shomei <- Http.applyBasicAuth (credential config.clientId) (credential config.clientSecret) <$> Http.parseRequest (Text.unpack config.shomeiUrl)
   rawEn <- Http.parseRequest (Text.unpack config.enUrl)
   let en = rawEn {Http.requestHeaders = [(hAuthorization, "Bearer " <> encodeUtf8 config.enKey)]}
@@ -369,14 +391,18 @@ withStandalone connection config action = do
     let recoverAnalytics = forM_ config.analyticsReader $ \_ -> forever $ do
           _ <- runDatabase recoverAnalyticsConfirmations
           threadDelay 30_000_000
-    let mirrorTeams = forM_ meibo (reconcileMeiboTeams manager en)
+    let captureThumbnails = forM_ (liftA2 (,) renderer config.rendererToken) $ \(endpoint, token) ->
+          runThumbnailWorker (ThumbnailWorker publisher runDatabase manager endpoint token)
+        mirrorTeams = forM_ meibo (reconcileMeiboTeams manager en)
     withAsync reconcile $ \_ ->
       withAsync mirrorTeams $ \_ ->
         withAsync pruneFacts $ \_ ->
           withAsync recoverAnalytics $ \_ ->
-            case browser of
-              Nothing -> action Nothing management
-              Just _ -> withAsync (pruneBrowserSessions management) $ \_ -> action browser management
+            withAsync (runThumbnailCleanup publisher runDatabase) $ \_ ->
+              withAsync captureThumbnails $ \_ ->
+                case browser of
+                  Nothing -> action Nothing management
+                  Just _ -> withAsync (pruneBrowserSessions management) $ \_ -> action browser management
   where
     credential = urlEncode True . encodeUtf8
 
@@ -391,6 +417,10 @@ validateStandalone config = do
           || identifier == config.clientId ->
           Left "Browser sign-in requires HTTPS origins and a separate Shomei browser client.\n"
     _ -> Right ()
+  case (config.rendererUrl, config.rendererToken) of
+    (Nothing, Nothing) -> Right ()
+    (Just _, Just _) -> Right ()
+    _ -> Left "Set HANMOTO_RENDERER_URL and HANMOTO_RENDERER_TOKEN together.\n"
   mapM_ meiboScope config.meiboOwners
   (,,) <$> validateSharing config <*> storage <*> signing
   where

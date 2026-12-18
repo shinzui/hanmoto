@@ -4,7 +4,7 @@ title: "Deploy Hanmoto on Nagare"
 description: "Provision the bucket, key set and database, publish the image, and deploy the API, content gateway and migration hook on a Nagare cloud context."
 docId: DOC-6
 tags: ["operations", "deployment", "nagare"]
-timestamp: 2026-12-05T00:42:40Z
+timestamp: 2026-12-18T04:11:27Z
 generated:
   by: claude-code/claude-fable-5-2
   at: "2026-11-26T14:50:00Z"
@@ -18,6 +18,7 @@ The declarations in [`nagare/`](../../nagare/Config.hs) describe Hanmoto to mori
 | --- | --- | --- | --- | --- | --- |
 | `hanmoto` | web Service | reads, writes and signs upload URLs | signs | runtime user, from its Secret | inherited |
 | `hanmoto-gateway` | Worker with a content route | reads | verifies | none | none |
+| `hanmoto-renderer` (optional) | internal Worker | reads | none | none | dedicated renderer token |
 | `hanmoto-migrate` | release hook | none | none | migration user | none |
 
 ## Prepare the context
@@ -72,6 +73,26 @@ support publication preferences and Kansoku serves v2, apply a review with
 the variables set. To disable collection or prepare for a rollback, unset
 all three and apply a new review.
 
+## Enable revision thumbnails
+
+Use the shared Linux image. Run `hanmoto-renderer --capture-self-test` in a
+diagnostic pod under the intended renderer identity, resource limits and
+security profile. Use a pod with no publication bucket or API credentials
+for this step. Enable rendering only after this test confirms that the browser
+sandbox and private network and process namespaces work together.
+
+Create a dedicated Kubernetes Secret in the application namespace holding
+`HANMOTO_RENDERER_TOKEN`. Generate the value with
+`openssl rand -base64 32 | tr '+/' '-_' | tr -d '='` and deliver it to the
+Secret through standard input. Record the Secret as a runtime dependency and
+include it in the application review with `--env-secret-resource RESOURCE-ID`.
+
+Set `HANMOTO_NAGARE_RENDERER_SECRET` to the Secret name before rendering both
+`nagare/Buckets.hs` and `nagare/Config.hs`. The bucket plan adds the
+renderer identity with read access. The application plan adds the private
+`hanmoto-renderer:8082` Service and binds the token to the API and renderer.
+An unset variable omits the workload and leaves pending thumbnails queued.
+
 ## Provision the resources
 
 Set `HANMOTO_NAGARE_NAMESPACE` when the namespace is not `personal`, and `HANMOTO_NAGARE_DB_SERVER` when the server is not `shared-pg`. Review and apply each document.
@@ -93,7 +114,7 @@ nagarectl platform bootstrap plan
 
 ## Publish the image
 
-The flake builds one image for the three workloads on `x86_64-linux`. The API is its default command.
+The flake builds one image for the workloads on `x86_64-linux`. The API is its default command.
 
 ```bash
 nix build .#packages.x86_64-linux.dockerImage
@@ -148,7 +169,7 @@ The API sets `HANMOTO_STORAGE_BACKEND=platform` to select the bound bucket. It s
 
 ## Verify
 
-`just deployment-render-test` renders the application without a context and validates both executables against the rendered settings. Set `NAGARECTL` when `nagarectl` is not on `PATH`.
+`just deployment-render-test` renders the application without a context and validates the API, gateway and renderer configurations against the rendered settings. Set `NAGARECTL` when `nagarectl` is not on `PATH`.
 
 Run `tests/acceptance/deployed.py` with `HANMOTO_ENDPOINT`, `HANMOTO_TOKEN` and `HANMOTO_CLI` to publish, view and probe the signed upload through public routes. [Initial Labs deployment evidence](../acceptance/2026-11-26-labs-intranet-deployment.md)
 

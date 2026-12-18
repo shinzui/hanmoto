@@ -2,7 +2,7 @@
 """Render nagare/Config.hs and check it against the Hanmoto executables.
 
 The check needs no Nagare context. It evaluates the typed Application with
-nagarectl, asserts the trust boundaries between the three workloads, then
+nagarectl, asserts the trust boundaries between the workloads, then
 gives each executable the settings the declaration sets plus the variables
 Nagare injects for the bound bucket, key set and database, and asks it to
 validate that configuration.
@@ -11,6 +11,7 @@ Environment:
   NAGARECTL        nagarectl 0.29.0 or later (default: nagarectl on PATH)
   HANMOTO_SERVER   hanmoto-server executable
   HANMOTO_GATEWAY  hanmoto-gateway executable
+  HANMOTO_RENDERER hanmoto-renderer executable
 """
 
 import base64
@@ -64,12 +65,13 @@ MEIBO_PLANNING = {
     "HANMOTO_NAGARE_MEIBO_DATASTORE": "datastore-pilot",
     "HANMOTO_NAGARE_MEIBO_AGENTS": "all",
 }
+RENDERER_SECRET = "HANMOTO_NAGARE_RENDERER_SECRET"
 LEGACY_MEIBO_AGENTS = "HANMOTO_NAGARE_MEIBO_PILOT_AGENTS"
 
 
 def nagarectl(*arguments, options=None, expect_ok=True):
     ambient = {name: value for name, value in os.environ.items()
-               if name not in KANSOKU_PLANNING and name not in MEIBO_PLANNING and name != LEGACY_MEIBO_AGENTS}
+               if name not in KANSOKU_PLANNING and name not in MEIBO_PLANNING and name not in (LEGACY_MEIBO_AGENTS, RENDERER_SECRET)}
     environment = {**ambient, **PLANNING, "HANMOTO_NAGARE_BROWSER_CLIENT_ID": "", **(options or {})}
     result = subprocess.run([NAGARECTL, *arguments], cwd=ROOT, env=environment, capture_output=True, text=True)
     if (result.returncode == 0) != expect_ok:
@@ -94,6 +96,37 @@ def check_config(executable_variable, environment, expect_ok=True):
     if (result.returncode == 0) != expect_ok:
         fail(f"{executable_variable} --check-config exited {result.returncode}\n{result.stdout}{result.stderr}")
     return result
+
+
+def check_renderer(disabled, api_environment):
+    assert [workload["name"] for workload in disabled["workers"]] == ["hanmoto-gateway"]
+    assert all(not item["varName"].startswith("HANMOTO_RENDERER_") for item in disabled["service"]["env"])
+    args = "app", "render", "--file", "nagare/Config.hs"
+    rendered = nagarectl(*args, options={RENDERER_SECRET: "hanmoto-renderer-token"})
+    enabled = json.loads(rendered["config"])
+    gateway, renderer = enabled["workers"]
+    assert gateway == disabled["workers"][0]
+    assert renderer["name"] == "hanmoto-renderer"
+    assert renderer["image"] == gateway["image"]
+    assert renderer["managedEnv"] == "None"
+    assert renderer["buckets"] == gateway["buckets"]
+    assert renderer["http"] == {"port": 8082}
+    assert renderer["readiness"]["path"] == "/health/ready"
+    assert renderer["cpuLimit"] == "1" and renderer["memoryLimit"] == "1Gi"
+    assert renderer["build"] == gateway["build"]
+    assert not renderer.get("keySets") and not renderer.get("databases") and not renderer.get("appDatabases")
+    token = "HANMOTO_RENDERER_TOKEN"
+    reader = {"kind": "SecretRef", "secretName": "hanmoto-renderer-token", "varName": token, "scopes": ["Runtime"]}
+    assert [item for item in renderer["env"] if item["kind"] != "Literal"] == [reader]
+    assert [item for item in enabled["service"]["env"] if item["varName"] == token] == [reader]
+    renderer_environment = literals(renderer, (token,))
+    assert renderer_environment == {"HANMOTO_RENDERER_PORT": "8082"}
+    credentials = {token: base64.urlsafe_b64encode(bytes(32)).decode().rstrip("=")}
+    check_config("HANMOTO_RENDERER", {**BUCKET, **renderer_environment, **credentials})
+    api_settings = literals(enabled["service"], ("DATABASE_URL", token))
+    assert api_settings["HANMOTO_RENDERER_URL"] == "http://hanmoto-renderer:8082"
+    check_config("HANMOTO_SERVER", {**api_environment, **api_settings, **credentials})
+    check_config("HANMOTO_SERVER", {**api_environment, **api_settings}, expect_ok=False)
 
 
 def check_meibo(disabled, api_environment):
@@ -283,6 +316,7 @@ def main():
     check_config("HANMOTO_GATEWAY", {**gateway_environment, "NAGARE_BUCKET_HANMOTO_PUBLICATIONS_BACKEND": "s3"}, expect_ok=False)
     check_analytics(application, gateway_environment, api_environment)
     check_meibo(application, api_environment)
+    check_renderer(application, api_environment)
 
     print(f"deployment render: ok (nagare {rendered['nagareVersion']}, config {rendered['configDigest'][:12]})")
 

@@ -13,6 +13,14 @@ module Hanmoto.Publication.Storage.Publish
     erasePublicationAudited,
     sweepStorage,
     readCanonicalText,
+    ThumbnailClaim (..),
+    StoredThumbnail (..),
+    claimThumbnail,
+    storeThumbnail,
+    failThumbnail,
+    returnThumbnail,
+    readThumbnail,
+    cleanThumbnails,
   )
 where
 
@@ -23,10 +31,13 @@ import Control.Monad.Trans.Except (ExceptT (..), catchE, runExceptT, throwE)
 import Data.Aeson (FromJSON, Value, object, (.=))
 import Data.Aeson qualified as Json
 import Data.Bifunctor (first)
+import Data.ByteString (ByteString)
 import Data.ByteString qualified as Bytes
 import Data.ByteString.Lazy qualified as Lazy
+import Data.IORef (atomicModifyIORef', newIORef)
 import Data.KindID qualified as KindID
 import Data.List (find)
+import Data.Map.Strict qualified as Map
 import Data.Maybe (catMaybes)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -41,6 +52,7 @@ import Hanmoto.Publication.Revision
 import Hanmoto.Publication.Storage
 import Hanmoto.Publication.Storage.TextMap (CanonicalText, canonicalText)
 import Hanmoto.Publication.Store
+import Hanmoto.Publication.Thumbnail (validThumbnail)
 import Hasql.Connection qualified as Connection
 import Hasql.Connection.Settings qualified as Connection
 import Hasql.Decoders qualified as Dec
@@ -71,6 +83,7 @@ data PublishFailure
   | InvalidEntryText !Text
   | CleanupPending !PublicationResult !PublishFailure
   | CouldNotLockStorage
+  | InvalidThumbnail
   deriving stock (Eq, Show)
 
 data PreparedRevision = PreparedRevision
@@ -268,11 +281,19 @@ finishAttempt publication attempt generation entry changed = do
     WHERE a.upload_id = value.upload
     """
     value
-  when changed $
+  when changed $ do
     write
       """
       INSERT INTO hanmoto.revision_text_maps (publication_id, revision_id, text_map)
       SELECT publication, revision, entry FROM jsonb_to_record($1) AS value(publication text, revision text, entry jsonb)
+      """
+      value
+    write
+      """
+      INSERT INTO hanmoto.revision_thumbnails (publication_id, revision_id, requested_at)
+      SELECT publication, revision, clock_timestamp()
+      FROM jsonb_to_record($1) AS value(publication text, revision text)
+      ON CONFLICT DO NOTHING
       """
       value
 
@@ -354,6 +375,17 @@ retireRevisions administrative publisher publication actor key mutation revision
         WHERE t.publication_id = value.publication AND (value.revision IS NULL OR t.revision_id = value.revision)
         """
         value
+      write
+        """
+        WITH retired AS (
+          DELETE FROM hanmoto.revision_thumbnails t
+          USING jsonb_to_record($1) AS value(publication text, revision text)
+          WHERE t.publication_id = value.publication AND (value.revision IS NULL OR t.revision_id = value.revision)
+          RETURNING t.publication_id, t.revision_id
+        )
+        INSERT INTO hanmoto.thumbnail_cleanup SELECT * FROM retired ON CONFLICT DO NOTHING
+        """
+        value
       when (revision == Nothing) $
         write
           """
@@ -365,7 +397,8 @@ retireRevisions administrative publisher publication actor key mutation revision
     retired <- either (throwE . DomainFailure) pure result
     cleanup <- sql (pendingManifests (Just publication))
     outcomes <- lift $ traverse (runExceptT . deleteManifest publisher) cleanup
-    case [failure | Left failure <- outcomes] of
+    thumbnails <- lift $ runExceptT (drainPublicationThumbnails publisher publication)
+    case [failure | Left failure <- (() <$ thumbnails) : outcomes] of
       failure : _ -> throwE (CleanupPending retired failure)
       [] -> pure retired
 
@@ -373,6 +406,7 @@ retireRevisions administrative publisher publication actor key mutation revision
 -- All processes use the same publication and digest advisory lock names.
 sweepStorage :: (PublicationEffects es) => Publisher -> UTCTime -> Eff es (Either PublishFailure ())
 sweepStorage publisher expiredBefore = runExceptT $ do
+  _ <- ExceptT (cleanThumbnails publisher Nothing)
   removals <- sql (pendingManifests Nothing)
   forM_ removals $ \removal@(Cleanup publication _ _) ->
     withPublicationLock publisher publication (deleteManifest publisher removal)
@@ -611,3 +645,204 @@ withLocks publisher keys action =
           case locked of
             Left _ -> pure (Left CouldNotLockStorage)
             Right () -> run (runExceptT action)
+
+data ThumbnailClaim = ThumbnailClaim
+  { publication :: !PublicationId,
+    revision :: !RevisionId,
+    attempt :: !Int,
+    claimId :: !Text
+  }
+  deriving stock (Eq, Show)
+
+data StoredThumbnail = StoredThumbnail
+  { generation :: !Generation,
+    digest :: !Text,
+    bytes :: !Word64
+  }
+  deriving stock (Eq, Show)
+
+claimThumbnail ::
+  (PublicationEffects es) => Publisher -> Text -> Eff es (Either PublishFailure (Maybe ThumbnailClaim))
+claimThumbnail publisher nonce = runExceptT select
+  where
+    select = do
+      chosen <-
+        sql $
+          Tx.statement Json.Null $
+            statement
+              """
+              SELECT publication_id FROM hanmoto.revision_thumbnails
+              WHERE state = 'pending' AND next_attempt_at <= clock_timestamp() AND $1::jsonb IS NOT NULL
+              ORDER BY requested_at DESC, publication_id, revision_id LIMIT 1
+              """
+              (Dec.rowMaybe (Dec.column (Dec.nonNullable publicationIdColumn)))
+      case chosen of
+        Nothing -> pure Nothing
+        Just publication -> do
+          result <-
+            withPublicationLock publisher publication $
+              sql $
+                Tx.statement (object ["publication" .= KindID.toText publication, "claim" .= nonce]) $
+                  statement
+                    """
+                    WITH eligible AS (
+                      SELECT t.publication_id, t.revision_id
+                      FROM hanmoto.revision_thumbnails t
+                      WHERE t.publication_id = ($1->>'publication')
+                        AND t.state = 'pending' AND t.next_attempt_at <= clock_timestamp()
+                      ORDER BY t.requested_at DESC, t.revision_id LIMIT 1 FOR UPDATE SKIP LOCKED
+                    )
+                    UPDATE hanmoto.revision_thumbnails t
+                    SET attempts = t.attempts + 1, claim_id = $1->>'claim',
+                        next_attempt_at = clock_timestamp() + interval '2 minutes' * power(2, least(t.attempts, 4))
+                    FROM eligible e WHERE (t.publication_id, t.revision_id) = (e.publication_id, e.revision_id)
+                    RETURNING t.revision_id, t.attempts
+                    """
+                    (Dec.rowMaybe ((,) <$> Dec.column (Dec.nonNullable revisionIdColumn) <*> Dec.column (Dec.nonNullable Dec.int4)))
+          case result of
+            Just (revision, count) -> pure (Just (ThumbnailClaim publication revision (fromIntegral count) nonce))
+            Nothing -> select
+
+thumbnailIdentity :: PublicationId -> RevisionId -> [(Text, Text)]
+thumbnailIdentity publication revision =
+  [("publication", KindID.toText publication), ("revision", revisionIdText revision)]
+
+claimPayload :: ThumbnailClaim -> [(Text, Text)]
+claimPayload claim = ("claim", claim.claimId) : thumbnailIdentity claim.publication claim.revision
+
+-- All ready transitions run under the same advisory lock as retirement and cleanup.
+storeThumbnail ::
+  (PublicationEffects es) => Publisher -> ThumbnailClaim -> ByteString -> Eff es (Either PublishFailure Bool)
+storeThumbnail publisher claim bytes = runExceptT $ withPublicationLock publisher claim.publication $ do
+  let key = thumbnailKey claim.publication claim.revision
+  current <-
+    sql $
+      Tx.statement (Json.toJSON (Map.fromList (claimPayload claim))) $
+        statement
+          """
+          SELECT 1 FROM hanmoto.revision_thumbnails
+          WHERE publication_id = $1->>'publication' AND revision_id = $1->>'revision'
+            AND state = 'pending' AND claim_id = $1->>'claim'
+          """
+          (Dec.rowMaybe (Dec.column (Dec.nonNullable Dec.int4)))
+  case current of
+    Nothing -> pure False
+    Just _ -> do
+      unless (validThumbnail bytes) (throwE InvalidThumbnail)
+      deleteThumbnailObject publisher key
+      source <- liftIO (newIORef bytes)
+      let size = fromIntegral (Bytes.length bytes)
+      info <- store (publisher.writer.createObject key size (atomicModifyIORef' source ("",)))
+      sql $
+        write
+          """
+          UPDATE hanmoto.revision_thumbnails
+          SET state = 'ready', failure = NULL, claim_id = NULL, generation = $1->>'generation',
+              digest = $1->>'digest', bytes = ($1->>'bytes')::bigint, rendered_at = clock_timestamp()
+          WHERE publication_id = $1->>'publication' AND revision_id = $1->>'revision'
+            AND state = 'pending' AND claim_id = $1->>'claim'
+          """
+          ( Json.toJSON $
+              Map.fromList $
+                [("generation", generationText info.generation), ("digest", digestText (hashBytes (Lazy.fromStrict bytes))), ("bytes", Text.pack (show size))]
+                  <> claimPayload claim
+          )
+      pure True
+
+failThumbnail :: (Store :> es) => ThumbnailClaim -> Text -> Eff es ()
+failThumbnail claim reason =
+  runTransaction $
+    write
+      """
+      UPDATE hanmoto.revision_thumbnails
+      SET state = CASE WHEN attempts >= 5 OR $1->>'reason' = 'revision_unavailable' THEN 'failed' ELSE 'pending' END,
+          failure = $1->>'reason', claim_id = NULL
+      WHERE publication_id = $1->>'publication' AND revision_id = $1->>'revision'
+        AND state = 'pending' AND claim_id = $1->>'claim'
+      """
+      (Json.toJSON (Map.fromList (("reason", reason) : claimPayload claim)))
+
+returnThumbnail :: (Store :> es) => ThumbnailClaim -> Eff es ()
+returnThumbnail claim =
+  runTransaction $
+    write
+      """
+      UPDATE hanmoto.revision_thumbnails
+      SET attempts = attempts - 1, claim_id = NULL, next_attempt_at = clock_timestamp() + interval '30 seconds'
+      WHERE publication_id = $1->>'publication' AND revision_id = $1->>'revision'
+        AND state = 'pending' AND claim_id = $1->>'claim'
+      """
+      (Json.toJSON (Map.fromList (claimPayload claim)))
+
+readThumbnail :: (Store :> es) => PublicationId -> RevisionId -> Eff es (Maybe StoredThumbnail)
+readThumbnail publication revision =
+  runTransaction $
+    Tx.statement (Json.toJSON (Map.fromList (thumbnailIdentity publication revision))) $
+      statement
+        """
+        SELECT generation, digest, bytes FROM hanmoto.revision_thumbnails
+        WHERE publication_id = $1->>'publication' AND revision_id = $1->>'revision' AND state = 'ready'
+        """
+        ( Dec.rowMaybe $
+            StoredThumbnail
+              <$> (Generation <$> Dec.column (Dec.nonNullable Dec.text))
+              <*> Dec.column (Dec.nonNullable Dec.text)
+              <*> (fromIntegral <$> Dec.column (Dec.nonNullable Dec.int8))
+        )
+
+-- The caller holds this publication's lock. A missing object is a completed deletion.
+deleteThumbnailObject :: (PublicationEffects es) => Publisher -> ObjectKey -> Publish es ()
+deleteThumbnailObject publisher key = do
+  found <- liftIO (publisher.reader.inspectObject key)
+  case found of
+    Left (MissingObject _) -> pure ()
+    Left failure -> throwE (StorageFailure failure)
+    Right info -> do
+      _ <- store (publisher.writer.deleteObject key info.generation)
+      pure ()
+
+deleteQueuedThumbnail :: (PublicationEffects es) => Publisher -> PublicationId -> RevisionId -> Publish es ()
+deleteQueuedThumbnail publisher publication revision = do
+  deleteThumbnailObject publisher (thumbnailKey publication revision)
+  sql $
+    write
+      """
+      DELETE FROM hanmoto.thumbnail_cleanup
+      WHERE publication_id = $1->>'publication' AND revision_id = $1->>'revision'
+      """
+      (Json.toJSON (Map.fromList (thumbnailIdentity publication revision)))
+
+pendingThumbnails :: Maybe PublicationId -> Tx.Transaction [(PublicationId, RevisionId)]
+pendingThumbnails publication =
+  Tx.statement (Json.toJSON (KindID.toText <$> publication)) $
+    statement
+      """
+      SELECT publication_id, revision_id FROM hanmoto.thumbnail_cleanup
+      WHERE $1 = 'null'::jsonb OR publication_id = ($1 #>> '{}')
+      ORDER BY publication_id, revision_id
+      LIMIT CASE WHEN $1 = 'null'::jsonb THEN 100 ELSE NULL END
+      """
+      (Dec.rowList ((,) <$> Dec.column (Dec.nonNullable publicationIdColumn) <*> Dec.column (Dec.nonNullable revisionIdColumn)))
+
+drainPublicationThumbnails :: (PublicationEffects es) => Publisher -> PublicationId -> Publish es Int
+drainPublicationThumbnails publisher publication = do
+  jobs <- sql (pendingThumbnails (Just publication))
+  finishThumbnailCleanup [deleteQueuedThumbnail publisher pub rev | (pub, rev) <- jobs]
+
+finishThumbnailCleanup :: [Publish es ()] -> Publish es Int
+finishThumbnailCleanup actions = do
+  results <- lift (traverse runExceptT actions)
+  case sequence results of
+    Left failure -> throwE failure
+    Right finished -> pure (length finished)
+
+cleanThumbnails ::
+  (PublicationEffects es) => Publisher -> Maybe PublicationId -> Eff es (Either PublishFailure Int)
+cleanThumbnails publisher selection = runExceptT $ case selection of
+  Just publication -> withPublicationLock publisher publication (drainPublicationThumbnails publisher publication)
+  Nothing -> do
+    jobs <- sql (pendingThumbnails Nothing)
+    finishThumbnailCleanup
+      [ withPublicationLock publisher publication (deleteQueuedThumbnail publisher publication revision)
+      | (publication, revision) <- jobs
+      ]

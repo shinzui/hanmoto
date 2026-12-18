@@ -27,12 +27,13 @@ import Nagare.Dsl.ObjectBucket
 import Nagare.Dsl.Types (mkNamespace, mkServiceName)
 import System.Environment (lookupEnv)
 
-publications :: Text -> Either Text ObjectBucket
-publications namespaceName = do
+publications :: Text -> Bool -> Either Text ObjectBucket
+publications namespaceName thumbnails = do
   bucket <- mkBucketName "hanmoto-publications"
   ns <- mkNamespace namespaceName
   api <- mkServiceName "hanmoto"
   gateway <- mkServiceName "hanmoto-gateway"
+  renderer <- mkServiceName "hanmoto-renderer"
   staging <- mkObjectPrefix "staging/"
   oneDay <- mkPositiveDays 1
   validateObjectBucket
@@ -44,9 +45,11 @@ publications namespaceName = do
           [ BucketGrant {namespace = ns, workload = api, access = ReadWrite, signUrls = True},
             BucketGrant {namespace = ns, workload = gateway, access = ReadOnly, signUrls = False}
           ]
+            <> [BucketGrant {namespace = ns, workload = renderer, access = ReadOnly, signUrls = False} | thumbnails]
       }
 
 main :: IO ()
 main = do
   namespaceName <- maybe "personal" Text.pack <$> lookupEnv "HANMOTO_NAGARE_NAMESPACE"
-  either (ioError . userError . Text.unpack) (emitObjectBuckets . pure) (publications namespaceName)
+  thumbnails <- maybe False (not . null) <$> lookupEnv "HANMOTO_NAGARE_RENDERER_SECRET"
+  either (ioError . userError . Text.unpack) (emitObjectBuckets . pure) (publications namespaceName thumbnails)

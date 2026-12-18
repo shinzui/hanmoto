@@ -17,7 +17,7 @@ import Data.ByteString qualified as Bytes
 import Data.ByteString.Builder (byteString)
 import Data.ByteString.Lazy qualified as Lazy
 import Data.IORef (newIORef, readIORef, writeIORef)
-import Data.List (find, minimumBy)
+import Data.List (minimumBy)
 import Data.Map.Strict qualified as Map
 import Data.Ord (comparing)
 import Data.Text (Text)
@@ -26,6 +26,7 @@ import Data.Text.Encoding (decodeUtf8', encodeUtf8)
 import Data.Time (UTCTime, addUTCTime, diffUTCTime)
 import Data.Word (Word64)
 import GHC.Clock (getMonotonicTimeNSec)
+import Hanmoto.Gateway.Content
 import Hanmoto.Gateway.Selection (selectionBridge)
 import Hanmoto.Publication.Grant
 import Hanmoto.Publication.Identity (PublicationId, RevisionId)
@@ -140,12 +141,6 @@ buildGateway observer settings = do
               pure (Right entry)
           pure pureResult
 
-requestedFile :: Manifest -> [Text] -> Maybe ManifestFile
-requestedFile manifest segments = do
-  unless (all (\segment -> not (Text.null segment || Text.any (\c -> c == '/' || c == '\\') segment)) segments) Nothing
-  wanted <- relativePath (Text.intercalate "/" segments)
-  find ((== wanted) . (.path)) (manifestFiles manifest)
-
 entryRedirect :: GatewaySettings -> GrantClaims -> Text -> Manifest -> Response
 entryRedirect settings claims token manifest =
   let escape = urlEncode False . encodeUtf8
@@ -166,14 +161,11 @@ serveFile settings observer request respond claims cached file = do
             media = mediaTypeText file.media
             isEntry = media == "text/html" && file.path == entryPath cached.manifest
             appendix = if isEntry then bridgeScript settings else ""
-            contentType = if isEntry then "text/html; charset=utf-8" else encodeUtf8 media
             policy = "private, immutable, must-revalidate, max-age=" <> encodeUtf8 (Text.pack (show freshness))
             asset = embeddableAsset media
             responseHeaders =
-              [ (hContentType, contentType),
-                (hContentLength, encodeUtf8 (Text.pack (show (toInteger info.bytes + toInteger (Bytes.length appendix)))))
-              ]
-                <> [("Access-Control-Allow-Origin", "null") | asset || media == "application/json"]
+              representationHeaders file isEntry
+                <> [(hContentLength, encodeUtf8 (Text.pack (show (toInteger info.bytes + toInteger (Bytes.length appendix)))))]
                 <> headers settings (Just claims.origin) policy (if asset then "cross-origin" else "same-site")
         if requestMethod request == methodHead
           then sendResponse (responseLBS status200 responseHeaders "")
@@ -228,41 +220,8 @@ expired settings method =
           <> encode [site | ShellOrigin site <- settings.shells]
           <> ") parent.postMessage({type:'hanmoto.grant.expired.v1'}, origin);</script>"
 
--- Opaque sandbox origins cannot load no-CORS assets under same-site CORP.
--- Only manifest-declared, grant-checked asset representations need the exception.
-embeddableAsset :: Text -> Bool
-embeddableAsset media =
-  media `elem` ["text/css", "text/javascript", "application/javascript"]
-    || any (`Text.isPrefixOf` media) ["font/", "image/", "audio/", "video/"]
-
 headers :: GatewaySettings -> Maybe Text -> ByteString -> ByteString -> ResponseHeaders
-headers settings origin caching resourcePolicy =
-  [ ("Content-Security-Policy", security),
-    ("X-Content-Type-Options", "nosniff"),
-    ("Referrer-Policy", "no-referrer"),
-    ("Cross-Origin-Opener-Policy", "same-origin"),
-    ("Cross-Origin-Resource-Policy", resourcePolicy),
-    ("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), display-capture=()"),
-    ("Cache-Control", caching)
-  ]
-  where
-    allowed = maybe "'none'" encodeUtf8 origin
-    frameAncestors = Bytes.intercalate " " [encodeUtf8 site | ShellOrigin site <- settings.shells]
-    security =
-      Bytes.intercalate
-        "; "
-        [ "default-src 'none'",
-          "sandbox allow-scripts",
-          "base-uri 'self'",
-          "form-action 'none'",
-          "frame-ancestors " <> frameAncestors,
-          "script-src 'unsafe-inline' " <> allowed <> " data: blob:",
-          "style-src 'unsafe-inline' " <> allowed <> " data: blob:",
-          "font-src " <> allowed <> " data: blob:",
-          "img-src " <> allowed <> " data: blob:",
-          "media-src " <> allowed <> " data: blob:",
-          "connect-src " <> allowed
-        ]
+headers settings = contentHeaders [site | ShellOrigin site <- settings.shells]
 
 bridgeScript :: GatewaySettings -> ByteString
 bridgeScript settings =

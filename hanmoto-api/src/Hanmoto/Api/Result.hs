@@ -4,6 +4,7 @@
 module Hanmoto.Api.Result
   ( Outcome (..),
     Responses,
+    ProblemResponses,
     Problem (..),
     ProblemJson,
     problemJsonOptions,
@@ -51,6 +52,7 @@ module Hanmoto.Api.Result
     publicationUnavailable,
     referenceUnresolved,
     revisionUnavailable,
+    thumbnailUnavailable,
     notFound,
     methodNotAllowed,
     notAcceptable,
@@ -141,8 +143,10 @@ data Outcome a
   deriving stock (Eq, Show)
 
 type Responses (description :: Symbol) a =
-  '[ RespondAs JSON 200 description a,
-     RespondAs ProblemJson 400 "Invalid request" Problem,
+  RespondAs JSON 200 description a ': ProblemResponses
+
+type ProblemResponses =
+  '[ RespondAs ProblemJson 400 "Invalid request" Problem,
      RespondAs ProblemJson 401 "Authentication required" Problem,
      RespondAs ProblemJson 403 "Permission required" Problem,
      RespondAs ProblemJson 404 "Publication or revision unavailable" Problem,
@@ -243,6 +247,7 @@ problemCatalog =
     publicationUnavailable,
     referenceUnresolved,
     revisionUnavailable,
+    thumbnailUnavailable,
     notFound,
     slugTaken,
     associationChanged,
@@ -372,3 +377,6 @@ sharingUnavailable = ProblemSpec "sharing_unavailable" 503 "Dependency unavailab
 databaseUnavailable = ProblemSpec "database_unavailable" 503 "Dependency unavailable" True
 uploadSigningUnavailable = ProblemSpec "upload_signing_unavailable" 503 "Dependency unavailable" True
 storageUnavailable = ProblemSpec "storage_unavailable" 503 "Dependency unavailable" True
+
+thumbnailUnavailable :: ProblemSpec
+thumbnailUnavailable = ProblemSpec "thumbnail_unavailable" 404 "Thumbnail unavailable" False

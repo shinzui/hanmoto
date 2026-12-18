@@ -85,6 +85,8 @@ Hanmoto is not a static-site builder. Websites with build steps, custom domains,
 deployments stay on Nagare's static hosting. Hanmoto hosts many small, versioned, individually
 permissioned pages, which is a different granularity from a site.
 
+When the renderer is enabled, the management API serves an authorized WebP thumbnail for each captured revision. [Revision thumbnails](docs/user/publication-api.md#revision-thumbnails)
+
 ## Publish from the CLI
 
 Install the CLI with `nix profile install .#hanmoto`. Add the profiles from your operator to `${XDG_CONFIG_HOME:-$HOME/.config}/hanmoto/config.yaml` and choose a default. Publish with `hanmoto publish report.html` or select a destination with `hanmoto --server staging publish report.html`. A browser-enabled profile opens personal sign-in. In Git, remember the publication and commit the binding so colleagues can publish later revisions. Run `hanmoto list --query TITLE` to find the ID of a publication you can see, for example one made in the browser, before adopting it with `--publication`. [Publishing guide](docs/user/publish-and-revise.md)

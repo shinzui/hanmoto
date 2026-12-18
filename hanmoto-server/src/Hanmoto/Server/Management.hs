@@ -63,6 +63,7 @@ import Hanmoto.Publication.Storage.Publish qualified as Storage
 import Hanmoto.Publication.Storage.SignedUpload qualified as Storage
 import Hanmoto.Publication.Storage.TextMap qualified as TextMap
 import Hanmoto.Publication.Store qualified as Store
+import Hanmoto.Publication.Thumbnail (maxThumbnailBytes, validThumbnail)
 import Hanmoto.Server.Authority qualified as Auth
 import Hanmoto.Server.Mori (MoriProjects (..), ProjectResolution (..))
 import Hanmoto.Server.PolicyLinks qualified as PolicyLinks
@@ -202,6 +203,11 @@ publicationServer settings raw =
           publication <- parsePublication raw
           selected <- Store.ById <$> parseRevision identifier
           authorizedRevision environment caller publication selected >>= revisionView environment publication,
+      thumbnail = \identifier bearer proof validators ->
+        fmap ThumbnailOutcome $ route settings bearer proof $ \environment caller -> do
+          publication <- parsePublication raw
+          revision <- parseRevision identifier
+          revisionThumbnail environment caller publication revision validators,
       viewGrant = \identifier bearer proof ->
         route settings bearer proof $ \environment caller -> do
           publication <- parsePublication raw
@@ -555,6 +561,39 @@ passageMismatch = Failed Problems.selectorRevisionMismatch "The passage does not
 
 malformedSelector :: Failure
 malformedSelector = Failed Problems.selectorMalformed "The selector needs a positive revision number, manifest digest, supported text version, position and exact quote"
+
+revisionThumbnail :: Management -> Auth.VerifiedCaller -> PublicationId -> RevisionId -> Maybe Text -> Operation ThumbnailResult
+revisionThumbnail environment caller publication revision validators = do
+  (_, permissions) <- resolveAuthorizedRevisionWithPermissions False environment caller publication (Store.ById revision)
+  administrative <- inheritedAuthority environment caller publication permissions
+  when administrative (throwError unavailable)
+  stored <- db environment (Storage.readThumbnail publication revision) >>= maybe (throwError unavailable) pure
+  let etag = "\"" <> Text.take 32 stored.digest <> "\""
+      key = Storage.thumbnailKey publication revision
+      matches token =
+        let candidate = Text.strip token
+         in candidate == "*" || fromMaybe candidate (Text.stripPrefix "W/" candidate) == etag
+      unchanged = maybe False (any matches . Text.splitOn ",") validators
+  loaded <- liftIO $ Storage.withObject environment.publisher.reader key (Just stored.generation) $ \info source ->
+    if info.bytes /= stored.bytes || info.bytes > maxThumbnailBytes
+      then pure (Left unavailable)
+      else
+        if unchanged
+          then pure (Right (ThumbnailNotModified etag))
+          else do
+            bytes <- Storage.readBounded key info.bytes source
+            pure $ case Lazy.toStrict <$> bytes of
+              Right image
+                | fromIntegral (Bytes.length image) == info.bytes && validThumbnail image ->
+                    Right (ThumbnailFound (ThumbnailBytes image) etag)
+              _ -> Left unavailable
+  case loaded of
+    Left (Storage.MissingObject _) -> throwError unavailable
+    Left (Storage.GenerationChanged _) -> throwError unavailable
+    Left _ -> throwError (dependencyDown Problems.storageUnavailable "storage")
+    Right value -> either throwError pure value
+  where
+    unavailable = Failed Problems.thumbnailUnavailable "The revision thumbnail is unavailable"
 
 issueViewGrant :: Management -> Auth.VerifiedCaller -> PublicationId -> RevisionId -> Operation ViewGrant
 issueViewGrant environment caller publication revision = do
@@ -1208,6 +1247,7 @@ storageFailure = \case
   Storage.FileNotDeclared -> Failed Problems.fileNotDeclared "The manifest does not declare this digest"
   Storage.InvalidEntryText _ -> Failed Problems.entryText "The HTML entry point cannot be decoded"
   Storage.CleanupPending _ _ -> dependencyDown Problems.storageUnavailable "storage"
+  Storage.InvalidThumbnail -> dependencyDown Problems.storageUnavailable "storage"
   Storage.CouldNotLockStorage -> dependencyDown Problems.databaseUnavailable "database"
 
 domainFailure :: Domain.PublicationFailure -> Failure

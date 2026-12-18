@@ -119,6 +119,7 @@ operationIds =
     ((Put, "/v1/publications/{publication}/current"), "setCurrentRevision"),
     ((Get, "/v1/publications/{publication}/revisions"), "listRevisions"),
     ((Get, "/v1/publications/{publication}/revisions/{revision}"), "getRevision"),
+    ((Get, "/v1/publications/{publication}/revisions/{revision}/thumbnail"), "getRevisionThumbnail"),
     ((Post, "/v1/publications/{publication}/revisions/{revision}/view-grant"), "issueViewGrant"),
     ((Get, "/v1/publications/{publication}/discussion-source"), "getDiscussionSource"),
     ((Post, "/v1/publications/{publication}/discussion-source/validate-passage"), "validateDiscussionPassage"),

@@ -25,8 +25,11 @@ in  AgentPlans.AgentPlansCatalog::{
       , planned
           "docs/plans/23-control-publication-analytics-and-identify-publications-and-revisions-in-page-views.md"
       , planned "docs/plans/29-list-visible-publications-from-the-hanmoto-cli.md"
-      , planned
-          "docs/plans/33-render-store-and-serve-a-thumbnail-of-each-revision.md"
+      , AgentPlans.ExposedPlan::{
+        , kind = AgentPlans.PlanKind.ExecPlan
+        , file = "docs/plans/33-render-store-and-serve-a-thumbnail-of-each-revision.md"
+        , status = AgentPlans.PlanStatus.InProgress
+        }
       , AgentPlans.ExposedPlan::{
         , kind = AgentPlans.PlanKind.MasterPlan
         , file =

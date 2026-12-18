@@ -225,14 +225,15 @@ artifact-analytics-test:
     export HANMOTO_PLAYWRIGHT_MODULE="$PWD/.dev/hanmoto-browser/node_modules/playwright/index.mjs"
     python3 -B tests/acceptance/artifact-analytics.py
 
-# Render nagare/Config.hs with nagarectl 0.29.0 or later and validate both executables against it.
+# Render nagare/Config.hs with nagarectl 0.29.0 or later and validate the service and workers.
 # Needs no Nagare context. Set NAGARECTL when nagarectl is not on PATH.
 deployment-render-test:
     #!/usr/bin/env bash
     set -euo pipefail
-    cabal build exe:hanmoto-server exe:hanmoto-gateway
+    cabal build exe:hanmoto-server exe:hanmoto-gateway exe:hanmoto-renderer
     export HANMOTO_SERVER="$(cabal list-bin exe:hanmoto-server)"
     export HANMOTO_GATEWAY="$(cabal list-bin exe:hanmoto-gateway)"
+    export HANMOTO_RENDERER="$(cabal list-bin exe:hanmoto-renderer)"
     python3 tests/deployment/render.py
 
 boundary-test:
@@ -244,3 +245,51 @@ api-perimeter-server $port="8080":
 
 api-perimeter $port="8080":
     hurl-workbench --workspace hurl-workbench.dhall test suite perimeter --variables-file tests/api/vars.env --variable base_url="http://127.0.0.1:$port"
+
+# Render the architecture page and exercise the capture boundaries.
+renderer-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export PLAYWRIGHT_BROWSERS_PATH="$PWD/.dev/hanmoto-browser/browsers"
+    npm install --prefix .dev/hanmoto-browser --no-save --package-lock=false playwright@1.65.1
+    .dev/hanmoto-browser/node_modules/.bin/playwright install --only-shell chromium
+    export HANMOTO_PLAYWRIGHT_MODULE="$PWD/.dev/hanmoto-browser/node_modules/playwright-core/index.mjs"
+    export HANMOTO_CAPTURE_SCRIPT="$PWD/hanmoto-server/renderer/capture.mjs"
+    cabal test hanmoto-server:hanmoto-server-renderer
+
+# Publish a fixture and fetch its thumbnail using the real server, renderer and browser.
+thumbnail-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cabal build exe:hanmoto-server exe:hanmoto-gateway exe:hanmoto-renderer exe:hanmoto-migrate exe:hanmoto
+    export HANMOTO_SERVER="$(cabal list-bin exe:hanmoto-server)"
+    export HANMOTO_GATEWAY="$(cabal list-bin exe:hanmoto-gateway)"
+    if [[ "$(uname -s)" == Darwin ]]; then
+      cabal build test:hanmoto-server-renderer
+      export HANMOTO_RENDERER="$(cabal list-bin test:hanmoto-server-renderer)"
+      export HANMOTO_RENDERER_FIXTURE_MODE=1
+    else
+      export HANMOTO_RENDERER="$(cabal list-bin exe:hanmoto-renderer)"
+    fi
+    export HANMOTO_MIGRATE="$(cabal list-bin exe:hanmoto-migrate)"
+    export HANMOTO_CLI="$(cabal list-bin exe:hanmoto)"
+    export PLAYWRIGHT_BROWSERS_PATH="$PWD/.dev/hanmoto-browser/browsers"
+    npm install --prefix .dev/hanmoto-browser --no-save --package-lock=false playwright@1.65.1
+    .dev/hanmoto-browser/node_modules/.bin/playwright install --only-shell chromium
+    export HANMOTO_PLAYWRIGHT_MODULE="$PWD/.dev/hanmoto-browser/node_modules/playwright-core/index.mjs"
+    export HANMOTO_CAPTURE_SCRIPT="$PWD/hanmoto-server/renderer/capture.mjs"
+    export HANMOTO_RENDERER_NODE="${HANMOTO_RENDERER_NODE:-$(command -v node)}"
+    if [[ "$(uname -s)" == Linux ]]; then
+      export HANMOTO_RENDERER_UNSHARE="${HANMOTO_RENDERER_UNSHARE:-$(command -v unshare)}"
+      export HANMOTO_RENDERER_CHROMIUM="${HANMOTO_RENDERER_CHROMIUM:-$(node --input-type=module -e '
+        const { chromium } = await import(process.env.HANMOTO_PLAYWRIGHT_MODULE);
+        const { dirname, join } = await import("node:path");
+        process.stdout.write(join(dirname(chromium.executablePath()), "../../" +
+          chromium.executablePath().split("/").at(-3).replace("chromium-", "chromium_headless_shell-") +
+          "/chrome-headless-shell-linux" + (process.arch === "arm64" ? "-arm64" : "64") + "/chrome-headless-shell"))
+      ')}"
+    fi
+    python3 -B tests/acceptance/thumbnails.py
+
+thumbnail-store-test:
+    cabal test hanmoto-server:hanmoto-server-thumbnails

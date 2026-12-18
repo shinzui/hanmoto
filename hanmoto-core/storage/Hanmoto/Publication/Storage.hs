@@ -4,6 +4,7 @@ module Hanmoto.Publication.Storage
     objectKeyText,
     blobKey,
     manifestKey,
+    thumbnailKey,
     stagingKey,
     Generation (..),
     ObjectInfo (..),
@@ -11,6 +12,7 @@ module Hanmoto.Publication.Storage
     StorageFailure (..),
     ObjectReader (..),
     withObject,
+    readBounded,
     ObjectWriter (..),
     readManifest,
     readBlob,
@@ -48,6 +50,10 @@ blobKey digest = ObjectKey ("blobs/sha256/" <> digestText digest)
 manifestKey :: PublicationId -> RevisionId -> ObjectKey
 manifestKey publication revision =
   ObjectKey ("manifests/" <> KindID.toText publication <> "/" <> revisionIdText revision <> ".json")
+
+thumbnailKey :: PublicationId -> RevisionId -> ObjectKey
+thumbnailKey publication revision =
+  ObjectKey ("thumbnails/" <> KindID.toText publication <> "/" <> revisionIdText revision <> ".webp")
 
 stagingKey :: UploadId -> Sha256 -> ObjectKey
 stagingKey upload digest =

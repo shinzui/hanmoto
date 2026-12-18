@@ -194,6 +194,11 @@ def exercise(stack, directory, journey):
         migration_env = {"DATABASE_URL": services.database}
         run([os.environ["HANMOTO_MIGRATE"], "up"], migration_env)
         run([os.environ["HANMOTO_MIGRATE"], "verify"], migration_env)
+        for revision in (first["revision"], second["revision"]):
+            state = run(["psql", services.database, "-At", "-c",
+                         f"SELECT state FROM hanmoto.revision_thumbnails WHERE revision_id = '{revision}'"])
+            assert state.strip() == b"pending", "upgrade did not backfill the published revision"
+
         server_port = port()
         boot(stack, "HANMOTO_SERVER", server_port, {**services.server_env, "HTTP_PORT": str(server_port)})
         frontend.app = server_port

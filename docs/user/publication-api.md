@@ -4,7 +4,7 @@ title: "Publication API and discussion sources"
 description: "Find the typed management contract and the status of revision-bound discussion operations."
 docId: DOC-3
 tags: ["api", "revisions", "discussion"]
-timestamp: 2026-12-02T01:55:49Z
+timestamp: 2026-12-18T04:11:27Z
 generated:
   by: codex-cli/gpt-6.2-sol
   at: "2026-11-25T18:25:08Z"
@@ -31,6 +31,20 @@ The generated OpenAPI document and the Haskell client derive from the
 same Servant contract. The guide covers browser authentication and
 uploads, pagination, idempotency, and handling errors.
 [Interface guide](build-a-management-interface.md) · [OpenAPI](../openapi.json) · [Haskell client](../../hanmoto-client/src/Hanmoto/Client.hs)
+
+## Revision thumbnails
+
+`GET /v1/publications/{publication}/revisions/{revision}/thumbnail` returns a
+640 × 400 WebP of the first screen of the revision's entry page. It carries an
+`ETag` and `Cache-Control: private, no-cache`. Send the ETag in `If-None-Match`
+to reuse the cached image on a bodyless 304 response.
+
+Thumbnails usually appear a few seconds after publishing when the renderer is
+enabled. A pending or failed capture returns `404 thumbnail_unavailable`.
+The usual revision permissions apply, including history permissions where
+required. Deployment administrators need a role of their own on the
+publication to receive its thumbnail. Accessing a thumbnail records no
+`view_granted` activity. Withdrawal and erasure remove the image.
 
 ## Publication analytics
 

@@ -53,6 +53,7 @@ library
     Hanmoto.Publication.Manifest
     Hanmoto.Publication.Revision
     Hanmoto.Publication.Store
+    Hanmoto.Publication.Thumbnail
 
   other-modules:
     Hanmoto.Generated.BehaviorSourceMap

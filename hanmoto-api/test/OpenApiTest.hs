@@ -251,6 +251,7 @@ servedPaths =
     "/v1/publications/{publication}/restore",
     "/v1/publications/{publication}/revisions",
     "/v1/publications/{publication}/revisions/{revision}",
+    "/v1/publications/{publication}/revisions/{revision}/thumbnail",
     "/v1/publications/{publication}/revisions/{revision}/view-grant",
     "/v1/publications/{publication}/revisions/{revision}/withdraw",
     "/v1/publications/{publication}/roles",

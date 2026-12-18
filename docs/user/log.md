@@ -1,5 +1,14 @@
 # Bundle Update Log
 
+## 2026-12-18
+
+* **Update**: Describe the thumbnail renderer workload and runtime isolation check.
+
+
+* **Update**: Document the optional standalone renderer and its private settings.
+
+* **Update**: Describe binary revision thumbnails, validators, and access requirements.
+
 ## 2026-12-13
 * **Documentation**: Explain finding a publication to adopt with `hanmoto list`.
 

@@ -22,6 +22,11 @@ provenance:
       at: 2026-12-18T03:39:19Z
       mode: "update"
       note: "Specify tested Playwright and CDP capture, isolated asset delivery, early Linux checks, lease safety and one shared image."
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-12-18T03:59:59Z
+      mode: "implement"
+      note: "Implement the isolated thumbnail renderer, publication integration, and acceptance checks."
 ---
 
 # Render, store and serve a thumbnail of each revision
@@ -62,16 +67,16 @@ That plan builds against the route above and turns its feature on once this plan
       its sandbox, network and process cleanup checks. `just renderer-test`
       passes and leaves `.dev/renderer-test-architecture.webp`, a 640×400 picture of
       `docs/artifacts/hanmoto-architecture.html` that a person can open.
-- [ ] Milestone 2: Hanmoto queues, stores and deletes thumbnails. Publishing queues one, the
-      API's worker stores the renderer's answer in publication storage, and withdrawing or
-      erasing removes the row and the object. `just publish-recovery-test` and
-      `just thumbnail-store-test` pass.
-- [ ] Milestone 3: callers read a thumbnail through the management API. The route answers 200,
-      304, 401 and 404 as specified, the OpenAPI document describes it, and
-      `just management-test` and `just openapi-check` pass.
-- [ ] Milestone 4: the whole path works on one machine with real programs.
-      `just thumbnail-test` publishes a page, fetches its thumbnail, and sees it disappear on
-      withdrawal.
+- [x] 2026-12-18 — Milestone 2. The publish recovery and thumbnail store suites passed.
+      They exercised stale object replacement, generation-checked deletion,
+      erasure, deferred retries, expired claims and late results.
+- [x] 2026-12-18 — Milestone 3. The management and OpenAPI checks passed.
+      The route served WebP and an empty 304, applied revision authority, and
+      left the activity feed unchanged.
+- [x] 2026-12-18 — Milestone 4. The disposable stack delivered the 23,926-byte
+      architecture thumbnail, returned 304, withheld it from a stranger,
+      served it while another revision timed out, and removed it on withdrawal.
+      The upgrade journey verified that both earlier revisions were backfilled.
 - [ ] Milestone 5: the renderer runs on Nagare with the browser's sandbox on, and the owner
       has accepted thumbnails on the Labs deployment in a dated file under `docs/acceptance/`.
 
@@ -82,6 +87,21 @@ On 2026-12-17 the proposed Chromium command returned success and a valid 640×40
 WebP both for a missing entry and for a page that navigated to that error. The two files
 were 1,192 bytes each. The ordinary architecture page still produced 24,508 bytes.
 A screenshot file alone cannot prove the entry was captured. See the experiments below.
+
+The amd64 Apple container rendered a test page under UID 65532 and the
+production namespace launcher. Rosetta aborted when the process diagnostic
+read Chromium's proc entries. The full image check moved to a native amd64
+Linux builder. See [FRIC-28](../friction-log/28-rosetta-aborts-chromium-sandbox-process-diagnostics.md).
+
+Nagare 0.28.0 on PATH predates the bucket and key-set DSL used by Hanmoto.
+A 0.33.0 build from the registered Nagare source passed the context-free
+render checks. See [FRIC-27](../friction-log/27-installed-nagare-cli-cannot-render-the-deployment-declarations.md).
+
+The Labs Kubernetes node was reachable, but the Nagare context guard refused
+the release workflow because Application Default Credentials attribute quota
+to `tan-ng` instead of `tan-ng-labs`. The existing cluster and workstation
+credentials were left in place. See
+[FRIC-29](../friction-log/29-labs-rollout-is-blocked-by-the-adc-quota-project.md).
 
 Nagare rejects a worker with a different image in `checkImageAgreement` before deployment.
 The shared-image constraint is explicit in [ADR 008](../adr/008-consume-platform-buckets-and-rotating-key-sets.md)
@@ -155,6 +175,17 @@ and `mori://shinzui/nagare/docs/user-manual` (`deploying-apps.md`, “Multi-work
   many at once. Withholding keeps the existing promise and costs administrators a placeholder
   on publications where they hold no role of their own.
   Date: 2026-12-16
+
+- **2026-12-18 — Keep binary delivery in the typed Servant route.** The generated
+  specification includes a binary `image/webp` body, ETag on both success
+  statuses, and a bodyless 304. Browser origins allowed to call management
+  APIs can send `If-None-Match` and read `ETag`.
+
+- **2026-12-18 — Match the release browser to a current Playwright release.**
+  The locked Nixpkgs package supplies Chromium 149. Build the image using
+  Playwright Core 1.66.1 and its Chromium 161.0.8219.4 headless shell, revision
+  1260, while preserving Nixpkgs' native Chromium packaging for runtime
+  libraries. The image checks the package revision and executable version.
 
 - Decision: One picture per revision: the top 1280×800 CSS pixels of the entry page, scaled to
   640×400, WebP, at most 262,144 bytes, never rendered again once stored.

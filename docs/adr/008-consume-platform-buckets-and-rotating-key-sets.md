@@ -18,7 +18,7 @@ credentials. See [FRIC-12](../friction-log/12-unkai-cannot-read-a-workload-ident
 
 ## Decision
 
-Declare the deployment in `nagare/` as one application with three workloads on
+Declare the deployment in `nagare/` as one application with all workloads on
 one image. The API service reads and writes the bucket, signs upload URLs as
 its own account, signs view grants and reads the runtime database user's URL
 from that user's Secret, because an application's service cannot bind an app
@@ -28,6 +28,12 @@ inherits no application secret. A release-only hook applies migrations with the
 migration user before promotion. The guest share shell stays on the API under
 its own host outside the content domain, because a content route owns every
 host of its domain.
+
+The optional thumbnail renderer has an internal Service, a dedicated
+read-only bucket identity and a token shared with the API. It inherits no
+application environment and binds no key set or database. See
+[ADR 021](021-render-thumbnails-in-an-isolated-worker-and-store-them-beside-manifests.md)
+for the browser boundary and rollout check.
 
 An operator can opt the gateway into Kansoku using a collector HTTPS origin,
 a canonical viewer HTTPS origin, a management HTTPS origin and two dedicated

@@ -4,7 +4,7 @@ title: "Operate standalone Hanmoto"
 description: "Configure and verify the standalone API, viewer, and content gateway with Shomei and En."
 docId: DOC-2
 tags: ["operations", "deployment", "configuration"]
-timestamp: 2026-12-02T01:55:49Z
+timestamp: 2026-12-18T04:11:27Z
 generated:
   by: codex-cli/gpt-6.2-sol
   at: "2026-11-25T18:25:08Z"
@@ -43,6 +43,29 @@ list of exact browser UI origins, including the scheme and any non-default
 port. An empty list disables cross-origin management requests. Nagare sets
 the same variable through `HANMOTO_NAGARE_UI_ORIGINS`.
 [Interface guide](build-a-management-interface.md) · [Nagare runbook](deploy-on-nagare.md)
+
+## Render revision thumbnails
+
+On Linux, run `hanmoto-renderer` from the shared image with its Chromium sandbox
+and private network and process namespaces enabled. Run
+`hanmoto-renderer --capture-self-test` in the target runtime before serving
+publications. The test requires no storage or application credentials.
+
+Set `HANMOTO_RENDERER_TOKEN` to the same unpadded base64url value for 32 random
+bytes in the API and renderer. Set `HANMOTO_RENDERER_URL` in the API to the
+renderer origin on your private network. Supply both API settings together.
+The renderer listens on `HANMOTO_RENDERER_PORT` (8082 by default) and runs one
+capture at a time unless `HANMOTO_RENDERER_CONCURRENCY` is set.
+
+Configure exactly one renderer storage source. Use `HANMOTO_RENDERER_FS_ROOT`
+for a local directory, `HANMOTO_RENDERER_BUCKET` for a private Google Cloud
+Storage bucket, or the Nagare publications bucket binding. Give the renderer
+read-only access. The shared image configures absolute paths for Node, the
+namespace launcher, the capture script, Playwright and Chromium.
+
+The API queues new revisions even while rendering is disabled. It continues
+to serve ready thumbnails and retry object cleanup after withdrawal or
+erasure. See the [thumbnail response contract](publication-api.md#revision-thumbnails).
 
 ## Count artifact deliveries in Kansoku
 

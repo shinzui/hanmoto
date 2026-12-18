@@ -16,8 +16,8 @@ import Hanmoto.Server.MemberUi (serveMemberUi)
 import Hanmoto.Server.Problem (problemFormatters, problemMiddleware)
 import Hanmoto.Server.Viewer (serveMemberViewer, serveViewer)
 import Hanmoto.Session.Handler (sessionServer)
-import Network.HTTP.Types (hAuthorization, hContentType, methodGet, status200, status401, status404, status503)
-import Network.Wai (Application, mapResponseHeaders, pathInfo, requestHeaders, requestMethod, responseLBS)
+import Network.HTTP.Types (hAuthorization, hCacheControl, hContentType, methodGet, status200, status304, status401, status404, status503)
+import Network.Wai (Application, mapResponseHeaders, pathInfo, requestHeaders, requestMethod, responseLBS, responseStatus)
 import Servant.Health (ProbeCheck, healthServer)
 import Servant.Server (Context (..), Handler)
 import Servant.Server.Generic (AsServerT, genericServeTWithContext)
@@ -95,6 +95,13 @@ managementApplication = protectManagement . problemMiddleware . flip (genericSer
 protectManagement :: Application -> Application
 protectManagement application request respond =
   case pathInfo request of
-    "v1" : _ ->
-      application request (respond . mapResponseHeaders (("Cache-Control", "private, no-store") :) . mapResponseHeaders (("Referrer-Policy", "no-referrer") :))
+    "v1" : _ -> application request $ \response ->
+      let cache = case pathInfo request of
+            ["v1", "publications", _, "revisions", _, "thumbnail"]
+              | responseStatus response `elem` [status200, status304] -> "private, no-cache"
+            _ -> "private, no-store"
+       in respond $
+            mapResponseHeaders
+              (\headers -> (hCacheControl, cache) : ("Referrer-Policy", "no-referrer") : filter ((/= hCacheControl) . fst) headers)
+              response
     _ -> application request respond

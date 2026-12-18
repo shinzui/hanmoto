@@ -42,7 +42,7 @@ main =
           reply <- call cors methodOptions publications (preflight ui) ""
           reply.simpleStatus @?= status204
           lookup "Access-Control-Allow-Origin" reply.simpleHeaders @?= Just ui
-          lookup "Access-Control-Allow-Headers" reply.simpleHeaders @?= Just "Authorization, Content-Type, Idempotency-Key, X-En-Biscuit"
+          lookup "Access-Control-Allow-Headers" reply.simpleHeaders @?= Just "Authorization, Content-Type, Idempotency-Key, X-En-Biscuit, If-None-Match"
           lookup "Vary" reply.simpleHeaders @?= Just "Origin"
           lookup "Access-Control-Allow-Credentials" reply.simpleHeaders @?= Nothing,
         testCase "denied preflight returns a problem" $ do

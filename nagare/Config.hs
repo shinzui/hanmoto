@@ -84,6 +84,7 @@ import Nagare.Dsl.Types
     HealthScheme (HTTP),
     HttpCheck (..),
     ManagedEnv (..),
+    Resources (..),
     ScopedEnvVar,
     appDatabaseBinding,
     mkAppDatabaseName,
@@ -94,6 +95,7 @@ import Nagare.Dsl.Types
     mkImageRef,
     mkNamespace,
     mkPort,
+    mkQuantity,
     mkScale,
     mkSecretName,
     mkServiceName,
@@ -101,7 +103,7 @@ import Nagare.Dsl.Types
     runtimeScoped,
   )
 import Nagare.Dsl.Types qualified as Types
-import Nagare.Dsl.Worker (defaultProbeTiming, mkTcpProbe, webWorker)
+import Nagare.Dsl.Worker (defaultProbeTiming, mkHttpProbe, mkTcpProbe, webWorker)
 import System.Environment (lookupEnv)
 
 data Settings = Settings
@@ -122,6 +124,7 @@ data Settings = Settings
     kansokuUrl :: Maybe Text,
     kansokuSecret :: Maybe Text,
     analyticsPolicySecret :: Maybe Text,
+    rendererSecret :: Maybe Text,
     meiboOwners :: [Maybe Text],
     meiboAgents :: Maybe Text,
     meiboPilotAgents :: Maybe Text
@@ -195,6 +198,39 @@ applicationConfig settings = do
 
   -- The management API, the viewer shell and the guest share shell.
   (analyticsApiEnv, analyticsGatewayEnv) <- kansokuEnv settings viewerOrigin
+  (rendererApiEnv, renderer) <- case rendererSecret settings of
+    Nothing -> pure (Map.empty, [])
+    Just name -> do
+      unless
+        ( name `notElem` ["nagare-secret-hanmoto-runtime", "hanmoto-pg-runtime"]
+            && Just name `notElem` [kansokuSecret settings, analyticsPolicySecret settings]
+        )
+        $ Left "Set a dedicated Secret for the renderer"
+      token <- mkEnvName "HANMOTO_RENDERER_TOKEN"
+      reference <- mkSecretName name
+      endpoint <- literals [("HANMOTO_RENDERER_URL", "http://hanmoto-renderer:8082")]
+      rendererEnv <- literals [("HANMOTO_RENDERER_PORT", "8082")]
+      command <- mkCommand ["hanmoto-renderer"]
+      port <- mkPort 8082
+      readiness <- mkHttpProbe "/health/ready" (Just port) HTTP defaultProbeTiming
+      cpu <- mkQuantity "1"
+      memory <- mkQuantity "1Gi"
+      workload <- first Text.pack (webWorker "hanmoto-renderer" (imageName settings))
+      let credential = Map.singleton token (runtimeScoped (EnvSecretRef reference))
+      pure
+        ( endpoint <> credential,
+          [ workload
+              & #namespace .~ ns
+              & #build .~ PrebuiltImage tag
+              & #command ?~ command
+              & #env .~ (rendererEnv <> credential)
+              & #managedEnv .~ NoManagedEnv
+              & #buckets .~ [publications]
+              & #http ?~ WorkerHttp {port = port, content = Nothing}
+              & #readiness ?~ readiness
+              & #resources ?~ Resources {cpu = Just cpu, memory = Just memory, cpuLimit = Just cpu, memoryLimit = Just memory}
+          ]
+        )
   meibo <- meiboEnv settings
   apiPort <- mkPort 8080
   apiEnv <-
@@ -239,7 +275,7 @@ applicationConfig settings = do
           & #namespace .~ ns
           & #build .~ PrebuiltImage tag
           & #port .~ apiPort
-          & #env .~ Map.insert databaseUrl (runtimeScoped (EnvSecretRef runtimeCredential)) (apiEnv <> analyticsApiEnv)
+          & #env .~ Map.insert databaseUrl (runtimeScoped (EnvSecretRef runtimeCredential)) (apiEnv <> analyticsApiEnv <> rendererApiEnv)
           & #domains .~ domains
           & #scale ?~ always
           & #probes ?~ readinessOnly ready
@@ -308,7 +344,7 @@ applicationConfig settings = do
         brokers = [],
         access = Nothing,
         service = Just service,
-        workers = [gateway],
+        workers = gateway : renderer,
         tasks = [migrate]
       }
 
@@ -342,6 +378,7 @@ main = do
       <*> (fmap Text.pack <$> lookupEnv "HANMOTO_NAGARE_KANSOKU_URL")
       <*> (fmap Text.pack <$> lookupEnv "HANMOTO_NAGARE_KANSOKU_SECRET")
       <*> (fmap Text.pack <$> lookupEnv "HANMOTO_NAGARE_ANALYTICS_POLICY_SECRET")
+      <*> (fmap Text.pack . nonempty <$> lookupEnv "HANMOTO_NAGARE_RENDERER_SECRET")
       <*> traverse (\name -> fmap Text.pack . nonempty <$> lookupEnv ("HANMOTO_NAGARE_" <> Text.unpack name)) meiboNames
       <*> (fmap Text.pack . nonempty <$> lookupEnv "HANMOTO_NAGARE_MEIBO_AGENTS")
       <*> (fmap Text.pack . nonempty <$> lookupEnv "HANMOTO_NAGARE_MEIBO_PILOT_AGENTS")

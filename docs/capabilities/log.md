@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-12-18
+* **Add**: Document authorized revision thumbnail delivery.
+
 ## 2026-12-13
 * **Documentation**: Add `hanmoto list` to publication management with CLI acceptance evidence.
 
