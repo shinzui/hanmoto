@@ -63,10 +63,11 @@ That plan builds against the route above and turns its feature on once this plan
 
 ## Progress
 
-- [ ] Milestone 1: the isolated renderer captures the intended entry. The Linux image passes
-      its sandbox, network and process cleanup checks. `just renderer-test`
-      passes and leaves `.dev/renderer-test-architecture.webp`, a 640×400 picture of
-      `docs/artifacts/hanmoto-architecture.html` that a person can open.
+- [x] 2026-12-18 — Milestone 1. The shared image passed sandbox, private
+      network and timeout recovery checks with Chromium 161 on native amd64
+      Linux as UID 65532 with one CPU and 1 GiB. Gateway isolation and the
+      renderer suite passed. The saved 640×400 architecture preview showed
+      the heading and 版元 glyphs.
 - [x] 2026-12-18 — Milestone 2. The publish recovery and thumbnail store suites passed.
       They exercised stale object replacement, generation-checked deletion,
       erasure, deferred retries, expired claims and late results.
@@ -77,8 +78,10 @@ That plan builds against the route above and turns its feature on once this plan
       architecture thumbnail, returned 304, withheld it from a stranger,
       served it while another revision timed out, and removed it on withdrawal.
       The upgrade journey verified that both earlier revisions were backfilled.
-- [ ] Milestone 5: the renderer runs on Nagare with the browser's sandbox on, and the owner
-      has accepted thumbnails on the Labs deployment in a dated file under `docs/acceptance/`.
+- [ ] Milestone 5. The Nagare renderer declaration and both configuration
+      variants passed `just deployment-render-test`. The live workload smoke
+      test, rollout, owner acceptance and next-day backfill count are pending.
+      The context guard blocked the rollout before any cluster write.
 
 
 ## Surprises & Discoveries
@@ -197,14 +200,33 @@ and `mori://shinzui/nagare/docs/user-manual` (`deploying-apps.md`, “Multi-work
 
 ## Outcomes & Retrospective
 
-Summarize outcomes, gaps, and lessons learned at major milestones or at completion.
-Compare the result against the original purpose. Cite the friction entries recorded under
-this plan by handle with their triage outcome. Before marking the plan complete,
-distill durable project context from the Decision Log, Surprises & Discoveries, and
-this section into docs/adr/. Keep task-local execution details here.
+Hanmoto now queues a picture when publishing a revision, stores the first
+successful capture beside the manifest, and serves it to callers with direct
+revision authority. A matching ETag yields 304. Withdrawal and erasure remove
+the ready state and delete the stored generation. The same renderer brings
+older revisions into the queue through the migration.
 
-(To be filled during and after implementation.)
+Local verification passed `just test`, `just browser-isolation-test`,
+`just renderer-test`, `just thumbnail-store-test`, `just thumbnail-test`,
+`just member-upgrade-test`, `just openapi-check`, `just docs-check` and
+`just deployment-render-test`. The native amd64 smoke ran the packaged
+`hanmoto-renderer --capture-self-test` from the unpacked shared image in
+Bubblewrap as UID 65532 under a systemd scope with a one-CPU quota and a
+1 GiB memory limit. Chromium 161.0.8219.4 passed the startup fixture, the
+parent loopback check and the renderer namespace and seccomp checks. A timed-out
+capture left no owned browser process, and the next capture succeeded.
 
+The live rollout is blocked until the Labs operator credentials attribute
+quota to `tan-ng-labs`. After the context guard passes, rerun the smoke under
+the actual renderer pod security profile and complete the rollout and owner
+acceptance before notifying the console.
+
+- [FRIC-27](../friction-log/27-installed-nagare-cli-cannot-render-the-deployment-declarations.md)
+  was accepted. Select the compatible CLI through `NAGARECTL`.
+- [FRIC-28](../friction-log/28-rosetta-aborts-chromium-sandbox-process-diagnostics.md)
+  was accepted. Run representative Chromium process diagnostics on native amd64 Linux.
+- [FRIC-29](../friction-log/29-labs-rollout-is-blocked-by-the-adc-quota-project.md)
+  stays logged while the Labs credential configuration blocks the live check.
 
 ## Context and Orientation
 

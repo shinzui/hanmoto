@@ -5,8 +5,9 @@ import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
 import Data.Aeson (encode, object, (.=))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as Bytes
+import Data.ByteString.Char8 qualified as Char8
 import Data.ByteString.Lazy qualified as Lazy
-import Data.IORef (atomicModifyIORef', newIORef)
+import Data.IORef (atomicModifyIORef', newIORef, readIORef)
 import Data.KindID qualified as KindID
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -19,7 +20,7 @@ import Hanmoto.Renderer
 import Hanmoto.Renderer.Chromium
 import Hanmoto.Renderer.Content
 import Network.HTTP.Types
-import Network.Wai (Application, Request (..))
+import Network.Wai (Application, Request (..), responseLBS)
 import Network.Wai.Handler.Warp qualified as Warp
 import Network.Wai.Test
 import System.Directory (findExecutable, getCurrentDirectory)
@@ -51,7 +52,13 @@ main = do
             testCase "malformed WebP fails validation" (assertBool "malformed image rejected" (not (validThumbnail "RIFF0000WEBP"))),
             testCase "busy slot releases after the render request" busyChecks
           ]
-            <> [testCase "browser captures fixture and architecture and rejects navigation, timeout and broken entry" (browserChecks driver) | driver <- maybe [] pure runtime]
+            <> concat
+              [ [ testCase "driver rejects oversized and malformed frames" (protocolChecks driver),
+                  testCase "captures local fonts with distinct metrics and blocks external requests" (fontChecks driver),
+                  testCase "browser captures fixture and architecture and rejects navigation, timeout and broken entry" (browserChecks driver)
+                ]
+              | driver <- maybe [] pure runtime
+              ]
   where
     driverSettings modulePath = do
       node <- (lookupEnv "HANMOTO_RENDERER_NODE" >>= maybe (findExecutable "node") (pure . Just)) >>= require
@@ -120,6 +127,63 @@ contentChecks = do
   lookup "Cross-Origin-Resource-Policy" headers @?= Just "same-site"
   let broken = ObjectReader {inspectObject = pure . Left . MissingObject, openObject = \_ _ body -> Right <$> body (ObjectInfo (Generation "g") (sizeBytes file.size)) (pure "")}
   readAsset broken file >>= (@?= Left (SizeMismatch file.path))
+
+protocolChecks :: Driver -> IO ()
+protocolChecks driver = withSystemTempDirectory "hanmoto-renderer-protocol" $ \root -> do
+  let script = root </> "mock.mjs"
+      check program expected = do
+        Bytes.writeFile script ("import { readSync } from 'node:fs'; readSync(0, Buffer.alloc(65536)); " <> program)
+        answer <- captureWithAssets driver {script, launcher = FixtureDriver} Nothing entry () $ \() _ _ ->
+          pure (Left (RenderFailed "entry"))
+        answer @?= Left (RenderFailed expected)
+  check "console.log(JSON.stringify({kind:'image',length:262145,version:'test'}))" "too_large"
+  check "console.log(JSON.stringify({kind:'image',length:100,version:'test'})); process.stdout.write('truncated')" "dimensions"
+  check "console.log('x'.repeat(65537))" "exit"
+  where
+    entry = "https://render.invalid/~g/render/index.html"
+
+fontChecks :: Driver -> IO ()
+fontChecks driver = do
+  font <- Bytes.readFile "test/fixture.woff2"
+  hits <- newIORef (0 :: Int)
+  Warp.testWithApplication
+    (pure $ \_ respond -> atomicModifyIORef' hits (\count -> (count + 1, ())) >> respond (responseLBS status200 [] ""))
+    $ \port -> do
+      let remote = "http://127.0.0.1:" <> Char8.pack (show port) <> "/outside"
+          header media = [("Content-Type", media), ("Access-Control-Allow-Origin", "null")]
+          entry = "https://render.invalid/~g/render/font.html"
+          check enabled = captureWithAssets driver (Just port) entry () $ \() _ path ->
+            pure $ Right $ ((),) $ case path of
+              "/~g/render/font.html" ->
+                AssetResponse 200 (header "text/html") $
+                  "<!doctype html><link rel=stylesheet href=fixture.css><img src=fixture.svg><img hidden src='"
+                    <> remote
+                    <> "'><script>fetch('"
+                    <> remote
+                    <> "').catch(() => {});"
+                    <> (if enabled then fontMarker else "")
+                    <> "</script>"
+              "/~g/render/fixture.css" ->
+                AssetResponse
+                  200
+                  (header "text/css")
+                  "@font-face{font-family:Fixture;src:url(fixture.woff2)}body{margin:0;background:red;border-top:100px solid blue}img{position:absolute;top:220px;left:20px;width:80px;height:80px}"
+              "/~g/render/fixture.woff2" -> AssetResponse 200 (header "font/woff2") font
+              "/~g/render/fixture.svg" ->
+                AssetResponse 200 (header "image/svg+xml") "<svg xmlns='http://www.w3.org/2000/svg' width='80' height='80'><rect width='80' height='80' fill='yellow'/></svg>"
+              _ -> AssetResponse 404 [] ""
+      _ <- check True >>= right
+      check False >>= (@?= Left (RenderFailed "entry"))
+      readIORef hits >>= (@?= 0)
+  where
+    fontMarker =
+      "document.fonts.load('48px Fixture', 'H').then(faces => {"
+        <> "const ctx = document.createElement('canvas').getContext('2d');"
+        <> "ctx.font = '48px serif'; const fallback = ctx.measureText('HHHHH').width;"
+        <> "ctx.font = '48px Fixture, serif'; const loaded = ctx.measureText('HHHHH').width;"
+        <> "if (faces[0]?.status === 'loaded' && Math.abs(fallback - loaded) > 1)"
+        <> "  setTimeout(() => { document.body.style.background = 'lime' }, 2000);"
+        <> "});"
 
 browserChecks :: Driver -> IO ()
 browserChecks driver = withSystemTempDirectory "hanmoto-render-browser" $ \root -> do
