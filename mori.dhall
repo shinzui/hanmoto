@@ -117,5 +117,15 @@ in  Schema.Project::{
             "Initial publication, revision, storage, serving, sharing, authorization, integration, and acceptance specification."
         , location = Schema.DocLocation.LocalFile "docs/initial-spec.md"
         }
+      , Schema.DocRef::{
+        , key = "2026-12-18-labs-revision-thumbnails"
+        , kind = Schema.DocKind.Guide
+        , audience = Schema.DocAudience.Internal
+        , description = Some
+            "Labs release evidence for the revision thumbnail route, renderer isolation, and one-day backfill."
+        , location =
+            Schema.DocLocation.LocalFile
+              "docs/acceptance/2026-12-18-labs-revision-thumbnails.md"
+        }
       ]
     }

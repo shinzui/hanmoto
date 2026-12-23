@@ -31,8 +31,19 @@ GET /v1/publications/pub_01ma4fjd4fesmt8gbp7jpapaf2/revisions/rev_01ma4fjdrqegf9
 
 The table contained 11 pending historical revisions at the first post-promotion
 check. At the rollout follow-up, all 11 historical revisions and the new
-acceptance revision were ready. The one-day count by state is due on 2026-12-19
-after 11:46 UTC.
+acceptance revision were ready.
+
+The one-day count ran at 11:48:10 UTC on 2026-12-19, 24 hours, 2 minutes,
+and 9 seconds after rollout verification.
+
+| Revision cohort | Ready | Pending | Failed |
+| --- | ---: | ---: | ---: |
+| Published before rollout | 8 | 0 | 0 |
+| Published since rollout | 1 | 0 | 0 |
+
+A read-only reconciliation found that publication erasures before the one-day
+check accounted for the three removed historical thumbnails. Every still-eligible
+historical revision had a thumbnail row, and the thumbnail cleanup queue was empty.
 
 ## Recovery
 

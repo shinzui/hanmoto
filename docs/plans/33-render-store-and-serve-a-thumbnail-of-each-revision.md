@@ -32,6 +32,11 @@ provenance:
       at: 2026-12-18T11:48:28Z
       mode: "implement"
       note: "Record the Labs deployment and authenticated thumbnail check, with the one-day backfill count pending."
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-12-19T11:50:37Z
+      mode: "implement"
+      note: "Reconcile the one-day backfill count against publication erasures and close the Labs milestone."
 ---
 
 # Render, store and serve a thumbnail of each revision
@@ -83,11 +88,12 @@ That plan builds against the route above and turns its feature on once this plan
       architecture thumbnail, returned 304, withheld it from a stranger,
       served it while another revision timed out, and removed it on withdrawal.
       The upgrade journey verified that both earlier revisions were backfilled.
-- [ ] Milestone 5. On 2026-12-18, `just deployment-render-test` and the Labs
-      isolation smoke passed. Revision `hanmoto-00013` serves all traffic on
-      `d2f3d4a`. The Labs acceptance publisher fetched a 640×400 WebP and
-      verified a bodyless 304. The [release record](../acceptance/2026-12-18-labs-revision-thumbnails.md)
-      has the evidence. The one-day backfill count is due on 2026-12-19.
+- [x] 2026-12-19 — Milestone 5. The deployment render and Labs isolation
+      tests passed. Labs promoted `d2f3d4a` as `hanmoto-00013` and served a
+      640×400 WebP and a bodyless 304 to the acceptance publisher. At one
+      day, all eight still-eligible historical revisions and the new
+      acceptance revision were ready. Three historical revisions had been
+      erased. See the [release record](../acceptance/2026-12-18-labs-revision-thumbnails.md).
 
 
 ## Surprises & Discoveries
@@ -225,10 +231,13 @@ capture left no owned browser process, and the next capture succeeded.
 The Labs operator shell loaded the scoped credentials documented in
 `mori://tan/tan-ng-labs/docs/readme` and passed the context guard for
 `tan-ng-labs`. The isolated renderer passed its actual pod smoke test before
-capture was enabled. Revision `hanmoto-00013` serves the release and the
-authenticated thumbnail and cache checks passed. The [release record](../acceptance/2026-12-18-labs-revision-thumbnails.md)
-includes the brief readiness interruption during promotion and tracks the
-remaining one-day backfill check.
+capture was enabled. Revision `hanmoto-00013` served the release and the
+authenticated thumbnail and cache checks passed. All 11 historical revisions
+became ready during rollout. At one day, the remaining eight historical
+revisions and the new acceptance revision were ready. Publication erasures
+accounted for the three removed rows, and the cleanup queue was empty.
+The [release record](../acceptance/2026-12-18-labs-revision-thumbnails.md)
+includes the brief readiness interruption during promotion and the one-day totals.
 
 - [FRIC-27](../friction-log/27-installed-nagare-cli-cannot-render-the-deployment-declarations.md)
   was accepted. Select the compatible CLI through `NAGARECTL`.
