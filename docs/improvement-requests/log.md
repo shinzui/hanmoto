@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-12-18
+* **Add**: Propose IR-7 for enrolling people and checking deployment membership through the Hanmoto CLI.
+
 ## 2026-12-17
 * **Add**: Propose IR-6 for granting, verifying, and revoking named publication access through the Hanmoto CLI.
 
