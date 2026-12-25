@@ -1,6 +1,7 @@
 module Main (main) where
 
 import CliAcceptance (exerciseCli)
+import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar, threadDelay)
 import Control.Monad (forM_)
 import Data.Aeson (Value, decode, encode, object, withObject, (.:), (.=))
 import Data.Aeson.Types (parseEither)
@@ -37,7 +38,8 @@ import Hanmoto.Publication.Storage.Publish qualified as Storage
 import Hanmoto.Publication.Store (rebuildPublicationProjection)
 import Hanmoto.Server.App (mkAppWithManagement)
 import Hanmoto.Server.Authority qualified as Auth
-import Hanmoto.Server.Management (AssociationLookup (..), Management (..), ViewGrantConfig (..), subjectText)
+import Hanmoto.Server.CollectionJournal qualified as CJ
+import Hanmoto.Server.Management (AssociationLookup (..), Management (..), ViewGrantConfig (..), recoverMembershipIntents, subjectText)
 import Hanmoto.Server.Mori (unavailableMori)
 import Hanmoto.Server.RoleJournal qualified as Roles
 import Hanmoto.Session.Api qualified as Session
@@ -61,6 +63,7 @@ import Servant.Health (ProbeVerdict (..))
 import Servant.Types.SourceT (source)
 import System.Environment (getEnv, lookupEnv)
 import System.IO.Temp (withSystemTempDirectory)
+import System.Timeout (timeout)
 import Test.Tasty (defaultMain)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
@@ -97,6 +100,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
           roles <- newIORef Map.empty
           collectionRoles <- newIORef Map.empty
           memberships <- newIORef Map.empty
+          readsOfHolders <- newIORef (0 :: Int)
           failClear <- newIORef False
           failProvision <- newIORef True
           outage <- newIORef False
@@ -224,6 +228,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                       atomicModifyIORef' collectionRoles (\current -> (Map.alter (Just . applyChanges changes . maybe [] id) target current, ()))
                       interruptedResult (),
                     readCollectionRoles = \target relation page -> do
+                      atomicModifyIORef' readsOfHolders (\n -> (n + 1, ()))
                       available <- Map.findWithDefault [] target <$> readIORef collectionRoles
                       pure (Right (Right (rolePage page [subject | (subject, role) <- available, role == relation]))),
                     releaseCollectionMembers = \target -> do
@@ -272,15 +277,15 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                   result <- call (api.publish author Nothing key request) >>= success
                   call (api.publish author Nothing key request) >>= (@?= Success result)
                   pure result
-            interrupted <- call (api.create author Nothing (Just "create") (PublicationDraft "Report" Nothing))
+            interrupted <- call (api.create author Nothing (Just "create") (PublicationDraft "Report" Nothing Nothing))
             assertProblem "authorization_unavailable" interrupted
             call (api.detail author Nothing) >>= assertProblem "publication_unavailable"
             writeIORef failProvision False
-            _ <- call (api.create author Nothing (Just "create") (PublicationDraft "Report" Nothing)) >>= success
-            _ <- call (hiddenApi.create author Nothing (Just "hidden") (PublicationDraft "Private" Nothing)) >>= success
-            call (orphanApi.create (Just "Bearer orphan") Nothing (Just "orphan") (PublicationDraft "Orphan" Nothing)) >>= assertProblem "owner_required"
+            _ <- call (api.create author Nothing (Just "create") (PublicationDraft "Report" Nothing Nothing)) >>= success
+            _ <- call (hiddenApi.create author Nothing (Just "hidden") (PublicationDraft "Private" Nothing Nothing)) >>= success
+            call (orphanApi.create (Just "Bearer orphan") Nothing (Just "orphan") (PublicationDraft "Orphan" Nothing Nothing)) >>= assertProblem "owner_required"
             -- An unreachable ownership source fails only creation; the agent still reads.
-            call (orphanApi.create (Just "Bearer unreachable") Nothing (Just "unreachable") (PublicationDraft "Unreachable" Nothing)) >>= assertProblem "authorization_unavailable"
+            call (orphanApi.create (Just "Bearer unreachable") Nothing (Just "unreachable") (PublicationDraft "Unreachable" Nothing Nothing)) >>= assertProblem "authorization_unavailable"
             _ <- call (api.detail (Just "Bearer unreachable") Nothing) >>= success
             readIORef roles >>= \grants -> assertBool "accountable owner grant" ((Auth.PersonSubject "owner", Auth.Owner) `elem` Map.findWithDefault [] publication grants)
             writeIORef failProvision True
@@ -320,7 +325,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
             preference owner api "opt-out" False >>= (@?= Success (PublicationAnalytics False))
             call (api.detail owner Nothing) >>= success >>= ((@?= True) . (.analyticsEnabled))
             preference owner api "opt-out" True >>= assertProblem "operation_key_conflict"
-            call (api.retitle owner Nothing (Just "opt-out") (PublicationDraft "Receipt conflict" Nothing)) >>= assertProblem "operation_key_conflict"
+            call (api.retitle owner Nothing (Just "opt-out") (PublicationDraft "Receipt conflict" Nothing Nothing)) >>= assertProblem "operation_key_conflict"
             preference owner api "opt-in-again" True >>= (@?= Success (PublicationAnalytics True))
             afterNoOp <- policy publication status200 >>= duration
             assertBool "a no-op preserves the enable cutoff" (afterNoOp >= confirmed)
@@ -354,7 +359,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
             call (api.detail member Nothing) >>= (@?= Success details)
             call (hiddenApi.detail member Nothing) >>= assertProblem "permission_denied"
             call (hiddenApi.detail member (Just "member-proof")) >>= assertProblem "permission_denied"
-            let list token proof status = call (serviceClient.management.list token proof (forwardPage 1 Nothing) status Nothing Nothing) >>= pageSuccess
+            let list token proof status = call (serviceClient.management.list token proof (forwardPage 1 Nothing) status Nothing Nothing Nothing) >>= pageSuccess
             page <- list member (Just "member-proof") Nothing
             map (\edge -> edge.node.publication) page.edges @?= [KindID.toText publication]
             page.pageInfo.hasNextPage @?= False
@@ -571,15 +576,15 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
             let collected = publicationClient (KindID.toText shelved)
                 assign role = atomicModifyIORef' collectionRoles (\current -> (Map.insert shelf [(Auth.PersonSubject "member", role)] current, ()))
                 detail = call (collected.detail member Nothing)
-            _ <- call (collected.create owner Nothing (Just "shelved") (PublicationDraft "Collected" Nothing)) >>= success
+            _ <- call (collected.create owner Nothing (Just "shelved") (PublicationDraft "Collected" Nothing Nothing)) >>= success
             detail >>= assertProblem "permission_denied"
             assign Auth.Viewer
             writeIORef memberships (Map.singleton shelved shelf)
             viewed <- detail >>= success
             viewed.capabilities @?= ["view"]
-            included <- call (serviceClient.management.list member Nothing (forwardPage 100 Nothing) Nothing Nothing Nothing) >>= pageSuccess
+            included <- call (serviceClient.management.list member Nothing (forwardPage 100 Nothing) Nothing Nothing Nothing Nothing) >>= pageSuccess
             assertBool "collection viewer sees publication" (elem (KindID.toText shelved) (map (\edge -> edge.node.publication) included.edges))
-            call (collected.retitle member Nothing (Just "denied") (PublicationDraft "Denied" Nothing)) >>= assertProblem "permission_denied"
+            call (collected.retitle member Nothing (Just "denied") (PublicationDraft "Denied" Nothing Nothing)) >>= assertProblem "permission_denied"
             assign Auth.Manager
             _ <- call (collected.archive member Nothing (Just "archive")) >>= success
             _ <- call (collected.restore administrator Nothing (Just "restore")) >>= success
@@ -687,7 +692,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
             _ <- call (group.setRole owner Nothing (Just "share") (RoleRequest "member" Viewer True)) >>= success
             extra <- KindID.genKindID @"pub"
             let extraApi = publicationClient (KindID.toText extra)
-            _ <- call (extraApi.create owner Nothing (Just "extra") (PublicationDraft "Extra" Nothing)) >>= success
+            _ <- call (extraApi.create owner Nothing (Just "extra") (PublicationDraft "Extra" Nothing Nothing)) >>= success
             now <- getCurrentTime
             forM_ [shelved, extra] $ \pub -> do
               sql (Collections.putMembership pub groupId "owner" now) >>= (@?= True)
@@ -731,6 +736,201 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
               reserve (Auth.PutRelation (Auth.PersonSubject "member") Auth.Viewer) ("role-" <> key)
               _ <- remove >>= success
               command "DELETE FROM hanmoto.publication_role_intents WHERE operation_key IN ($1,'role-'||$1)" key
+            -- Placement, removal and listings name and filter by collection.
+            (ca, a) <- newGroup
+            (cb, b) <- newGroup
+            pub <- KindID.genKindID @"pub"
+            missingId <- freshCollection
+            let pid = KindID.toText pub
+                ta = KindID.toText ca
+                tb = KindID.toText cb
+                item = publicationClient pid
+                createItem who key target = call (item.create who Nothing (Just key) (PublicationDraft "Member" Nothing target))
+                put who key target = call (item.placeInCollection who Nothing (Just key) (CollectionMembership target))
+                leave who key = call (item.leaveCollection who Nothing (Just key))
+                grant group key who role present = call (group.setRole owner Nothing (Just key) (RoleRequest who role present)) >>= success
+                local key who role present = call (item.setRole owner Nothing (Just key) (RoleRequest who role present))
+                changesFor client = do
+                  events <- call (client.activity owner Nothing (forwardPage 100 Nothing) [ActivityKindParam "collection_changed"]) >>= pageSuccess
+                  pure (map (\e -> (e.node.collection, e.node.previousCollection, e.node.administrative)) events.edges)
+                counts group = do
+                  found <- call (group.detail owner Nothing) >>= success
+                  pure found.summary.publicationCount
+                inherited who args = call (item.inheritedRoles ViewerRole who Nothing args)
+                noHolders request = do
+                  writeIORef readsOfHolders 0
+                  request >>= \case
+                    PageUnavailable problem -> problem.code @?= "database_unavailable"
+                    _ -> assertFailure "expected inherited role read to wait for recovery"
+                  readIORef readsOfHolders >>= (@?= 0)
+                listing who c = do
+                  found <- call (serviceClient.management.list who Nothing noPageArgs Nothing Nothing Nothing (Just c)) >>= pageSuccess
+                  pure (map (\e -> (e.node.publication, e.node.collection)) found.edges)
+                ref title = Just (CollectionRef ta title)
+                readRef who = do
+                  found <- call (item.detail who Nothing) >>= success
+                  pure found.summary.collection
+                checkLink expected = (Map.lookup pub <$> readIORef memberships) >>= (@?= expected)
+                interrupted :: IO (Outcome a) -> IO ()
+                interrupted action = do
+                  writeIORef failProvision True
+                  action >>= assertProblem "authorization_unavailable"
+                  writeIORef failProvision False
+                recover = recoverMembershipIntents settings
+            _ <- createItem owner "make" Nothing >>= success
+            readRef owner >>= (@?= Nothing)
+            _ <- grant a "view" "member" Viewer True
+            let placed = Success (MembershipResult pid (Just ta) True)
+                removed = Success (MembershipResult pid Nothing True)
+            put owner "put" ta >>= (@?= placed)
+            put owner "put" ta >>= (@?= placed)
+            put owner "put" tb >>= assertProblem "operation_key_conflict"
+            local "put" "member" Viewer True >>= assertProblem "operation_key_conflict"
+            viewedMember <- call (item.detail member Nothing) >>= success
+            viewedMember.capabilities @?= ["view"]
+            call (item.retitle member Nothing (Just "retitle") (PublicationDraft "Denied" Nothing Nothing)) >>= assertProblem "permission_denied"
+            call (item.retitle owner Nothing (Just "retitle") (PublicationDraft "Bad" Nothing (Just tb))) >>= assertProblem "bad_request"
+            readRef owner >>= (@?= ref (Just draft.title))
+            listing member ta >>= (@?= [(pid, ref (Just draft.title))])
+            listing owner (KindID.toText missingId) >>= (@?= [])
+            getApi "/v1/publications?collection=bad" owner [] >>= thumbnailProblem "invalid_filter" status400
+            adminPage <- call (serviceClient.administration.publications administrator Nothing (forwardPage 100 Nothing) Nothing Nothing Nothing) >>= pageSuccess
+            [e.node.collection | e <- adminPage.edges, e.node.publication == pid] @?= [ref (Just draft.title)]
+            inheritedPage <- inherited owner noPageArgs >>= pageSuccess
+            map (.node) inheritedPage.edges @?= [RoleAssignment "member" PersonKind ViewerRole]
+            inherited member noPageArgs >>= \case
+              PageForbidden e -> e.code @?= "permission_denied"
+              _ -> assertFailure "viewer read inherited roles"
+            leave owner "leave" >>= (@?= removed)
+            call (item.detail member Nothing) >>= assertProblem "permission_denied"
+            leave owner "again" >>= (@?= Success (MembershipResult pid Nothing False))
+            inherited owner noPageArgs >>= \case
+              PageNotFound e -> e.code @?= "collection_unavailable"
+              _ -> assertFailure "absent membership"
+            forM_ [groupText, KindID.toText missingId] $ \c -> put owner "missing" c >>= assertProblem "collection_unavailable"
+            put owner "invalid" "bad" >>= assertProblem "collection_id"
+            _ <- local "editor" "operator" Editor True >>= success
+            _ <- grant a "editor" "operator" Editor True
+            put author "editor" ta >>= assertProblem "permission_denied"
+            _ <- local "manage" "member" Manager True >>= success
+            put member "other" tb >>= assertProblem "collection_unavailable"
+            put member "view" ta >>= assertProblem "permission_denied"
+            runStore (Roles.reserveRoleIntent pub (Roles.RoleIntent "owner" Nothing "revoke" "revoke" [Auth.RemoveRelation (Auth.PersonSubject "member") Auth.Manager] Nothing (Just False))) >>= requireRight
+            _ <- grant b "editor" "member" Editor True
+            put member "revoked" tb >>= assertProblem "permission_denied"
+            runStore (Roles.pendingRoleIntent pub) >>= requireRight >>= (@?= Nothing)
+            checkLink Nothing
+            interrupted (put owner "lost" ta)
+            recover
+            put owner "lost" ta >>= (@?= placed)
+            changesFor item >>= (@?= [(Just ta, Nothing, False), (Nothing, Just ta, False), (Just ta, Nothing, False)])
+            _ <- local "direct" "operator" Viewer True >>= success
+            _ <- grant a "unedit" "operator" Editor False
+            readRef author >>= (@?= ref Nothing)
+            listing author ta >>= (@?= [(pid, ref Nothing)])
+            _ <- grant a "manage" "member" Manager True
+            leave member "self" >>= (@?= removed)
+            leave member "self" >>= (@?= removed)
+            leave member "different" >>= assertProblem "permission_denied"
+            leave author "self" >>= assertProblem "permission_denied"
+            afterSelf <- changesFor item
+            length afterSelf @?= 4
+            take 1 afterSelf @?= [(Nothing, Just ta, False)]
+            interrupted (put owner "resume" ta)
+            _ <- local "settle" "operator" Viewer False >>= success
+            put owner "resume" ta >>= (@?= placed)
+            interrupted (leave member "lost-self")
+            leave member "lost-self" >>= (@?= removed)
+            put owner "again-a" ta >>= (@?= placed)
+            leave administrator "operator" >>= (@?= removed)
+            take 1 <$> changesFor item >>= (@?= [(Nothing, Just ta, True)])
+            _ <- grant a "unmanage" "member" Manager False
+            _ <- grant a "agent" "operator" Editor True
+            createdId <- KindID.genKindID @"pub"
+            let createdApi = publicationClient (KindID.toText createdId)
+                createInside c = call (createdApi.create author Nothing (Just "inside") (PublicationDraft "Inside" Nothing (Just c)))
+            made <- createInside ta >>= success
+            _ <- call (createdApi.detail member Nothing) >>= success
+            createInside tb >>= assertProblem "operation_key_conflict"
+            _ <- grant a "remove-agent" "operator" Editor False
+            createInside ta >>= (@?= Success made)
+            changesFor createdApi >>= (@?= [(Just ta, Nothing, False)])
+            verify "SELECT count(*)=2 FROM hanmoto.publication_activity WHERE publication_id=$1 AND kind IN ('created','collection_changed')" (KindID.toText createdId)
+            -- Move under a reader, while it waits for the source fence.
+            put owner "for-move" ta >>= (@?= placed)
+            let raceRead args = do
+                  response <- newEmptyMVar
+                  writeIORef readsOfHolders 0
+                  CJ.withCollectionFence
+                    publisher.database
+                    CJ.ExclusiveFence
+                    ca
+                    ( do
+                        _ <- forkIO (inherited owner args >>= putMVar response)
+                        let waitForReader = do
+                              waiting <- sql (Tx.statement () (preparable "SELECT EXISTS (SELECT FROM pg_locks WHERE locktype='advisory' AND mode='ShareLock' AND NOT granted)" Enc.noParams (Dec.singleRow (Dec.column (Dec.nonNullable Dec.bool)))))
+                              if waiting then pure () else threadDelay 10000 >> waitForReader
+                        timeout 5000000 waitForReader >>= (@?= Just ())
+                        sql (Collections.putMembership pub cb "owner" now) >>= (@?= True)
+                    )
+                    >>= requireRight
+                  noHolders (takeMVar response)
+                  sql (Collections.putMembership pub ca "owner" now) >>= (@?= True)
+            _ <- grant a "other-viewer" "viewer-fixture-2" Viewer True
+            firstPage <- inherited owner (forwardPage 1 Nothing) >>= pageSuccess
+            let continuation = forwardPage 1 firstPage.pageInfo.endCursor
+            raceRead noPageArgs
+            raceRead continuation
+            _ <- grant b "manage" "member" Manager True
+            _ <- grant b "viewer" "operator" Viewer True
+            interrupted (put owner "move" tb)
+            checkLink (Just cb)
+            noHolders (inherited member noPageArgs)
+            noHolders (inherited member continuation)
+            inherited author noPageArgs >>= \case
+              PageForbidden e -> e.code @?= "permission_denied"
+              _ -> assertFailure "recovery leaked membership"
+            forM_ [(a, ta), (b, tb)] $ \(g, c) -> do
+              call (g.delete owner Nothing (Just "delete")) >>= assertProblem "collection_conflict"
+              verify "SELECT NOT EXISTS (SELECT FROM hanmoto.collection_intents WHERE collection_id=$1 AND operation_key='delete')" c
+            recover
+            recover
+            put owner "move" tb >>= (@?= Success (MembershipResult pid (Just tb) True))
+            moved <- inherited member noPageArgs >>= pageSuccess
+            map (.node) moved.edges @?= [RoleAssignment "operator" AgentKind ViewerRole]
+            take 1 <$> changesFor item >>= (@?= [(Just tb, Just ta, False)])
+            verify "SELECT count(*)=1 FROM hanmoto.collection_activity WHERE collection_id=$1 AND kind='publication_added'" tb
+            interruptedDelete b
+            noHolders (inherited owner noPageArgs)
+            leave owner "blocked" >>= assertProblem "collection_conflict"
+            call (item.erase owner Nothing (Just "blocked")) >>= assertProblem "collection_conflict"
+            call (createdApi.placeInCollection owner Nothing (Just "blocked") (CollectionMembership tb)) >>= assertProblem "collection_conflict"
+            _ <- call (b.delete owner Nothing (Just "d1")) >>= success
+            recover
+            take 1 <$> changesFor item >>= (@?= [(Nothing, Just tb, False)])
+            verify "SELECT array_agg(kind)=ARRAY['deleted'] FROM hanmoto.collection_activity WHERE collection_id=$1" tb
+            sameId <- KindID.genKindID @"pub"
+            let same = publicationClient (KindID.toText sameId)
+            _ <- call (same.create owner Nothing (Just "same") (PublicationDraft "Shared key" Nothing (Just ta))) >>= success
+            _ <- call (same.leaveCollection owner Nothing (Just "same")) >>= success
+            changesFor same >>= (@?= [(Nothing, Just ta, False), (Just ta, Nothing, False)])
+            verify "SELECT count(*)=2 FROM hanmoto.collection_activity WHERE details->>'publication'=$1" (KindID.toText sameId)
+            put owner "erase-a" ta >>= (@?= placed)
+            counts a >>= (@?= 2)
+            let eraseItem key = call (item.erase owner Nothing (Just key))
+            eraseItem "make" >>= assertProblem "operation_key_conflict"
+            checkLink (Just ca)
+            counts a >>= (@?= 2)
+            interrupted (eraseItem "erase")
+            counts a >>= (@?= 1)
+            sql (Roles.readLinkCleanup pub) >>= (@?= Just ca)
+            verify "SELECT status='erased' FROM hanmoto.publication_catalog WHERE publication_id=$1" pid
+            recover
+            recover
+            checkLink Nothing
+            sql (Roles.readLinkCleanup pub) >>= (@?= Nothing)
+            _ <- eraseItem "erase" >>= success
+            verify "SELECT count(*)=1 FROM hanmoto.collection_activity WHERE source_key='member:'||$1||':erased' AND kind='publication_removed'" pid
             exerciseCli port $ \published -> do
               identifier <- requireRight (KindID.parseText @"pub" published.publication)
               atomicModifyIORef' roles (\grants -> (Map.adjust ((Auth.AgentSubject "operator", Auth.Manager) :) identifier grants, ()))

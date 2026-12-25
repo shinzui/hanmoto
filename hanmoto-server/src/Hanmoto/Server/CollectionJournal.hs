@@ -17,6 +17,7 @@ import GHC.Generics (Generic)
 import Hanmoto.Collection.Activity qualified as Activity
 import Hanmoto.Collection.Api (CollectionResult (..))
 import Hanmoto.Collection.Store qualified as Store
+import Hanmoto.Publication.Activity qualified as PA
 import Hanmoto.Publication.Identity (CollectionId)
 import Hanmoto.Server.Authority (RelationChange)
 import Hasql.Connection qualified as Connection
@@ -164,6 +165,23 @@ finishCollectionIntent c intent instant = do
         pure True
       DeleteCollection -> do
         released <- Store.releaseMembers c
+        mapM_
+          ( \pub ->
+              void $
+                PA.recordActivity $
+                  PA.ActivityRecord
+                    (KindID.toText pub)
+                    ("collection:released:" <> KindID.toText c)
+                    instant
+                    PA.CollectionChanged
+                    intent.actor
+                    intent.session
+                    Nothing
+                    Nothing
+                    intent.administrative
+                    (object ["collection" .= Json.Null, "previous" .= c])
+          )
+          released
         Store.entombCollection c
         Activity.eraseCollectionActivity c
         Tx.statement (intentScope c intent []) $

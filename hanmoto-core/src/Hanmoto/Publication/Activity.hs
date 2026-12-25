@@ -57,6 +57,7 @@ data ActivityKind
   | Associated
   | Dissociated
   | AnalyticsChanged
+  | CollectionChanged
   deriving stock (Eq, Show, Bounded, Enum)
 
 kindText :: ActivityKind -> Text
@@ -77,6 +78,7 @@ kindText = \case
   ViewGranted -> "view_granted"
   Associated -> "associated"
   Dissociated -> "dissociated"
+  CollectionChanged -> "collection_changed"
   AnalyticsChanged -> "analytics_changed"
 
 parseKind :: Text -> Maybe ActivityKind
@@ -235,6 +237,8 @@ backfillRelatedActivity publication =
         FROM hanmoto.publication_role_intents
         WHERE publication_id = $1 AND result IS NOT NULL AND intent->>'owner' IS NULL
           AND jsonb_array_length(intent->'relations') > 0
+          AND NOT EXISTS (SELECT FROM jsonb_array_elements(intent->'relations') rel
+                          WHERE rel->>'tag' IN ('JoinCollection','LeaveCollection'))
         ON CONFLICT (publication_id, source_key) DO NOTHING
         RETURNING activity_id
       )

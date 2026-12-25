@@ -7,6 +7,9 @@ module Hanmoto.Api.Publication
     Credentials,
     Retriable,
     Reply,
+    CollectionRef (..),
+    CollectionMembership (..),
+    MembershipResult (..),
     PublicationDraft (..),
     ManifestDraft (..),
     ManifestEntry (..),
@@ -139,6 +142,7 @@ data ManagementRoutes mode = ManagementRoutes
                  :> QueryParam' '[Optional, Lenient] "status" PublicationStatusFilter
                  :> QueryParam' '[Optional, Lenient] "relation" PublicationRelationFilter
                  :> QueryParam' '[Optional, Lenient] "q" Text
+                 :> QueryParam' '[Optional, Lenient] "collection" Text
                  :> Paged 'GET "Visible publications" PublicationSummary
              ),
     publication :: mode :- Capture "publication" Text :> NamedRoutes PublicationRoutes
@@ -176,6 +180,9 @@ data PublicationRoutes mode = PublicationRoutes
     archive :: mode :- "archive" :> Retriable (Reply 'POST "Publication archived" MutationResult),
     restore :: mode :- "restore" :> Retriable (Reply 'POST "Publication restored" MutationResult),
     erase :: mode :- Retriable (Reply 'DELETE "Publication erased" MutationResult),
+    placeInCollection :: mode :- "collection" :> Retriable (ReqBody '[JSON] CollectionMembership :> Reply 'PUT "Publication placed in a collection" MembershipResult),
+    leaveCollection :: mode :- "collection" :> Retriable (Reply 'DELETE "Publication removed from its collection" MembershipResult),
+    inheritedRoles :: mode :- "collection" :> "roles" :> Capture' '[Lenient] "role" RoleName :> Credentials (RelayPage 20 100 :> Paged 'GET "Holders of a role inherited from the collection" RoleAssignment),
     associate :: mode :- "association" :> Retriable (ReqBody '[JSON] AssociationRequest :> Reply 'PUT "Publication associated with a Mori project" AssociationResult),
     dissociate :: mode :- "association" :> Retriable (Reply 'DELETE "Publication dissociated from its Mori project" AssociationResult)
   }
@@ -305,9 +312,22 @@ instance ToJSON PassageVia where
 instance ToSchema PassageVia where
   declareNamedSchema = genericDeclareNamedSchema (fromAesonOptions resolutionOptions)
 
+data CollectionRef = CollectionRef {collection :: !Text, title :: !(Maybe Text)}
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data CollectionMembership = CollectionMembership {collection :: !Text}
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
+data MembershipResult = MembershipResult {publication :: !Text, collection :: !(Maybe Text), changed :: !Bool}
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (ToJSON, FromJSON, ToSchema)
+
 data PublicationDraft = PublicationDraft
   { title :: !Text,
-    description :: !(Maybe Text)
+    description :: !(Maybe Text),
+    collection :: !(Maybe Text)
   }
   deriving stock (Eq, Show, Generic)
   deriving anyclass (FromJSON, ToJSON, ToSchema)
@@ -506,7 +526,8 @@ data PublicationSummary = PublicationSummary
     updatedAt :: !UTCTime,
     current :: !(Maybe CurrentRevisionSummary),
     revisionCount :: !Int64,
-    association :: !(Maybe AssociationView)
+    association :: !(Maybe AssociationView),
+    collection :: !(Maybe CollectionRef)
   }
   deriving stock (Eq, Show, Generic)
   deriving anyclass (FromJSON, ToJSON, ToSchema)

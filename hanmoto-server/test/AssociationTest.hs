@@ -126,7 +126,7 @@ exerciseAssociations database root runStore = do
         call request = runClientM request environment >>= either (assertFailure . show) pure
         create token title = do
           identity <- KindID.genKindID @"pub"
-          _ <- call ((api identity).create token Nothing (Just ("create:" <> title)) (PublicationDraft title Nothing)) >>= success
+          _ <- call ((api identity).create token Nothing (Just ("create:" <> title)) (PublicationDraft title Nothing Nothing)) >>= success
           pure identity
         stage token identity key contents = do
           let digest = digestText (hashBytes (Lazy.fromStrict contents))

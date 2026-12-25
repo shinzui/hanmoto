@@ -71,7 +71,7 @@ exercise call = do
   let api = publicationClient . KindID.toText
       create title = do
         identity <- KindID.genKindID @"pub"
-        _ <- call ((api identity).create ownerToken Nothing (Just ("create:" <> title)) (PublicationDraft title Nothing)) >>= success
+        _ <- call ((api identity).create ownerToken Nothing (Just ("create:" <> title)) (PublicationDraft title Nothing Nothing)) >>= success
         pure identity
       publish identity key contents association = do
         let digest = digestText (hashBytes (Lazy.fromStrict contents))
@@ -152,9 +152,9 @@ exercise call = do
   call ((api report).history indexerToken Nothing noPageArgs Nothing) >>= \case
     PageForbidden _ -> pure ()
     _ -> assertFailure "Expected the indexer to be denied history"
-  catalog <- call (serviceClient.management.list indexerToken Nothing noPageArgs Nothing Nothing Nothing) >>= pageSuccess
+  catalog <- call (serviceClient.management.list indexerToken Nothing noPageArgs Nothing Nothing Nothing Nothing) >>= pageSuccess
   catalog.edges @?= []
-  call ((api report).retitle indexerToken Nothing (Just "indexer-retitle") (PublicationDraft "Taken" Nothing)) >>= assertProblem "permission_denied"
+  call ((api report).retitle indexerToken Nothing (Just "indexer-retitle") (PublicationDraft "Taken" Nothing Nothing)) >>= assertProblem "permission_denied"
   call ((api report).associate indexerToken Nothing (Just "indexer-move") (AssociationRequest "mori://fixture/kikan" "taken")) >>= assertProblem "permission_denied"
   call ((api report).dissociate indexerToken Nothing (Just "indexer-dissociate")) >>= assertProblem "permission_denied"
   call ((api report).createShare indexerToken Nothing (Just "indexer-share") (ShareDraft Internal Nothing True Nothing Nothing)) >>= assertProblem "permission_denied"

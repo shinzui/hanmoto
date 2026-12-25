@@ -68,7 +68,7 @@ main =
           mapM_ checkProblemSpec Problems.problemCatalog,
         testCase "encoded DTOs validate against the published schemas" $ do
           let time = read "2026-11-27 12:00:00 UTC" :: UTCTime
-              view = Publication.PublicationSummary "pub_test" "Example" Nothing "active" Nothing time time Nothing 0 Nothing
+              view = Publication.PublicationSummary "pub_test" "Example" Nothing "active" Nothing time time Nothing 0 Nothing Nothing
           validate "Problem" (Problems.problem Problems.badRequest "Example")
           let collection = C.CollectionSummary "col_test" "Board reviews" Nothing "owner" time time 1
           validate "CollectionSummary" collection
@@ -76,6 +76,19 @@ main =
           validate "CollectionDraft" (C.CollectionDraft "Board reviews" Nothing)
           validate "CollectionResult" (C.CollectionResult "col_test" True)
           validate "CollectionActivityEntry" (C.CollectionActivityEntry "1" (C.CollectionActivityKindWire minBound) time "owner" Nothing False (Just "Board reviews") Nothing Nothing Nothing)
+          let named = Publication.CollectionRef "col_test" (Just "Named")
+          validate "CollectionRef" named
+          validate "CollectionRef" (Publication.CollectionRef "col_test" Nothing)
+          validate "CollectionMembership" (Publication.CollectionMembership "col_test")
+          validate "MembershipResult" (Publication.MembershipResult "pub_test" Nothing True)
+          validate "MembershipResult" (Publication.MembershipResult "pub_test" (Just "col_test") True)
+          validate "PublicationDraft" (Publication.PublicationDraft "Test" Nothing (Just "col_test"))
+          -- Validate the two branches separately (see the anyOf limitation below).
+          let nested = Publication.PublicationSummary "pub_test" "Example" Nothing "active" Nothing time time Nothing 0 Nothing (Just named)
+              props = at "properties" (at "PublicationSummary" (at "schemas" (at "components" doc)))
+          at "anyOf" (at "collection" props) @?= toJSON [KM.singleton "$ref" (String "#/components/schemas/CollectionRef"), KM.singleton "type" (String "null")]
+          at "collection" (toJSON nested) @?= toJSON named
+          validate "CollectionRef" (at "collection" (toJSON nested))
           validate "PublicationSummary" view
           validate "PublicationDetail" (Publication.PublicationDetail view ["view"] True)
           validate "PublicationAnalytics" (Publication.PublicationAnalytics False)
@@ -159,7 +172,7 @@ nonProblemErrorOperations :: [Value]
 nonProblemErrorOperations = ["getLiveness", "getReadiness"]
 
 pageOperations :: [Value]
-pageOperations = ["listCollections", "listCollectionActivity", "listCollectionRoles", "listPublications", "listRevisions", "listPublicationRoles", "listPublicationShares", "listCreatorShares", "listPublicationLabels", "listPublicationActivity", "listAdministrativePublications", "listAdministrativeShares", "listAdministrators", "listAssociationChanges", "listPublicationEvents"]
+pageOperations = ["listInheritedPublicationRoles", "listCollections", "listCollectionActivity", "listCollectionRoles", "listPublications", "listRevisions", "listPublicationRoles", "listPublicationShares", "listCreatorShares", "listPublicationLabels", "listPublicationActivity", "listAdministrativePublications", "listAdministrativeShares", "listAdministrators", "listAssociationChanges", "listPublicationEvents"]
 
 checkErrorMedia :: (Key, Value) -> IO ()
 checkErrorMedia (path, operation) = do
@@ -253,6 +266,8 @@ servedPaths =
     "/v1/publications/{publication}/analytics",
     "/v1/publications/{publication}/archive",
     "/v1/publications/{publication}/association",
+    "/v1/publications/{publication}/collection",
+    "/v1/publications/{publication}/collection/roles/{role}",
     "/v1/publications/{publication}/current",
     "/v1/publications/{publication}/discussion-source",
     "/v1/publications/{publication}/discussion-source/resolve-passage",

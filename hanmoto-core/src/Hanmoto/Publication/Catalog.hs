@@ -22,7 +22,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Time (UTCTime)
 import Effectful (Eff, (:>))
-import Hanmoto.Publication.Identity (PublicationId, RevisionId, parseRevisionId, revisionIdText)
+import Hanmoto.Publication.Identity (CollectionId, PublicationId, RevisionId, parseRevisionId, revisionIdText)
 import Hanmoto.Publication.Revision (ProjectAssociation (..), RevisionRecord (..))
 import Hasql.Decoders qualified as Dec
 import Hasql.DynamicStatements.Snippet (Snippet)
@@ -45,14 +45,17 @@ data CatalogRow = CatalogRow
     updatedAt :: !UTCTime,
     current :: !(Maybe (RevisionId, Int64)),
     revisionCount :: !Int64,
-    association :: !(Maybe ProjectAssociation)
+    association :: !(Maybe ProjectAssociation),
+    collection :: !(Maybe CollectionId),
+    collectionTitle :: !(Maybe Text)
   }
 
 data CatalogFilter = CatalogFilter
   { visible :: !(Maybe [PublicationId]),
     status :: !(Maybe Text),
     owner :: !(Maybe Text),
-    titleQuery :: !(Maybe Text)
+    titleQuery :: !(Maybe Text),
+    collection :: !(Maybe CollectionId)
   }
 
 data RevisionRow = RevisionRow
@@ -101,6 +104,7 @@ listCatalog filters page =
         <> foldMap ((" AND c.status = " <>) . Snippet.param) filters.status
         <> foldMap ((" AND c.owner = " <>) . Snippet.param) filters.owner
         <> foldMap titleContains filters.titleQuery
+        <> foldMap ((" AND cm.collection_id = " <>) . Snippet.param . KindID.toText) filters.collection
     visibleIds publications =
       " AND c.publication_id = ANY ("
         <> Snippet.encoderAndParam (Enc.nonNullable (Enc.array (Enc.dimension foldl' (Enc.element (Enc.nonNullable Enc.text))))) (map KindID.toText publications)
@@ -121,10 +125,12 @@ catalogBase =
   """
   SELECT c.publication_id, c.title, m.details->>'description', c.status, c.owner,
     c.created_at, c.updated_at, c.current_revision, c.current_sequence, c.revision_count,
-    a.project, a.slug
+    a.project, a.slug, cm.collection_id, col.title
   FROM hanmoto.publication_catalog c
   LEFT JOIN hanmoto.publication_metadata m USING (publication_id)
   LEFT JOIN hanmoto.publication_associations a USING (publication_id)
+  LEFT JOIN hanmoto.collection_members cm USING (publication_id)
+  LEFT JOIN hanmoto.collections col ON col.collection_id=cm.collection_id
   """
 
 catalogSort :: SortSpec CatalogRow
@@ -143,6 +149,8 @@ catalogDecoder =
     <*> (liftA2 (,) <$> optional revisionId <*> optional Dec.int8)
     <*> column Dec.int8
     <*> (liftA2 ProjectAssociation <$> optional Dec.text <*> optional Dec.text)
+    <*> optional (Dec.refine (either (Left . Text.pack . show) Right . KindID.parseText @"col") Dec.text)
+    <*> optional Dec.text
 
 listRevisions :: (Store :> es) => PublicationId -> Bool -> PageRequest -> Either CursorError (Eff es (Connection RevisionRow))
 listRevisions publication includeWithdrawn page =

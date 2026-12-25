@@ -55,6 +55,13 @@ jobs in the background. This avoids revoking access to a live publication on
 a failed erase. Retain the [erasure boundary](013-project-erasable-publication-activity-with-source-facts.md)
 while cleanup runs. Never restore links from a stale snapshot.
 
+A membership change advances the update time on each affected collection.
+The publication keeps its event-derived update time. Use its collection
+activity to trace moves. Creation and movement use distinct activity keys
+because their request journals allow the same operation key. Read titles
+only after checking collection visibility, even for a direct publication
+viewer.
+
 ## Consequences
 
 Load the schema before the server and migrate storage before enabling writes.

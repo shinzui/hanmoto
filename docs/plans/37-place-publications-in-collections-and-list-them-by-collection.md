@@ -23,6 +23,11 @@ provenance:
       at: 2026-12-25T15:39:23Z
       mode: "update"
       note: "Recheck authority under stable membership, replay exact receipts and queue erasure cleanup atomically with the tombstone."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-25T16:09:05Z
+      mode: "implement"
+      note: "Record membership, title visibility, deletion races and recovery evidence."
 ---
 
 # Place publications in collections and list them by collection
@@ -44,13 +49,13 @@ To see it working, run `just management-test`. Its new cases walk the scenario o
 
 ## Progress
 
-- [ ] Milestone 1, membership: `setPublicationCollection` and `clearPublicationCollection` place, move and remove a publication with one journaled En write, creation honors `collection`, erasing a publication and deleting a collection leave no link behind, and an interrupted change is finished by the recovery loop. `just management-test` passes with the membership cases.
-- [ ] Milestone 2, seeing it: summaries name the collection and hide its title from callers who cannot view it, `?collection=` filters the listing, `listInheritedPublicationRoles` pages inherited holders, `docs/openapi.json` is regenerated, and `tests/api/collection-membership.hurl` validates.
+- [x] (2026-12-25) Milestone 1, membership: `setPublicationCollection` and `clearPublicationCollection` place, move and remove a publication with one journaled En write, creation honors `collection`, erasing a publication and deleting a collection leave no link behind, and an interrupted change is finished by the recovery loop. `just management-test` passes with the membership cases.
+- [x] (2026-12-25) Milestone 2, seeing it: summaries name the collection and hide its title from callers who cannot view it, `?collection=` filters the listing, `listInheritedPublicationRoles` pages inherited holders, `docs/openapi.json` is regenerated, and `tests/api/collection-membership.hurl` validates.
 
 
 ## Surprises & Discoveries
 
-(None yet.)
+The OpenAPI validator checks nested objects against the nullable wrapper. The test verifies the actual summary JSON, its nullable reference and both CollectionRef variants separately. As in EP-36 the management checks share one Tasty fixture.
 
 
 ## Decision Log
@@ -95,7 +100,7 @@ To see it working, run `just management-test`. Its new cases walk the scenario o
 
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+Both milestones landed together because they change the same generated client and route record. The management suite exercised self-removal replay, lost replies, two runs of the worker, delete conflicts, a queued post-erase unlink, and a reader blocked behind a move on both the first page and a continuation. The pagination and OpenAPI suites, just build, just openapi-check and just api-validate passed. The live provider journey remains in EP-39.
 
 
 ## Context and Orientation

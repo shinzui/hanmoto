@@ -79,7 +79,7 @@ exercise call count transact = do
   let api = publicationClient . KindID.toText
       create title = do
         identity <- KindID.genKindID @"pub"
-        _ <- call ((api identity).create ownerToken Nothing (Just ("create:" <> title)) (PublicationDraft title Nothing)) >>= success
+        _ <- call ((api identity).create ownerToken Nothing (Just ("create:" <> title)) (PublicationDraft title Nothing Nothing)) >>= success
         pure identity
       publish identity key contents = do
         let digest = digestText (hashBytes (Lazy.fromStrict contents))

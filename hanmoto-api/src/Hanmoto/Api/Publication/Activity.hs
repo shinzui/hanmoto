@@ -74,7 +74,9 @@ data ActivityEntry = ActivityEntry
     roleChanges :: !(Maybe [RoleChangeView]),
     project :: !(Maybe Text),
     slug :: !(Maybe Text),
-    analyticsEnabled :: !(Maybe Bool)
+    analyticsEnabled :: !(Maybe Bool),
+    collection :: !(Maybe Text),
+    previousCollection :: !(Maybe Text)
   }
   deriving stock (Eq, Show, Generic)
 

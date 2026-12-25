@@ -11,6 +11,7 @@ module Hanmoto.Server.Management
     actor,
     roleAssignment,
     managementServer,
+    recoverMembershipIntents,
     creatorShares,
     shareListingTime,
     authorizedRevision,
@@ -28,15 +29,17 @@ module Hanmoto.Server.Management
   )
 where
 
-import Control.Monad (forM, unless, when)
+import Control.Monad (forM, forM_, unless, void, when)
 import Control.Monad.Except (ExceptT (..), runExceptT, throwError, withExceptT)
 import Control.Monad.IO.Class (liftIO)
 import Crypto.Random (getRandomBytes)
 import Data.Aeson (ToJSON, encode, object, withObject, (.:?))
+import Data.Aeson qualified as Json
 import Data.Aeson.Types (parseEither)
 import Data.ByteString qualified as Bytes
 import Data.ByteString.Base64.URL qualified as Base64
 import Data.ByteString.Lazy qualified as Lazy
+import Data.Foldable (toList)
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.Int (Int64)
 import Data.KindID qualified as KindID
@@ -54,6 +57,7 @@ import Hanmoto.Api.Page (PageOutcome (..), cursorRejected, fromOutcome, invalidF
 import Hanmoto.Api.Publication
 import Hanmoto.Api.Result (Outcome (..), Problem (actualCurrent), ProblemSpec)
 import Hanmoto.Api.Result qualified as Problems
+import Hanmoto.Collection.Store qualified as Collections
 import Hanmoto.Publication.Activity qualified as Activity
 import Hanmoto.Publication.Analytics (PolicyReaderToken)
 import Hanmoto.Publication.Catalog qualified as Catalog
@@ -68,6 +72,7 @@ import Hanmoto.Publication.Storage.TextMap qualified as TextMap
 import Hanmoto.Publication.Store qualified as Store
 import Hanmoto.Publication.Thumbnail (maxThumbnailBytes, validLegacyThumbnail, validThumbnail)
 import Hanmoto.Server.Authority qualified as Auth
+import Hanmoto.Server.CollectionJournal qualified as CJ
 import Hanmoto.Server.Mori (MoriProjects (..), ProjectResolution (..))
 import Hanmoto.Server.PolicyLinks qualified as PolicyLinks
 import Hanmoto.Server.RoleJournal qualified as Roles
@@ -82,6 +87,7 @@ import Servant.API (SourceIO)
 import Servant.Server (Handler)
 import Servant.Server.Generic (AsServerT)
 import Servant.Types.SourceT (SourceT (..), StepT (..))
+import System.IO (hPutStrLn, stderr)
 
 type DatabaseEffects = '[Store, Error StoreError, KirokuStoreResource, IOE]
 
@@ -148,8 +154,8 @@ type Operation a = ExceptT Failure IO a
 managementServer :: Maybe Management -> ManagementRoutes (AsServerT Handler)
 managementServer settings =
   ManagementRoutes
-    { list = \bearer proof page status relation query ->
-        routePage settings bearer proof $ \environment caller -> listPublications environment caller page status relation query,
+    { list = \bearer proof page status relation query collection ->
+        routePage settings bearer proof $ \environment caller -> listPublications environment caller page status relation query collection,
       publication = \publication -> publicationServer settings publication
     }
 
@@ -183,7 +189,8 @@ publicationServer settings raw =
             administrative <- inheritedAuthority environment caller publication [Auth.Manage]
             PublicationAnalytics
               <$> (db environment (Store.setAnalytics administrative publication (actor caller) key request.analyticsEnabled) >>= liftEither domainFailure),
-      retitle = write Auth.Manage Auth.ExistingPublication $ \environment caller publication key draft ->
+      retitle = write Auth.Manage Auth.ExistingPublication $ \environment caller publication key draft -> do
+        when (isJust draft.collection) (throwError (Failed Problems.badRequest "Use the collection route to change membership"))
         mutate environment caller publication key (Domain.RetitlePublication (metadata draft)),
       prepare = write Auth.Publish Auth.ExistingPublication prepare,
       upload = \uploadId digest ->
@@ -296,16 +303,52 @@ publicationServer settings raw =
       transfer = write Auth.Erase Auth.ExistingPublication transferOwner,
       archive = lifecycle Auth.Manage Domain.ArchivePublication,
       restore = lifecycle Auth.Manage Domain.RestorePublication,
+      placeInCollection = \bearer proof rawKey request -> route settings bearer proof $ \env caller -> do
+        p <- parsePublication raw
+        key <- parseOperationKey rawKey
+        target <- parseCollection request.collection
+        changeMembership env caller p key (Just target),
+      leaveCollection = \bearer proof rawKey -> route settings bearer proof $ \env caller -> do
+        p <- parsePublication raw
+        key <- parseOperationKey rawKey
+        changeMembership env caller p key Nothing,
+      inheritedRoles = \role bearer proof page -> routePage settings bearer proof $ \env caller -> do
+        p <- parsePublication raw
+        let check = authorize env True caller Auth.Manage (Auth.ExistingPublication p)
+        check
+        source <- currentMembership env p
+        withMembershipFences env p [source] $ do
+          check
+          stable <- currentMembership env p
+          pending <- db env (Roles.pendingRoleIntent p)
+          deleting <- anyMDeleting env [source]
+          when (source /= stable || isJust (pending >>= Roles.membershipChange) || deleting) membershipBusy
+          (state, _) <- publicationState env p
+          unless (state.status == Domain.Active) (throwError Hidden)
+          requested <- either (const (throwError Hidden)) pure role
+          c <- maybe collectionMissing pure source
+          let relation = case requested of
+                OwnerRole -> Auth.Owner
+                ManagerRole -> Auth.Manager
+                EditorRole -> Auth.Editor
+                CommenterRole -> Auth.Commenter
+                ViewerRole -> Auth.Viewer
+          fmap (fmap (fmap (roleAssignment requested))) $ provider (env.authority.readCollectionRoles c relation page),
       erase = \bearer proof rawKey ->
         write
           Auth.Erase
           Auth.ExistingPublication
           ( \environment caller publication key () ->
-              withRoleFence environment publication $ do
+              withStableMembership environment publication Nothing $ \source -> do
+                pending <- db environment (Roles.pendingRoleIntent publication)
+                when (isJust (pending >>= Roles.membershipChange)) membershipBusy
+                guardDeletion environment [source]
                 authorize environment True caller Auth.Erase (Auth.ExistingPublication publication)
                 administrative <- inheritedAuthority environment caller publication [Auth.Erase]
                 outcome <- db environment (Storage.erasePublicationAudited administrative environment.publisher publication (actor caller) key)
-                mutationOutcome publication outcome
+                result <- mutationOutcome publication outcome
+                unlinkErased environment publication
+                pure result
           )
           bearer
           proof
@@ -729,31 +772,53 @@ publicationState environment publication = do
     _ -> throwError Hidden
 
 createPublication :: Management -> Auth.VerifiedCaller -> PublicationId -> Domain.OperationKey -> PublicationDraft -> Operation MutationResult
-createPublication environment caller publication key draft = withRoleFence environment publication $ do
-  authorize environment True caller Auth.Create (Auth.NewPublication publication)
-  let principal = Auth.callerPrincipal caller
-      details = metadata draft
-  when (Text.null (Text.strip details.title)) (throwError (Failed Problems.title "A publication title is required"))
-  (owner, relations) <- case principal.kind of
-    Auth.Person -> pure (principal.subject, [Auth.PutRelation principal.subject Auth.Owner])
-    Auth.Agent (Auth.OwnedBy owner) -> pure (owner, [Auth.PutRelation owner Auth.Owner, Auth.PutRelation principal.subject Auth.Editor])
-    Auth.Agent Auth.Unowned -> throwError MissingOwner
-    Auth.Agent Auth.OwnerUnavailable -> throwError (dependencyDown Problems.authorizationUnavailable "authorization")
-  let ownerKey = subjectText owner
-      mutation = Domain.CreatePublication ownerKey details
-  previous <- db environment (Store.lookupPublicationReceipt publication (actor caller) key mutation)
-  case previous of
-    Just result -> resultValue publication False <$> liftEither domainFailure result
-    Nothing -> do
-      state <- db environment (Store.readPublication publication)
-      unless (isNothing state) (throwError (Failed Problems.publicationExists "This publication identity is already reserved"))
-      reserved <- db environment (Store.claimPublicationProvisioning publication (actor caller) key ownerKey details)
-      unless reserved (throwError (Failed Problems.publicationExists "This publication identity is already reserved"))
-      provider (environment.authority.changeRelations publication (digestIntent publication (actor caller) key ("create" :: Text, ownerKey, details)) (relations <> [Auth.LinkPolicy]))
-      result <-
-        db environment (Store.submitPublicationWith publication (actor caller) key mutation (const (PolicyLinks.markLinked publication)))
-          >>= liftEither domainFailure
-      pure (resultValue publication False result)
+createPublication environment caller publication key draft = do
+  target <- traverse parseCollection draft.collection
+  withMembershipFences environment publication [target] $ do
+    authorize environment True caller Auth.Create (Auth.NewPublication publication)
+    let principal = Auth.callerPrincipal caller
+        details = metadata draft
+    when (Text.null (Text.strip details.title)) (throwError (Failed Problems.title "A publication title is required"))
+    (owner, relations) <- case principal.kind of
+      Auth.Person -> pure (principal.subject, [Auth.PutRelation principal.subject Auth.Owner])
+      Auth.Agent (Auth.OwnedBy owner) -> pure (owner, [Auth.PutRelation owner Auth.Owner, Auth.PutRelation principal.subject Auth.Editor])
+      Auth.Agent Auth.Unowned -> throwError MissingOwner
+      Auth.Agent Auth.OwnerUnavailable -> throwError (dependencyDown Problems.authorizationUnavailable "authorization")
+    let ownerKey = subjectText owner
+        mutation = Domain.CreatePublication ownerKey details
+    previous <- db environment (Store.lookupPublicationReceipt publication (actor caller) key mutation)
+    case previous of
+      Just result -> do
+        accepted <- liftEither domainFailure result
+        matches <- db environment (Store.matchesPublicationProvisioning publication (actor caller) key ownerKey details target)
+        case matches of
+          Just True -> pure (resultValue publication False accepted)
+          Just False -> throwError (Failed Problems.operationKeyConflict "The original creation named another collection")
+          Nothing -> membershipBusy
+      Nothing -> do
+        state <- db environment (Store.readPublication publication)
+        unless (isNothing state) (throwError (Failed Problems.publicationExists "This publication identity is already reserved"))
+        existing <- db environment (Store.matchesPublicationProvisioning publication (actor caller) key ownerKey details target)
+        when (existing == Just False) (throwError (Failed Problems.publicationExists "This publication identity is already reserved"))
+        guardDeletion environment [target]
+        administrative <- maybe (pure False) (requireContribution environment caller) target
+        reserved <- db environment (Store.claimPublicationProvisioning publication (actor caller) key ownerKey details target)
+        unless reserved (throwError (Failed Problems.publicationExists "This publication identity is already reserved"))
+        let author = actor caller
+            original = ("create" :: Text, ownerKey, details)
+            digest = digestIntent publication author key
+            fingerprint = case target of
+              Nothing -> digestIntent publication author key original
+              Just c -> digest (original, c)
+            changes = relations <> [Auth.LinkPolicy] <> maybe [] (pure . Auth.JoinCollection) target
+            intent = Roles.RoleIntent author.principal author.agentSession (Domain.operationKeyText key) fingerprint changes Nothing (Just administrative)
+        provider (environment.authority.changeRelations publication fingerprint changes)
+        now <- liftIO getCurrentTime
+        let onCommit _ = do
+              PolicyLinks.markLinked publication
+              forM_ target (Roles.recordCreatedMembership publication intent now)
+        result <- db environment (Store.submitPublicationWith publication author key mutation onCommit) >>= liftEither domainFailure
+        pure (resultValue publication False result)
 
 configureRole :: Management -> Auth.VerifiedCaller -> PublicationId -> Domain.OperationKey -> RoleRequest -> Operation MutationResult
 configureRole environment caller publication key request =
@@ -782,26 +847,33 @@ transferOwner environment caller publication key request =
           _ -> pure ([Auth.PutRelation new Auth.Owner, Auth.RemoveRelation old Auth.Owner], Just (subjectText new))
 
 changeRole :: (ToJSON a) => Management -> Auth.VerifiedCaller -> PublicationId -> Domain.OperationKey -> Auth.Permission -> a -> (Domain.PublicationState -> Operation ([Auth.RelationChange], Maybe Text)) -> Operation MutationResult
-changeRole environment caller publication key permission request plan = withRoleFence environment publication $ do
-  authorize environment True caller permission target
-  pending <- db environment (Roles.pendingRoleIntent publication)
-  case pending of
-    Nothing -> pure ()
-    Just intent -> applyRole environment publication intent >> pure ()
-  authorize environment True caller permission target
-  previous <- db environment (Roles.readRoleIntent publication author.principal operation)
-  case previous of
-    Just (intent, Just result)
-      | intent.fingerprint == fingerprint -> pure result
-      | otherwise -> throwError (Failed Problems.operationKeyConflict "The operation key already names a different role change")
-    Just (_, Nothing) -> throwError (dependencyDown Problems.databaseUnavailable "database")
-    Nothing -> do
-      (state, _) <- publicationState environment publication
-      (changes, owner) <- plan state
-      administrative <- inheritedAuthority environment caller publication [permission]
-      let intent = Roles.RoleIntent author.principal author.agentSession operation fingerprint changes owner (Just administrative)
-      db environment (Roles.reserveRoleIntent publication intent)
-      applyRole environment publication intent
+changeRole environment caller publication key permission request plan =
+  settleMembership environment publication
+    >> withRoleFence
+      environment
+      publication
+      ( do
+          authorize environment True caller permission target
+          pending <- db environment (Roles.pendingRoleIntent publication)
+          case pending of
+            Nothing -> pure ()
+            Just intent | isJust (Roles.membershipChange intent) -> membershipBusy
+            Just intent -> applyRole environment publication intent >> pure ()
+          authorize environment True caller permission target
+          previous <- db environment (Roles.readRoleIntent publication author.principal operation)
+          case previous of
+            Just (intent, Just result)
+              | intent.fingerprint == fingerprint -> decodeReceipt result
+              | otherwise -> throwError (Failed Problems.operationKeyConflict "The operation key already names a different role change")
+            Just (_, Nothing) -> throwError (dependencyDown Problems.databaseUnavailable "database")
+            Nothing -> do
+              (state, _) <- publicationState environment publication
+              (changes, owner) <- plan state
+              administrative <- inheritedAuthority environment caller publication [permission]
+              let intent = Roles.RoleIntent author.principal author.agentSession operation fingerprint changes owner (Just administrative)
+              db environment (Roles.reserveRoleIntent publication intent)
+              applyRole environment publication intent
+      )
   where
     target = Auth.ExistingPublication publication
     author = actor caller
@@ -821,14 +893,14 @@ applyRole environment publication intent = do
         db
           environment
           ( Store.submitPublicationAudited (fromMaybe False intent.administrative) publication author key (Domain.TransferPublicationOwner owner) $ \result ->
-              Roles.finishRoleIntent publication intent completedAt (resultValue publication False result)
+              void $ Roles.finishRoleIntent publication intent completedAt (resultValue publication False result)
           )
           >>= liftEither domainFailure
       pure (resultValue publication False accepted)
     Nothing -> do
       (state, _) <- publicationState environment publication
       let result = MutationResult (KindID.toText publication) Nothing (revisionIdText <$> state.current) (not (null intent.relations)) False
-      db environment (runTransaction (Roles.finishRoleIntent publication intent completedAt result))
+      db environment (runTransaction (void $ Roles.finishRoleIntent publication intent completedAt result))
       pure result
 
 withRoleFence :: Management -> PublicationId -> Operation a -> Operation a
@@ -880,6 +952,8 @@ activityEntry row =
         <*> details .:? "project"
         <*> details .:? "slug"
         <*> details .:? "analyticsEnabled"
+        <*> details .:? "collection"
+        <*> details .:? "previous"
     roleChange = \case
       Auth.PutRelation subject relation -> Just (RoleChangeView (subjectText subject) (roleText relation) True)
       Auth.RemoveRelation subject relation -> Just (RoleChangeView (subjectText subject) (roleText relation) False)
@@ -908,11 +982,12 @@ listPublications ::
   Maybe (Either Text PublicationStatusFilter) ->
   Maybe (Either Text PublicationRelationFilter) ->
   Maybe (Either Text Text) ->
+  Maybe (Either Text Text) ->
   Operation (Either RelayPageError (Connection PublicationSummary))
-listPublications environment caller page rawStatus rawRelation rawQuery =
+listPublications environment caller page rawStatus rawRelation rawQuery rawCollection =
   case filters of
     Left rejected -> pure (Left rejected)
-    Right (status, relation, query) -> do
+    Right (status, relation, query, collection) -> do
       let permission = case relation of
             AnyRelation -> Auth.View
             Owned -> Auth.Own
@@ -924,14 +999,21 @@ listPublications environment caller page rawStatus rawRelation rawQuery =
         StatusArchived | permission == Auth.Manage -> pure allowed
         StatusArchived -> Set.intersection allowed <$> visible Auth.Manage
       let statusName = case status of StatusActive -> "active"; StatusArchived -> "archived"
-          selection = Catalog.CatalogFilter (Just (Set.toList identifiers)) (Just statusName) Nothing query
-      readPage environment page (publicationSummary environment) (Catalog.listCatalog selection page)
+          selection = Catalog.CatalogFilter (Just (Set.toList identifiers)) (Just statusName) Nothing query collection
+      rows <- readPage environment page id (Catalog.listCatalog selection page)
+      traverse
+        ( \connection -> do
+            visibleCollections <- visibleTitles environment caller (toList connection)
+            pure (fmap (publicationSummary environment visibleCollections) connection)
+        )
+        rows
   where
     filters =
-      (,,)
+      (,,,)
         <$> (fromMaybe StatusActive <$> parseFilter "status" rawStatus)
         <*> (fromMaybe AnyRelation <$> parseFilter "relation" rawRelation)
         <*> (parseFilter "q" rawQuery >>= traverse validateQuery)
+        <*> (parseFilter "collection" rawCollection >>= traverse (either (const (Left (invalidFilter "collection" "Invalid collection identifier"))) Right . KindID.parseText @"col"))
     validateQuery query
       | Text.any (== '\NUL') query = Left (invalidFilter "q" "The title query contains a null character")
       | otherwise = Right query
@@ -945,8 +1027,17 @@ readPage environment page convert = \case
   Left rejected -> pure (Left (cursorRejected page rejected))
   Right query -> Right . fmap convert <$> db environment query
 
-publicationSummary :: Management -> Catalog.CatalogRow -> PublicationSummary
-publicationSummary environment row =
+visibleTitles :: Management -> Auth.VerifiedCaller -> [Catalog.CatalogRow] -> Operation (Set.Set CollectionId)
+visibleTitles env caller rows = do
+  let ids = Set.toList (Set.fromList (mapMaybe (.collection) rows))
+  if null ids
+    then pure Set.empty
+    else do
+      allowed <- provider (env.authority.checkMany (Auth.callerPrincipal caller) [(Auth.View, Auth.ExistingCollection c) | c <- ids])
+      pure (Set.fromList [c | (c, True) <- zip ids allowed])
+
+publicationSummary :: Management -> Set.Set CollectionId -> Catalog.CatalogRow -> PublicationSummary
+publicationSummary environment visible row =
   PublicationSummary
     { publication = row.publication,
       title = fromMaybe "" row.title,
@@ -957,11 +1048,12 @@ publicationSummary environment row =
       updatedAt = row.updatedAt,
       current = fmap summary row.current,
       revisionCount = row.revisionCount,
-      association = associationView <$> row.association
+      association = associationView <$> row.association,
+      collection = (\c -> CollectionRef (KindID.toText c) (if Set.member c visible then row.collectionTitle else Nothing)) <$> row.collection
     }
   where
-    summary (revision, sequenceNumber) =
-      CurrentRevisionSummary (revisionIdText revision) sequenceNumber (viewerUrlFor environment row.publication revision)
+    summary (revision, number) =
+      CurrentRevisionSummary (revisionIdText revision) number (viewerUrlFor environment row.publication revision)
 
 publicationDetail :: Management -> Auth.VerifiedCaller -> PublicationId -> Operation PublicationDetail
 publicationDetail environment caller publication = do
@@ -970,7 +1062,8 @@ publicationDetail environment caller publication = do
   when (row.status == "archived") (authorize environment False caller Auth.Manage target)
   decisions <- provider (environment.authority.checkMany (Auth.callerPrincipal caller) [(permission, target) | (permission, _) <- capabilities])
   policy <- db environment (Store.readAnalytics publication) >>= maybe (throwError Hidden) pure
-  pure (PublicationDetail (publicationSummary environment row) [name | ((_, name), True) <- zip capabilities decisions] policy.enabled)
+  titles <- visibleTitles environment caller [row]
+  pure (PublicationDetail (publicationSummary environment titles row) [name | ((_, name), True) <- zip capabilities decisions] policy.enabled)
   where
     target = Auth.ExistingPublication publication
     capabilities =
@@ -1319,3 +1412,156 @@ dependencyDown spec dependency = Failed spec ("Could not reach " <> dependency)
 
 showText :: (Show a) => a -> Text
 showText = Text.pack . show
+
+parseCollection :: Text -> Operation CollectionId
+parseCollection = either (const (throwError (Failed Problems.collectionId "Invalid collection identifier"))) pure . KindID.parseText @"col"
+
+collectionMissing :: Operation a
+collectionMissing = throwError (Failed Problems.collectionUnavailable "Collection unavailable")
+
+membershipBusy :: Operation a
+membershipBusy = throwError (dependencyDown Problems.databaseUnavailable "database")
+
+decodeReceipt :: (Json.FromJSON a) => Json.Value -> Operation a
+decodeReceipt value = case Json.fromJSON value of
+  Json.Success result -> pure result
+  Json.Error _ -> membershipBusy
+
+currentMembership :: Management -> PublicationId -> Operation (Maybe CollectionId)
+currentMembership env p = db env (runTransaction (Collections.readMembership p))
+
+-- Take every collection fence in identifier order, before the publication fence.
+withMembershipFences :: Management -> PublicationId -> [Maybe CollectionId] -> Operation a -> Operation a
+withMembershipFences env p ids action = foldr lock (withRoleFence env p action) (Set.toAscList (Set.fromList (mapMaybe id ids)))
+  where
+    lock c operation = ExceptT $ do
+      locked <- CJ.withCollectionFence env.publisher.database CJ.SharedFence c (runExceptT operation)
+      pure (either (const (Left (dependencyDown Problems.databaseUnavailable "database"))) id locked)
+
+anyMDeleting :: Management -> [Maybe CollectionId] -> Operation Bool
+anyMDeleting env ids =
+  or
+    <$> forM
+      (mapMaybe id ids)
+      ( \c -> do
+          pending <- db env (CJ.pendingCollectionIntent c)
+          pure (((.action) <$> pending) == Just CJ.DeleteCollection)
+      )
+
+guardDeletion :: Management -> [Maybe CollectionId] -> Operation ()
+guardDeletion env ids = do
+  deleting <- anyMDeleting env ids
+  when deleting collectionConflict
+
+collectionConflict :: Operation a
+collectionConflict = throwError (Failed Problems.collectionConflict "Collection membership is changing")
+
+withStableMembership :: Management -> PublicationId -> Maybe CollectionId -> (Maybe CollectionId -> Operation a) -> Operation a
+withStableMembership env p target action = do
+  settleMembership env p
+  observed <- currentMembership env p
+  withMembershipFences env p [observed, target] $ do
+    stable <- currentMembership env p
+    unless (stable == observed) collectionConflict
+    action stable
+
+requireContribution :: Management -> Auth.VerifiedCaller -> CollectionId -> Operation Bool
+requireContribution env caller c = do
+  let resource = Auth.ExistingCollection c
+  withExceptT (\case PermissionDenied -> Failed Problems.collectionUnavailable "Collection unavailable"; other -> other) (authorize env True caller Auth.View resource)
+  authorize env True caller Auth.Contribute resource
+  active <- db env (Collections.readCollection c)
+  when (isNothing active) collectionMissing
+  not <$> provider (env.authority.holdsDirectlyOn (Auth.callerPrincipal caller) Auth.Contribute resource)
+
+changeMembership :: Management -> Auth.VerifiedCaller -> PublicationId -> Domain.OperationKey -> Maybe CollectionId -> Operation MembershipResult
+changeMembership env caller p key target = do
+  provider (Auth.verifyCallerProof env.authority caller)
+  previous <- receipt
+  case previous of
+    Just (intent, result) | intent.fingerprint == fingerprint -> case result of
+      Just value -> decodeReceipt value
+      Nothing -> settleMembership env p >> replayOr membershipBusy
+    _ -> do
+      check
+      withStableMembership env p target $ \source -> replayOr $ do
+        check
+        pending <- db env (Roles.pendingRoleIntent p)
+        forM_ pending $ \intent -> do
+          when (isJust (Roles.membershipChange intent)) membershipBusy
+          void (applyRole env p intent)
+        check
+        replayOr $ do
+          void (publicationState env p)
+          guardDeletion env [source, target]
+          indirect <- maybe (pure False) (requireContribution env caller) target
+          inherited <- inheritedAuthority env caller p [Auth.Manage]
+          let changes = map Auth.LeaveCollection (toList source) <> map Auth.JoinCollection (toList target)
+              intent = Roles.RoleIntent author.principal author.agentSession operation fingerprint (if source == target then [] else changes) Nothing (Just (indirect || inherited))
+          if source == target
+            then do
+              let result = MembershipResult (KindID.toText p) (KindID.toText <$> target) False
+              db env (runTransaction (Roles.recordSettledIntent p intent result))
+              pure result
+            else do
+              db env (Roles.reserveRoleIntent p intent)
+              applyMembership env p intent
+  where
+    check = authorize env True caller Auth.Manage (Auth.ExistingPublication p)
+    author = actor caller
+    operation = Domain.operationKeyText key
+    fingerprint = digestIntent p author key ("collection" :: Text, KindID.toText <$> target)
+    receipt = db env (Roles.readRoleIntent p author.principal operation)
+    replayOr next =
+      receipt >>= \case
+        Just (intent, result)
+          | intent.fingerprint == fingerprint -> maybe membershipBusy decodeReceipt result
+          | otherwise -> check >> throwError (Failed Problems.operationKeyConflict "The operation key already names a different change")
+        Nothing -> next
+
+applyMembership :: Management -> PublicationId -> Roles.RoleIntent -> Operation MembershipResult
+applyMembership env p intent = do
+  (_, joined) <- maybe membershipBusy pure (Roles.membershipChange intent)
+  provider (env.authority.changeRelations p intent.fingerprint intent.relations)
+  now <- liftIO getCurrentTime
+  let result = MembershipResult (KindID.toText p) (KindID.toText <$> joined) True
+  db env (runTransaction (Roles.finishMembershipIntent p intent now result))
+  pure result
+
+settleMembership :: Management -> PublicationId -> Operation ()
+settleMembership env p = do
+  pending <- db env (Roles.pendingRoleIntent p)
+  forM_ pending $ \intent -> forM_ (Roles.membershipChange intent) $ \(source, target) -> do
+    let ids = [source, target]
+    withMembershipFences env p ids $ do
+      locked <- db env (Roles.pendingRoleIntent p)
+      when (locked == Just intent) $ do
+        stable <- currentMembership env p
+        active <- traverse (\c -> db env (Collections.readCollection c)) (mapMaybe id ids)
+        deleting <- anyMDeleting env ids
+        when (stable /= source || any isNothing active || deleting) $ do
+          liftIO (hPutStrLn stderr ("Inconsistent membership intent for " <> show p))
+          membershipBusy
+        void (applyMembership env p intent)
+
+-- Caller already holds the role fence. The collection may itself be gone.
+unlinkErased :: Management -> PublicationId -> Operation ()
+unlinkErased env p = do
+  job <- db env (runTransaction (Roles.readLinkCleanup p))
+  forM_ job $ \c -> do
+    let key = "erase:" <> KindID.toText p <> ":" <> KindID.toText c
+    provider (env.authority.changeRelations p key [Auth.LeaveCollection c])
+    db env (runTransaction (Roles.finishLinkCleanup p c))
+
+recoverMembershipIntents :: Management -> IO ()
+recoverMembershipIntents env = do
+  recover "membership" (db env Roles.pendingIntentPublications) (settleMembership env)
+  recover "unlink" (db env Roles.pendingCleanups) (\p -> withRoleFence env p (unlinkErased env p))
+  where
+    recover label scan retry =
+      runExceptT scan >>= \case
+        Left _ -> hPutStrLn stderr ("Failed to scan " <> label <> " jobs")
+        Right publications -> forM_ publications $ \p ->
+          runExceptT (retry p) >>= \case
+            Left _ -> hPutStrLn stderr ("Failed to recover " <> label <> " for " <> show p)
+            Right () -> pure ()

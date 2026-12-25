@@ -146,7 +146,7 @@ main =
               token = Just "Bearer fixture"
               collectionList request = must (runClientM (serviceClient.collections.list token Nothing (clientPage request) Nothing Nothing) client) >>= pageSuccess
               collectionActivity request = must (runClientM ((collectionClient (KindID.toText firstCollection)).activity token Nothing (clientPage request)) client) >>= pageSuccess
-              list page query = must (runClientM (serviceClient.management.list token Nothing page Nothing Nothing query) client) >>= pageSuccess
+              list page query = must (runClientM (serviceClient.management.list token Nothing page Nothing Nothing query Nothing) client) >>= pageSuccess
               historyClient include request =
                 must (runClientM ((publicationClient (KindID.toText history)).history token Nothing (clientPage request) include) client)
                   >>= pageSuccess

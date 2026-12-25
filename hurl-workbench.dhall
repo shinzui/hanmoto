@@ -60,6 +60,7 @@ in Schema.Workspace::{
       , Schema.Fragment::{ name = "administration", path = "tests/api/administration.hurl" }
       , Schema.Fragment::{ name = "activity", path = "tests/api/activity.hurl" }
       , Schema.Fragment::{ name = "collections", path = "tests/api/collections.hurl" }
+      , Schema.Fragment::{ name = "collection-membership", path = "tests/api/collection-membership.hurl" }
       , Schema.Fragment::{ name = "publications", path = "tests/api/publications.hurl" }
       ]
   , workflows =
@@ -73,6 +74,7 @@ in Schema.Workspace::{
       , Schema.Workflow::{ name = "administration", fragments = [ "administration" ], parameters = [ "base_url", "admin_token", "publication" ] }
       , Schema.Workflow::{ name = "activity", fragments = [ "activity" ], parameters = [ "base_url", "manager_token", "publication" ] }
       , Schema.Workflow::{ name = "collections", fragments = [ "collections" ], parameters = [ "base_url", "person_token", "collection_id" ] }
+      , Schema.Workflow::{ name = "collection-membership", fragments = [ "collection-membership" ], parameters = [ "base_url", "person_token", "publication_id", "collection_id" ] }
       , Schema.Workflow::{ name = "publications", fragments = [ "publications" ], parameters = [ "base_url", "person_token", "publication_id" ] }
       ]
   , recipes =
@@ -86,6 +88,7 @@ in Schema.Workspace::{
       , Schema.Recipe::{ name = "administration", workflow = "administration", safety = Schema.Safety.Mutating }
       , Schema.Recipe::{ name = "activity", workflow = "activity", safety = Schema.Safety.ReadOnly }
       , Schema.Recipe::{ name = "collections", workflow = "collections", safety = Schema.Safety.Mutating }
+      , Schema.Recipe::{ name = "collection-membership", workflow = "collection-membership", safety = Schema.Safety.Mutating }
       , Schema.Recipe::{ name = "publications", workflow = "publications", safety = Schema.Safety.Mutating }
       ]
   , suites =

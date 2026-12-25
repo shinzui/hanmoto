@@ -38,7 +38,7 @@ import Hanmoto.Publication.Thumbnail (RendererToken, rendererToken)
 import Hanmoto.Server.Authority (Authority (linkPolicies), AuthorityFailure (..))
 import Hanmoto.Server.BrowserSession (BrowserConfig (..), BrowserKey, BrowserSession, browserKey, newBrowserSession, pruneBrowserSessions)
 import Hanmoto.Server.En (bindStandaloneEn, reconcileMeiboTeams)
-import Hanmoto.Server.Management (DatabaseEffects, Management (..), ShareConfig (..), ViewGrantConfig (..), storedAssociation)
+import Hanmoto.Server.Management (DatabaseEffects, Management (..), ShareConfig (..), ViewGrantConfig (..), recoverMembershipIntents, storedAssociation)
 import Hanmoto.Server.Meibo (AgentScope (..), MeiboConfig (..), newMeiboOwners)
 import Hanmoto.Server.Mori (bindMori, unavailableMori)
 import Hanmoto.Server.PolicyLinks qualified as PolicyLinks
@@ -389,6 +389,7 @@ withStandalone connection config action = do
           now <- getCurrentTime
           _ <- runDatabase (runTransaction (Integration.pruneFactsTx (addUTCTime (negate (fromIntegral days * 86_400)) now)))
           threadDelay 3_600_000_000
+    let recoverMemberships = forever $ recoverMembershipIntents management >> threadDelay 30_000_000
     let recoverCollections = forever $ recoverCollectionDeletes management >> threadDelay 30_000_000
     let recoverAnalytics = forM_ config.analyticsReader $ \_ -> forever $ do
           _ <- runDatabase recoverAnalyticsConfirmations
@@ -396,7 +397,7 @@ withStandalone connection config action = do
     let captureThumbnails = forM_ (liftA2 (,) renderer config.rendererToken) $ \(endpoint, token) ->
           runThumbnailWorker (ThumbnailWorker publisher runDatabase manager endpoint token)
         mirrorTeams = forM_ meibo (reconcileMeiboTeams manager en)
-    withAsync recoverCollections $ \_ -> withAsync reconcile $ \_ ->
+    withAsync recoverMemberships $ \_ -> withAsync recoverCollections $ \_ -> withAsync reconcile $ \_ ->
       withAsync mirrorTeams $ \_ ->
         withAsync pruneFacts $ \_ ->
           withAsync recoverAnalytics $ \_ ->

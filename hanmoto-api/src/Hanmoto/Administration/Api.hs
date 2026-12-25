@@ -16,7 +16,7 @@ import Data.Text (Text)
 import Data.Time (UTCTime)
 import GHC.Generics (Generic)
 import Hanmoto.Api.Page (Paged)
-import Hanmoto.Api.Publication (Credentials, CurrentRevisionSummary)
+import Hanmoto.Api.Publication (CollectionRef, Credentials, CurrentRevisionSummary)
 import Hanmoto.Api.Publication.Access (PublicationShareView, ShareAudience, ShareStatusFilter)
 import Relay.Pagination.Servant (RelayPage)
 import Servant.API (Lenient, Optional, QueryParam', StdMethod (GET), (:-), (:>))
@@ -58,7 +58,8 @@ data AdminPublicationSummary = AdminPublicationSummary
     createdAt :: !UTCTime,
     updatedAt :: !UTCTime,
     current :: !(Maybe CurrentRevisionSummary),
-    revisionCount :: !Int64
+    revisionCount :: !Int64,
+    collection :: !(Maybe CollectionRef)
   }
   deriving stock (Eq, Show, Generic)
   deriving anyclass (FromJSON, ToJSON, ToSchema)

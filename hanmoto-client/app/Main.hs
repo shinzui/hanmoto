@@ -224,7 +224,7 @@ execute connection = \case
     -- The revision is published; a failed association is still a failed command.
     unless (isNothing result.associationFailure) (liftIO exitFailure)
   List status relation query ->
-    collectPages connection "publication" (\page -> serviceClient.management.list token Nothing page status relation query) >>= printJson
+    collectPages connection "publication" (\page -> serviceClient.management.list token Nothing page status relation query Nothing) >>= printJson
   Revisions publication label -> do
     api <- publicationClient <$> validatePublication publication
     case label of
@@ -381,7 +381,7 @@ publishBundle connection bundle publication createKey key intent previousUpload 
       token = connection.bearer
       operation = Just key
   forM_ createKey $ \create -> do
-    _ <- call connection (api.create token Nothing (Just create) (PublicationDraft intent.title Nothing))
+    _ <- call connection (api.create token Nothing (Just create) (PublicationDraft intent.title Nothing Nothing))
     pure ()
   prepared <- call connection (api.prepare token Nothing operation bundle.manifest)
   unless (maybe True (== prepared.uploadId) previousUpload) $

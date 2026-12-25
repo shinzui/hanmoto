@@ -147,7 +147,7 @@ delivered database brokers =
               pure (result, call ((api identity).publish ownerToken Nothing (Just key) request) >>= success)
 
         report <- KindID.genKindID @"pub"
-        _ <- call ((api report).create ownerToken Nothing (Just "create") (PublicationDraft "Quarterly secret title" Nothing)) >>= success
+        _ <- call ((api report).create ownerToken Nothing (Just "create") (PublicationDraft "Quarterly secret title" Nothing Nothing)) >>= success
         (first, replay) <- publish report "publish-1" "<p>Secret paragraph</p>" (Just (AssociationRequest "mori://fixture/kikan" "events-report"))
         -- Replaying the publish with its original key adds no fact.
         before <- count "hanmoto.public_facts"

@@ -98,8 +98,8 @@ The local ADR corpus (`docs/adr/001` to `021`) was scanned, and these records co
 |---|-------|------|-----------|-----------|--------|
 | 35 | Inherit publication roles from an En collection relation | [docs/plans/35-inherit-publication-roles-from-an-en-collection-relation.md](../plans/35-inherit-publication-roles-from-an-en-collection-relation.md) | None | None | Complete |
 | 36 | Create and govern collections through the management API | [docs/plans/36-create-and-govern-collections-through-the-management-api.md](../plans/36-create-and-govern-collections-through-the-management-api.md) | EP-35 | None | Complete |
-| 37 | Place publications in collections and list them by collection | [docs/plans/37-place-publications-in-collections-and-list-them-by-collection.md](../plans/37-place-publications-in-collections-and-list-them-by-collection.md) | EP-35, EP-36 | None | In Progress |
-| 38 | Manage collections and roles from the Hanmoto CLI | [docs/plans/38-manage-collections-and-roles-from-the-hanmoto-cli.md](../plans/38-manage-collections-and-roles-from-the-hanmoto-cli.md) | M1: none. M2: EP-36. M3: EP-37 | None | Not Started |
+| 37 | Place publications in collections and list them by collection | [docs/plans/37-place-publications-in-collections-and-list-them-by-collection.md](../plans/37-place-publications-in-collections-and-list-them-by-collection.md) | EP-35, EP-36 | None | Complete |
+| 38 | Manage collections and roles from the Hanmoto CLI | [docs/plans/38-manage-collections-and-roles-from-the-hanmoto-cli.md](../plans/38-manage-collections-and-roles-from-the-hanmoto-cli.md) | M1: none. M2: EP-36. M3: EP-37 | None | In Progress |
 | 39 | Prove collection journeys against real providers and document them for interface builders | [docs/plans/39-prove-collection-journeys-against-real-providers-and-document-them-for-interface-builders.md](../plans/39-prove-collection-journeys-against-real-providers-and-document-them-for-interface-builders.md) | EP-37, EP-38 | None | Not Started |
 
 Status values: Not Started, In Progress, Complete, Cancelled.

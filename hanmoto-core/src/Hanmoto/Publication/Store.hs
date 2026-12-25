@@ -12,6 +12,7 @@ module Hanmoto.Publication.Store
     setAnalytics,
     recoverAnalyticsConfirmations,
     claimPublicationProvisioning,
+    matchesPublicationProvisioning,
     readRevisionMetadata,
     readAssociation,
     resolveRevision,
@@ -38,6 +39,8 @@ import Data.Text qualified as Text
 import Data.Time (UTCTime, getCurrentTime)
 import Effectful (Eff, IOE, liftIO, (:>))
 import Effectful.Error.Static (Error)
+import Hanmoto.Collection.Activity qualified as CA
+import Hanmoto.Collection.Store qualified as Collections
 import Hanmoto.Generated.Nominals (labelIdText, parseLabelId)
 import Hanmoto.Integration.Events qualified as Integration
 import Hanmoto.Publication.Activity qualified as Activity
@@ -194,7 +197,7 @@ submitPublicationAudited administrative publication actor key mutation onCommit 
       where
         commitEvent committedVersion event projection indexed = do
           writeProjection publicationKey committedVersion projection
-          writePrivateData publicationKey mutation event
+          writePrivateData publication actor projection.lastChangedAt administrative mutation event
           let activity = Activity.eventActivity publicationKey committedVersion (Just mutation) projection event
           void (Activity.recordActivity activity {Activity.administrative = administrative})
           Catalog.writeCatalog publicationKey
@@ -463,8 +466,8 @@ writeReceipt publication actor key fingerprint result =
     """
     (object ["publication" .= publication, "actor" .= actor.principal, "operation" .= operationKeyText key, "fingerprint" .= fingerprint, "result" .= result])
 
-writePrivateData :: Text -> PublicationMutation -> Domain.PublicationEvent -> Tx.Transaction ()
-writePrivateData publication mutation event = case mutation of
+writePrivateData :: PublicationId -> CommandActor -> UTCTime -> Bool -> PublicationMutation -> Domain.PublicationEvent -> Tx.Transaction ()
+writePrivateData pub author instant administrative mutation event = case mutation of
   CreatePublication _ details -> upsertMetadata details
   RetitlePublication details -> upsertMetadata details
   PublishRevision verified notes _ _ ->
@@ -492,6 +495,10 @@ writePrivateData publication mutation event = case mutation of
       """
       (object ["publication" .= publication, "revision" .= revisionIdText revision, "reason" .= reason])
   ErasePublication -> do
+    previous <- Collections.deleteMembership pub
+    forM_ previous $ \c -> do
+      writeJson "INSERT INTO hanmoto.collection_link_cleanup (publication_id,collection_id) VALUES ($1->>'publication',$1->>'collection')" (object ["publication" .= pub, "collection" .= c])
+      void $ CA.recordCollectionActivity (CA.CollectionActivityRecord c ("member:" <> publication <> ":erased") instant CA.CollectionPublicationRemoved author.principal author.agentSession administrative (object ["publication" .= pub]))
     Activity.eraseActivity publication
     deletePublicationRows publication "DELETE FROM hanmoto.publication_analytics WHERE publication_id = $1"
     deletePublicationRows publication "DELETE FROM hanmoto.publication_metadata WHERE publication_id = $1"
@@ -504,6 +511,7 @@ writePrivateData publication mutation event = case mutation of
     deletePublicationRows publication "UPDATE hanmoto.share_links SET status = 'revoked', token_digest = NULL, note = NULL, revoked_at = COALESCE(revoked_at, now()) WHERE publication_id = $1"
   _ -> pure ()
   where
+    publication = KindID.toText pub
     upsertMetadata details =
       writeJson
         """
@@ -770,8 +778,8 @@ readPublication publication =
 -- | Reserve a publication for a single create intent before writing En tuples.
 -- The public projection is committed only after the relationship write succeeds.
 claimPublicationProvisioning ::
-  (Store :> es) => PublicationId -> CommandActor -> OperationKey -> Text -> PublicationMetadata -> Eff es Bool
-claimPublicationProvisioning publication actor key owner details =
+  (Store :> es) => PublicationId -> CommandActor -> OperationKey -> Text -> PublicationMetadata -> Maybe CollectionId -> Eff es Bool
+claimPublicationProvisioning publication actor key owner details collection =
   runTransaction
     $ Tx.statement
       (object ["publication" .= KindID.toText publication, "fingerprint" .= fingerprint])
@@ -784,7 +792,20 @@ claimPublicationProvisioning publication actor key owner details =
       """
       (Dec.singleRow (Dec.column (Dec.nonNullable Dec.bool)))
   where
-    fingerprint = digestText $ hashBytes $ Json.encode (operationKeyText key, intentFingerprint actor (CreatePublication owner details))
+    fingerprint = provisioningFingerprint actor key owner details collection
+
+matchesPublicationProvisioning :: (Store :> es) => PublicationId -> CommandActor -> OperationKey -> Text -> PublicationMetadata -> Maybe CollectionId -> Eff es (Maybe Bool)
+matchesPublicationProvisioning publication actor key owner details collection =
+  runTransaction $
+    Tx.statement (object ["publication" .= publication, "fingerprint" .= provisioningFingerprint actor key owner details collection]) $
+      jsonStatement "SELECT intent_fingerprint=($1->>'fingerprint') FROM hanmoto.publication_provisioning WHERE publication_id=$1->>'publication'" (Dec.rowMaybe (Dec.column (Dec.nonNullable Dec.bool)))
+
+provisioningFingerprint :: CommandActor -> OperationKey -> Text -> PublicationMetadata -> Maybe CollectionId -> Text
+provisioningFingerprint actor key owner details collection =
+  let original = (operationKeyText key, intentFingerprint actor (CreatePublication owner details))
+   in digestText $ hashBytes $ case collection of
+        Nothing -> Json.encode original
+        Just c -> Json.encode (original, c)
 
 readRevisionMetadata ::
   (Store :> es) => PublicationId -> RevisionId -> Eff es (Maybe (RevisionMetadata, Maybe Text))

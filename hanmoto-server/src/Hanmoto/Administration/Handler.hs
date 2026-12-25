@@ -2,6 +2,7 @@ module Hanmoto.Administration.Handler (administrationServer) where
 
 import Control.Monad.IO.Class (liftIO)
 import Data.Maybe (fromMaybe)
+import Data.Set qualified as Set
 import Data.Text qualified as Text
 import Hanmoto.Administration.Api
 import Hanmoto.Api.Page (invalidFilter)
@@ -56,6 +57,7 @@ administrationServer settings =
         <$> (fmap toUrlPiece <$> parseFilter "status" status)
         <*> (parseFilter "owner" owner >>= traverse (validateText "owner"))
         <*> (parseFilter "q" query >>= traverse (validateText "q"))
+        <*> pure Nothing
     shareFilters status owner publication audience =
       (,,,)
         <$> (fromMaybe AnyShareStatus <$> parseFilter "status" status)
@@ -75,7 +77,7 @@ administrator subject =
 
 summary :: Management -> Catalog.CatalogRow -> AdminPublicationSummary
 summary environment row =
-  let userView = publicationSummary environment row
+  let userView = publicationSummary environment (Set.fromList (maybe [] pure row.collection)) row
    in AdminPublicationSummary
         row.publication
         row.title
@@ -86,3 +88,4 @@ summary environment row =
         row.updatedAt
         userView.current
         row.revisionCount
+        userView.collection
