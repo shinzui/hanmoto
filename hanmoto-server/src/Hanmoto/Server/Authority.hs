@@ -30,7 +30,7 @@ import Data.Set (Set)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import GHC.Generics (Generic)
-import Hanmoto.Publication.Identity (PublicationId, ShareId)
+import Hanmoto.Publication.Identity (CollectionId, PublicationId, ShareId)
 import Relay.Pagination (Connection, PageRequest)
 import Relay.Pagination.Servant (RelayPageError)
 
@@ -80,13 +80,13 @@ data Eligibility = ActiveOnly | AnyLifecycle
 -- | 'PublishInto' applies to a 'Project' and lets the caller associate a
 -- publication with it. 'Index' applies to the 'DeploymentPolicy' and reads only
 -- the association feed and resolver; 'ReadEvents' applies to it and reads only
--- the event feed. The other permissions apply to
--- publications or the policy.
-data Permission = Create | Administer | View | ViewHistory | Publish | Manage | Own | Erase | ShareInternal | ShareExternal | PublishInto | Index | ReadEvents
+-- the event feed. 'Contribute' applies only to a collection. Collections
+-- also support 'View', 'Manage', 'Erase' and 'Own'.
+data Permission = Create | Administer | View | ViewHistory | Publish | Manage | Own | Erase | ShareInternal | ShareExternal | PublishInto | Index | ReadEvents | Contribute
   deriving stock (Eq, Ord, Show)
 
 -- | A 'Project' carries the canonical Mori project identity, such as @mori://shinzui/kikan@.
-data Resource = NewPublication !PublicationId | ExistingPublication !PublicationId | DeploymentPolicy | Project !Text
+data Resource = NewPublication !PublicationId | ExistingPublication !PublicationId | ExistingCollection !CollectionId | DeploymentPolicy | Project !Text
   deriving stock (Eq, Show)
 
 data ForwardedProof = InScope | OutsideScope
@@ -112,6 +112,7 @@ data Authority = Authority
     resolveSubject :: !(Eligibility -> Text -> IO (Either AuthorityFailure Subject)),
     -- A mutation key identifies one atomic batch of idempotent tuple updates.
     changeRelations :: !(PublicationId -> Text -> [RelationChange] -> IO (Either AuthorityFailure ())),
+    holdsDirectlyOn :: !(Principal -> Permission -> Resource -> IO (Either AuthorityFailure Bool)),
     holdsDirectly :: !(Principal -> Permission -> PublicationId -> IO (Either AuthorityFailure Bool)),
     readAdministrators :: !(PageRequest -> IO (Either AuthorityFailure (Either RelayPageError (Connection Subject)))),
     readRoles :: !(PublicationId -> Relation -> PageRequest -> IO (Either AuthorityFailure (Either RelayPageError (Connection Subject)))),
@@ -169,6 +170,7 @@ unavailableAuthority =
       lookup = \_ _ -> unavailable,
       resolveSubject = \_ _ -> unavailable,
       changeRelations = \_ _ _ -> unavailable,
+      holdsDirectlyOn = \_ _ _ -> unavailable,
       holdsDirectly = \_ _ _ -> unavailable,
       readAdministrators = const unavailable,
       readRoles = \_ _ _ -> unavailable,

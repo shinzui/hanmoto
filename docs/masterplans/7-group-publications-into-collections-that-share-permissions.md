@@ -22,6 +22,11 @@ provenance:
       at: 2026-12-25T15:39:23Z
       mode: "update"
       note: "Align the authorization gate, EP-34 coordination, stable inherited reads and recovery across all five plans. Link proposed ADR 022."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-25T15:45:09Z
+      mode: "implement"
+      note: "Coordinate collection work starting with the live En gate."
 ---
 
 # Group publications into collections that share permissions
@@ -91,7 +96,7 @@ The local ADR corpus (`docs/adr/001` to `021`) was scanned, and these records co
 
 | # | Title | Path | Hard Deps | Soft Deps | Status |
 |---|-------|------|-----------|-----------|--------|
-| 35 | Inherit publication roles from an En collection relation | [docs/plans/35-inherit-publication-roles-from-an-en-collection-relation.md](../plans/35-inherit-publication-roles-from-an-en-collection-relation.md) | None | None | Not Started |
+| 35 | Inherit publication roles from an En collection relation | [docs/plans/35-inherit-publication-roles-from-an-en-collection-relation.md](../plans/35-inherit-publication-roles-from-an-en-collection-relation.md) | None | None | In Progress |
 | 36 | Create and govern collections through the management API | [docs/plans/36-create-and-govern-collections-through-the-management-api.md](../plans/36-create-and-govern-collections-through-the-management-api.md) | EP-35 | None | Not Started |
 | 37 | Place publications in collections and list them by collection | [docs/plans/37-place-publications-in-collections-and-list-them-by-collection.md](../plans/37-place-publications-in-collections-and-list-them-by-collection.md) | EP-35, EP-36 | None | Not Started |
 | 38 | Manage collections and roles from the Hanmoto CLI | [docs/plans/38-manage-collections-and-roles-from-the-hanmoto-cli.md](../plans/38-manage-collections-and-roles-from-the-hanmoto-cli.md) | M1: none. M2: EP-36. M3: EP-37 | None | Not Started |
@@ -314,9 +319,9 @@ EP-35 owns validation of [ADR 022](../adr/022-share-roles-across-publications-th
 
 ## Progress
 
-2026-12-25 — The review changes are incorporated and ADR 022 is proposed. No child plan has started. EP-35 and EP-38 M1 are ready to begin. EP-36, EP-37 and EP-39 wait on the plans named in the registry.
+2026-12-25 — The review changes are incorporated and ADR 022 is proposed. EP-35 passed the real En gate and is implementing collection writes. EP-38 M1 remains independently available. EP-36, EP-37 and EP-39 wait on the plans named in the registry.
 
-- [ ] The En gate (EP-35 M1): against a real En with the edited schema, a subject holding only a collection role is allowed on a linked publication by `check` and `batch-check`, the publication appears in `lookup`, an administrator is denied the publication's `direct_manage`, and a lookup across a 1,000-publication collection finishes within En's default deadline. The En commit and the measured time are recorded in EP-35.
+- [x] The En gate (EP-35 M1): against a real En with the edited schema, a subject holding only a collection role is allowed on a linked publication by `check` and `batch-check`, the publication appears in `lookup`, an administrator is denied the publication's `direct_manage`, and a lookup across a 1,000-publication collection finishes within En's default deadline. The En commit and the measured time are recorded in EP-35.
 - [ ] The live journey (EP-39 M1): with real Shomei and En, the scenario in Vision & Scope passes through the API and through the CLI.
 
 

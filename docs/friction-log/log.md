@@ -1,5 +1,11 @@
 # Bundle Update Log
 
+## 2026-12-25
+
+* **Update**: FRIC-30 resolved: Updated the test fixture to follow the existing storage contract.
+
+* **Addition**: FRIC-30 records detour tooling friction with mori://shinzui/hanmoto: Management tests still write the legacy thumbnail size
+
 ## 2026-12-18
 
 * **Update**: FRIC-29 resolved: Verified the documented Labs credentials during the thumbnail rollout.

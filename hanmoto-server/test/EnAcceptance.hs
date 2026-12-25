@@ -1,7 +1,7 @@
 module EnAcceptance (exerciseEn) where
 
 import Control.Monad (forM_, replicateM)
-import Data.Aeson (Value, eitherDecode, encode, object, withObject, (.:), (.=))
+import Data.Aeson (Value (Null), eitherDecode, encode, object, withObject, (.:), (.=))
 import Data.Aeson.Types (parseEither)
 import Data.ByteString.Char8 qualified as Bytes
 import Data.KindID qualified as KindID
@@ -9,13 +9,15 @@ import Data.List (sort)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
+import GHC.Clock (getMonotonicTimeNSec)
 import Hanmoto.Server.Authority qualified as Auth
 import Hanmoto.Server.En (bindEn)
 import Network.HTTP.Client qualified as Http
 import Network.HTTP.Types (status200)
 import Relay.Pagination (Connection (..), Direction (..), Edge (..), PageRequest (..))
 import Relay.Pagination.Conformance (checkConformance, conformancePassed, defaultConformanceConfig, renderConformanceReport)
-import Test.Tasty.HUnit (assertBool, assertFailure, (@?=))
+import System.IO (hPutStrLn, stderr)
+import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, (@?=))
 
 -- Run only against a dedicated En deployment with the Hanmoto schema loaded.
 exerciseEn :: String -> String -> IO ()
@@ -31,18 +33,12 @@ exerciseEn url key = do
       administrator = Auth.PersonSubject "administrator"
       teamAdmin = Auth.PersonSubject "team-administrator"
       operator = Auth.AgentSubject "operator"
-      user person = Auth.Principal person Auth.Person Nothing
+      user who = Auth.Principal who Auth.Person Nothing
       agent = Auth.Principal operator (Auth.Agent (Auth.OwnedBy owner)) (Just "session")
       resource = Auth.ExistingPublication publication
       create = Auth.NewPublication publication
       ownerWrites = [Auth.PutRelation owner Auth.Owner, Auth.PutRelation operator Auth.Editor, Auth.LinkPolicy]
       transfer = [Auth.RemoveRelation owner Auth.Owner, Auth.PutRelation reader Auth.Owner]
-      ref :: Text -> Text -> Value
-      ref kind identifier = object ["objectType" .= kind, "objectId" .= identifier]
-      subject :: Text -> Text -> Value
-      subject kind identifier = object ["kind" .= ("id" :: Text), "objectType" .= kind, "objectId" .= identifier]
-      tuple :: Value -> Text -> Value -> Value
-      tuple target relation principal = object ["object" .= target, "relation" .= relation, "subject" .= principal]
       adminTeam = object ["kind" .= ("set" :: Text), "objectType" .= ("team" :: Text), "objectId" .= ("readers" :: Text), "relation" .= ("administrator_member" :: Text)]
       viewers = ["viewer-" <> Text.pack (show index) | index <- [1 :: Int .. 45]]
       seed =
@@ -152,3 +148,140 @@ exerciseEn url key = do
   authority.changeRelations publication "transfer" transfer >>= (@?= Right ())
   authority.check (user owner) Auth.Erase resource >>= (@?= Left Auth.Denied)
   authority.check (user reader) Auth.Erase resource >>= (@?= Right ())
+  exerciseCollections authority manager post
+
+ref :: Text -> Text -> Value
+ref kind identifier = object ["objectType" .= kind, "objectId" .= identifier]
+
+subject :: Text -> Text -> Value
+subject kind identifier = object ["kind" .= ("id" :: Text), "objectType" .= kind, "objectId" .= identifier]
+
+tuple :: Value -> Text -> Value -> Value
+tuple target relation principal = object ["object" .= target, "relation" .= relation, "subject" .= principal]
+
+person :: Text -> Auth.Principal
+person name = Auth.Principal (Auth.PersonSubject name) Auth.Person Nothing
+
+exerciseCollections ::
+  Auth.Authority ->
+  Http.Manager ->
+  (Bytes.ByteString -> Value -> Http.Request) ->
+  IO ()
+exerciseCollections authority manager post = do
+  shelf <- KindID.genKindID @"col"
+  page <- KindID.genKindID @"pub"
+  let collection = Auth.ExistingCollection shelf
+      publication = Auth.ExistingPublication page
+      shelfRef = ref "collection" (KindID.toText shelf)
+      pageRef = ref "publication" (KindID.toText page)
+      policy = subject "publication_policy" "hanmoto"
+      link = tuple pageRef "collection" (subject "collection" (KindID.toText shelf))
+      team = object ["kind" .= ("set" :: Text), "objectType" .= ("team" :: Text), "objectId" .= ("shelvers" :: Text), "relation" .= ("member" :: Text)]
+      raw path body = do
+        reply <- Http.httpLbs (post path body) manager
+        assertEqual (show (Http.responseBody reply)) status200 (Http.responseStatus reply)
+        either assertFailure pure (eitherDecode @Value (Http.responseBody reply))
+      write :: [Value] -> [Value] -> IO ()
+      write puts deletes = do
+        _ <- raw "/v1/relationships" (object ["tuples" .= puts, "deletes" .= deletes])
+        pure ()
+      decide target permissions cases =
+        forM_ cases $ \(name, granted) -> forM_ permissions $ \permission -> do
+          result <- authority.check (person name) permission target
+          assertEqual (show (target, name, permission)) (if elem permission granted then Right () else Left Auth.Denied) result
+      edit = [Auth.View, Auth.ViewHistory, Auth.Publish]
+      manage = edit <> [Auth.Manage, Auth.ShareInternal, Auth.ShareExternal]
+      own = manage <> [Auth.Erase, Auth.Own]
+      administer = Auth.Erase : filter (/= Auth.Publish) manage
+      contribute = [Auth.View, Auth.Contribute]
+      manageShelf = contribute <> [Auth.Manage]
+      administerShelf = manageShelf <> [Auth.Erase]
+      ownShelf = administerShelf <> [Auth.Own]
+      admin = person "administrator"
+  write
+    ( [tuple shelfRef role (subject "person" ("shelf-" <> role)) | role <- ["owner", "manager", "editor", "commenter", "viewer"]]
+        <> [ tuple shelfRef "viewer" team,
+             tuple shelfRef "policy" policy,
+             tuple (ref "team" "shelvers") "member" (subject "person" "shelf-team-member"),
+             tuple pageRef "owner" (subject "person" "page-owner"),
+             tuple pageRef "policy" policy,
+             link
+           ]
+    )
+    []
+  decide
+    publication
+    own
+    [ ("shelf-viewer", [Auth.View]),
+      ("shelf-commenter", [Auth.View]),
+      ("shelf-team-member", [Auth.View]),
+      ("shelf-editor", edit),
+      ("shelf-manager", manage),
+      ("shelf-owner", manage),
+      ("administrator", administer),
+      ("page-owner", own)
+    ]
+  decide
+    collection
+    ownShelf
+    [ ("shelf-viewer", [Auth.View]),
+      ("shelf-editor", contribute),
+      ("shelf-manager", manageShelf),
+      ("shelf-owner", ownShelf),
+      ("administrator", administerShelf),
+      ("page-owner", [])
+    ]
+  authority.holdsDirectly (person "shelf-manager") Auth.Manage page >>= (@?= Right True)
+  authority.holdsDirectly admin Auth.Manage page >>= (@?= Right False)
+  authority.holdsDirectlyOn (person "shelf-owner") Auth.Erase publication >>= (@?= Right False)
+  forM_ [Auth.Manage, Auth.Contribute] $ \permission ->
+    authority.holdsDirectlyOn admin permission collection >>= (@?= Right False)
+  authority.checkMany (person "shelf-editor") [(Auth.View, publication), (Auth.Manage, publication), (Auth.Contribute, collection), (Auth.Manage, collection)]
+    >>= (@?= Right [True, False, True, False])
+  forM_ [("shelf-viewer", Auth.View), ("shelf-team-member", Auth.View), ("shelf-editor", Auth.Publish), ("shelf-manager", Auth.Manage)] $ \(name, permission) ->
+    authority.lookup (person name) permission >>= assertEqual (show (name, permission)) (Right (Set.singleton page))
+  authority.lookup (person "shelf-owner") Auth.Own >>= (@?= Right Set.empty)
+  write [] [link]
+  authority.check (person "shelf-viewer") Auth.View publication >>= (@?= Left Auth.Denied)
+  authority.lookup (person "shelf-viewer") Auth.View >>= (@?= Right Set.empty)
+  write [link] []
+
+  bulk <- KindID.genKindID @"col"
+  pages <- replicateM 1000 (KindID.genKindID @"pub")
+  let seed [] = pure ()
+      seed remaining = do
+        let (batch, more) = splitAt 200 remaining
+        write [tuple (ref "publication" (KindID.toText identifier)) "collection" (subject "collection" (KindID.toText bulk)) | identifier <- batch] []
+        seed more
+      readPage = withObject "lookup" $ \result -> do
+        objects <- result .: "objects"
+        state <- result .: "state" >>= withObject "state" (.: "status")
+        pure (length (objects :: [Value]), state :: Text)
+  write [tuple (ref "collection" (KindID.toText bulk)) "viewer" (subject "person" "bulk-reader")] []
+  seed pages
+  timed "one page of 1000" $ do
+    result <-
+      raw
+        "/v1/lookup"
+        ( object
+            [ "objectType" .= ("publication" :: Text),
+              "permission" .= ("can_view" :: Text),
+              "subject" .= subject "person" "bulk-reader",
+              "limit" .= (1000 :: Int),
+              "cursor" .= Null,
+              "consistency" .= object ["mode" .= ("fullyConsistent" :: Text)],
+              "context" .= object ["values" .= object []]
+            ]
+        )
+    parseEither readPage result @?= Right (1000, "exhausted")
+  timed "adapter pages of 100" $
+    authority.lookup (person "bulk-reader") Auth.View >>= (@?= Right (Set.fromList pages))
+
+timed :: String -> IO () -> IO ()
+timed label action = do
+  before <- getMonotonicTimeNSec
+  action
+  after <- getMonotonicTimeNSec
+  let elapsed = div (after - before) 1_000_000
+  hPutStrLn stderr ("collection lookup, " <> label <> ": " <> show elapsed <> " ms, exhausted")
+  assertBool label (elapsed < 3000)

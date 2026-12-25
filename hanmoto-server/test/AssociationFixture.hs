@@ -84,6 +84,7 @@ fixtureAuthority roles publishers =
       Auth.Project project -> do
         allowed <- Map.findWithDefault Set.empty project <$> readIORef publishers
         pure (permission == Auth.PublishInto && Set.member principal.subject allowed)
+      Auth.ExistingCollection _ -> pure False
       Auth.ExistingPublication publication -> do
         held <- Map.findWithDefault [] publication <$> readIORef roles
         let accepted = case permission of

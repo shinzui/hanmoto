@@ -102,6 +102,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                       Auth.Erase -> [Auth.Owner]
                       Auth.ShareInternal -> [Auth.Owner, Auth.Manager]
                       Auth.ShareExternal -> [Auth.Owner, Auth.Manager]
+                      Auth.Contribute -> []
                       Auth.Create -> []
                       Auth.Administer -> []
                       Auth.PublishInto -> []
@@ -130,6 +131,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                         else case resource of
                           Auth.NewPublication _ -> pure (Right ())
                           Auth.DeploymentPolicy -> pure (if permission == Auth.Administer && isAdmin principal then Right () else Left Auth.Denied)
+                          Auth.ExistingCollection _ -> pure (Left Auth.Denied)
                           Auth.Project _ -> pure (Left Auth.Denied)
                           Auth.ExistingPublication publication -> do
                             allowed <- effectiveRole principal permission publication
@@ -144,6 +146,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                               ( \(p, r) -> case r of
                                   Auth.NewPublication _ -> pure (p == Auth.Create)
                                   Auth.DeploymentPolicy -> pure (p == Auth.Create || (p == Auth.Administer && isAdmin principal))
+                                  Auth.ExistingCollection _ -> pure False
                                   Auth.Project _ -> pure False
                                   Auth.ExistingPublication target -> effectiveRole principal p target
                               )
@@ -163,6 +166,10 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                       atomicModifyIORef' roles (\current -> (Map.alter (Just . applyChanges changes . maybe [] id) publication current, ()))
                       interrupted <- readIORef failProvision
                       pure (if interrupted then Left Auth.AuthorityUnavailable else Right ()),
+                    holdsDirectlyOn = \principal permission -> \case
+                      Auth.ExistingPublication target -> Right <$> hasRole principal permission target
+                      Auth.ExistingCollection _ -> pure (Right False)
+                      _ -> pure (Right True),
                     holdsDirectly = \principal permission target -> Right <$> hasRole principal permission target,
                     readAdministrators = \page -> pure (Right (Right (rolePage page [Auth.PersonSubject "administrator"]))),
                     readRoles = \target relation page -> do
@@ -346,7 +353,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                   Http.responseStatus response @?= status
                   payload <- maybe (assertFailure "Expected a problem document") pure (decode @Value (Http.responseBody response))
                   parseEither (withObject "problem" (.: "code")) payload @?= (Right code :: Either String Text)
-                picture = Bytes.pack [82, 73, 70, 70, 44, 0, 0, 0, 87, 69, 66, 80, 86, 80, 56, 76, 31, 0, 0, 0, 47, 127, 194, 99, 0, 7, 208, 255, 136, 254, 7, 0, 20, 233, 255, 127, 138, 232, 127, 234, 127, 255, 251, 223, 255, 254, 247, 191, 255, 11, 2, 0]
+                picture = Bytes.pack [82, 73, 70, 70, 26, 0, 0, 0, 87, 69, 66, 80, 86, 80, 56, 76, 14, 0, 0, 0, 47, 127, 199, 43, 1, 7, 16, 17, 253, 15, 68, 68, 255, 3]
             pendingPicture <- getThumbnail second.revision owner []
             thumbnailProblem "thumbnail_unavailable" status404 pendingPicture
             let savePicture nonce = do

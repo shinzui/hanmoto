@@ -43,12 +43,8 @@ bindEn manager endpoint authority =
           writeTuples
             ([tuple publication subject relation | PutRelation subject relation <- changes] <> [policyTuple publication | LinkPolicy <- changes])
             [tuple publication subject relation | RemoveRelation subject relation <- changes],
-      holdsDirectly = \principal permission publication ->
-        runExceptT $
-          case directPermission permission of
-            Nothing -> pure True
-            Just direct ->
-              post "/v1/check" (fullyConsistent <> directFields principal publication direct) checkResponse,
+      holdsDirectlyOn = holdsOn,
+      holdsDirectly = \principal permission publication -> holdsOn principal permission (ExistingPublication publication),
       readAdministrators =
         relationshipPage manager endpoint "publication_policy" "hanmoto" "administrator" $ \value -> do
           subject <- readSubject "administrator_member" value
@@ -96,10 +92,19 @@ bindEn manager endpoint authority =
           | Set.member value seen -> throwError AuthorityUnavailable
           | otherwise -> pages query (Set.insert value seen) results (Just value)
 
-    directFields principal publication direct =
+    holdsOn principal permission resource = runExceptT $ case resource of
+      ExistingPublication _ -> directCheck
+      ExistingCollection _ -> directCheck
+      _ -> pure True
+      where
+        directCheck = case directPermission permission of
+          Nothing -> pure True
+          Just direct -> post "/v1/check" (fullyConsistent <> directFields principal resource direct) checkResponse
+
+    directFields principal resource direct =
       [ "subject" .= subjectWire principal.subject,
         "permission" .= direct,
-        "object" .= resourceRef (ExistingPublication publication)
+        "object" .= resourceRef resource
       ]
 
     policyBatches [] = []
@@ -385,6 +390,7 @@ resourceRef :: Resource -> Value
 resourceRef = \case
   NewPublication _ -> policyRef
   ExistingPublication publication -> objectRef "publication" (KindID.toText publication)
+  ExistingCollection collection -> objectRef "collection" (KindID.toText collection)
   DeploymentPolicy -> policyRef
   Project project -> objectRef "project" (projectObjectId project)
   where
@@ -431,6 +437,7 @@ policyTuple publication =
 
 permissionName :: Permission -> Text
 permissionName = \case
+  Contribute -> "can_contribute"
   Create -> "can_create"
   Administer -> "can_administer"
   View -> "can_view"
@@ -452,6 +459,7 @@ projectObjectId project = fromMaybe project (Text.stripPrefix "mori://" project)
 
 directPermission :: Permission -> Maybe Text
 directPermission = \case
+  Contribute -> Just "can_publish"
   View -> Just "direct_view"
   ViewHistory -> Just "direct_view_history"
   Manage -> Just "direct_manage"

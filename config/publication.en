@@ -31,21 +31,42 @@ object publication {
   relation viewer: person, agent, team#member
   relation guest: share_link
   relation policy: publication_policy
+  relation collection: collection
 
+  permission direct_erase = owner
+  permission can_erase = direct_erase | policy->can_administer
+  permission direct_manage = owner | manager | collection->direct_manage
+  permission can_manage = direct_manage | policy->can_administer
+  permission can_publish = owner | manager | editor | collection->can_publish
+  permission direct_view_history = owner | manager | editor | collection->direct_view_history
+  permission can_view_history = direct_view_history | policy->can_administer
+  permission can_redeem = guest
+  permission direct_view = owner | manager | editor | commenter | viewer | collection->direct_view
+  permission can_view = direct_view | policy->can_administer
+  permission direct_share_internal = owner | manager | collection->direct_share_internal
+  permission can_share_internal = direct_share_internal | policy->can_administer
+  permission direct_share_external = owner | manager | collection->direct_share_external
+  permission can_share_external = direct_share_external | policy->can_administer
+}
+
+object collection {
+  relation owner: person, team#member
+  relation manager: person, agent, team#member
+  relation editor: person, agent, team#member
+  relation commenter: person, agent, team#member
+  relation viewer: person, agent, team#member
+  relation policy: publication_policy
   permission direct_erase = owner
   permission can_erase = direct_erase | policy->can_administer
   permission direct_manage = owner | manager
   permission can_manage = direct_manage | policy->can_administer
   permission can_publish = owner | manager | editor
+  permission can_contribute = can_publish | policy->can_administer
   permission direct_view_history = owner | manager | editor
-  permission can_view_history = direct_view_history | policy->can_administer
-  permission can_redeem = guest
   permission direct_view = owner | manager | editor | commenter | viewer
   permission can_view = direct_view | policy->can_administer
   permission direct_share_internal = owner | manager
-  permission can_share_internal = direct_share_internal | policy->can_administer
   permission direct_share_external = owner | manager
-  permission can_share_external = direct_share_external | policy->can_administer
 }
 
 object share_link {}

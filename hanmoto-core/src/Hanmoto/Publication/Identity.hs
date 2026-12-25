@@ -1,5 +1,6 @@
 module Hanmoto.Publication.Identity
   ( PublicationId,
+    CollectionId,
     RevisionId,
     revisionIdText,
     parseRevisionId,
@@ -18,6 +19,8 @@ import Data.Text qualified as Text
 import Hanmoto.Generated.Nominals (RevisionId, parseRevisionId, revisionIdText)
 
 type PublicationId = KindID "pub"
+
+type CollectionId = KindID "col"
 
 newRevisionId :: IO RevisionId
 newRevisionId =
