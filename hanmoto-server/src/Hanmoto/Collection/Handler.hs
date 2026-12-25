@@ -7,6 +7,7 @@ import Data.Aeson (Value (Null), encode, toJSON, withObject, (.:?))
 import Data.Aeson.Types (parseEither)
 import Data.KindID qualified as KindID
 import Data.Maybe (fromMaybe, isJust, mapMaybe)
+import Data.Set (Set)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Time (getCurrentTime)
@@ -45,15 +46,38 @@ collectionServer settings =
             let order = case ordering of
                   SortUpdated -> Store.ByUpdated
                   SortTitle -> Store.ByTitle
-                permission = case selected of
-                  AnyRelation -> Auth.View
-                  Owned -> Auth.Own
-                  Managed -> Auth.Manage
-                  Editable -> Auth.Contribute
-            visible <- provider (env.authority.lookupCollections (Auth.callerPrincipal caller) permission)
+            visible <- visibleCollections env caller selected
             readPage env page summary (Store.listCollections order (Store.CollectionFilter visible search) page),
+      suggestions = \bearer proof query relation limit -> route settings bearer proof $ \env caller -> do
+        provider (Auth.verifyCallerProof env.authority caller)
+        selected <- fromMaybe AnyRelation <$> traverse suggestionParam relation
+        fragment <- Text.strip . fromMaybe "" <$> traverse suggestionParam query
+        when (Text.length fragment > 200 || Text.any (== '\NUL') fragment) $
+          throwError (failed Problems.badRequest "Use at most 200 characters and no null characters in q")
+        count <- case limit of
+          Nothing -> pure defaultSuggestionLimit
+          Just (Right n) | n >= 1 && n <= maxSuggestionLimit -> pure n
+          _ -> throwError (failed Problems.pageLimit "Supply a whole number from 1 to 20 for limit")
+        visible <- visibleCollections env caller selected
+        let search = if Text.null fragment then Nothing else Just fragment
+        rows <- db env (Store.suggestCollections visible search (fromIntegral count + 1))
+        let (results, extra) = splitAt count rows
+        pure (CollectionSuggestions [CollectionSuggestion r.collection r.title r.owner | r <- results] (not (null extra))),
       collection = routes settings
     }
+  where
+    suggestionParam :: Either Text a -> Operation a
+    suggestionParam = either (throwError . failed Problems.badRequest) pure
+
+visibleCollections :: Management -> Auth.VerifiedCaller -> PublicationRelationFilter -> Operation (Set CollectionId)
+visibleCollections env caller selected =
+  provider (env.authority.lookupCollections (Auth.callerPrincipal caller) permission)
+  where
+    permission = case selected of
+      AnyRelation -> Auth.View
+      Owned -> Auth.Own
+      Managed -> Auth.Manage
+      Editable -> Auth.Contribute
 
 routes :: Maybe Management -> Text -> CollectionRoutes (AsServerT Handler)
 routes settings raw =

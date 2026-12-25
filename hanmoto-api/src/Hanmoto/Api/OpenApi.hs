@@ -15,7 +15,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Hanmoto.Api (ServiceApi)
 import Hanmoto.Api.Publication (PublicationRelationFilter, PublicationStatusFilter)
-import Hanmoto.Collection.Api (CollectionSort)
+import Hanmoto.Collection.Api (CollectionSort, defaultSuggestionLimit, maxSuggestionLimit)
 import Relay.Pagination.Servant.OpenApi ()
 import Servant.API (NamedRoutes)
 import Servant.OpenApi (toOpenApi)
@@ -31,8 +31,22 @@ openApi =
       .~ Api.SecurityDefinitions
         (mempty & Lens.at "shomeiBearer" ?~ Api.SecurityScheme (Api.SecuritySchemeHttp (Api.HttpSchemeBearer Nothing)) (Just "A Shomei access token."))
     & Api.paths . itraversed %@~ decoratePath
+    & Api.paths . ix "/v1/collections/suggestions" . Api.get . traversed . Api.parameters . traversed . Api._Inline %~ describeSuggestionParam
     & Api.components . Api.schemas . traverse %~ nullableProperties
     & Api.components . Api.schemas . ix "ProbeStatus" . Api.required %~ (<> ["failingSince"])
+
+-- Replace the derived Int bounds with the limits the handler enforces.
+describeSuggestionParam :: Api.Param -> Api.Param
+describeSuggestionParam param = case param Lens.^. Api.name of
+  "limit" -> param & Api.schema . traversed . Api._Inline %~ bounds
+  "q" -> param & Api.description ?~ "Literal title fragment, up to 200 characters after trimming. Blank input returns recent collections."
+  _ -> param
+  where
+    bounds schema =
+      schema
+        & Api.minimum_ ?~ 1
+        & Api.maximum_ ?~ fromIntegral maxSuggestionLimit
+        & Api.default_ ?~ toJSON defaultSuggestionLimit
 
 -- openapi-hs 5.0 marks generic Maybe fields optional but omits their null type.
 -- The management codecs encode Nothing as null. Preserve the derived schema
@@ -104,6 +118,7 @@ operationIds =
   [ ((Get, "/health/live"), "getLiveness"),
     ((Get, "/health/ready"), "getReadiness"),
     ((Get, "/v1/collections"), "listCollections"),
+    ((Get, "/v1/collections/suggestions"), "suggestCollections"),
     ((Put, "/v1/collections/{collection}"), "createCollection"),
     ((Get, "/v1/collections/{collection}"), "getCollection"),
     ((Patch, "/v1/collections/{collection}"), "renameCollection"),

@@ -753,6 +753,43 @@
         ],
         "type": "object"
       },
+      "CollectionSuggestion": {
+        "properties": {
+          "collection": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "collection",
+          "title",
+          "owner"
+        ],
+        "type": "object"
+      },
+      "CollectionSuggestions": {
+        "properties": {
+          "hasMore": {
+            "type": "boolean"
+          },
+          "suggestions": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionSuggestion"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "suggestions",
+          "hasMore"
+        ],
+        "type": "object"
+      },
       "CollectionSummary": {
         "properties": {
           "collection": {
@@ -3745,6 +3782,157 @@
               }
             },
             "description": "Publication or revision unavailable"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal fault"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Dependency unavailable"
+          }
+        },
+        "security": [
+          {
+            "shomeiBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/collections/suggestions": {
+      "get": {
+        "operationId": "suggestCollections",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-En-Biscuit",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Literal title fragment, up to 200 characters after trimming. Blank input returns recent collections.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "relation",
+            "required": false,
+            "schema": {
+              "enum": [
+                "any",
+                "owned",
+                "managed",
+                "editable"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "maximum": 20,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionSuggestions"
+                }
+              },
+              "application/json;charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionSuggestions"
+                }
+              }
+            },
+            "description": "Collection names matching the text"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or `limit` or `relation` or `q` or `X-En-Biscuit` or `Authorization`"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Permission required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Publication or revision unavailable"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Publication limit exceeded"
           },
           "500": {
             "content": {

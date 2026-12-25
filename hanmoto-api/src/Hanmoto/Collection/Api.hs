@@ -44,6 +44,18 @@ data CollectionSummary = CollectionSummary
   deriving stock (Eq, Show, Generic)
   deriving anyclass (FromJSON, ToJSON, ToSchema)
 
+defaultSuggestionLimit, maxSuggestionLimit :: Int
+defaultSuggestionLimit = 10
+maxSuggestionLimit = 20
+
+data CollectionSuggestion = CollectionSuggestion {collection :: !Text, title :: !Text, owner :: !Text}
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
+data CollectionSuggestions = CollectionSuggestions {suggestions :: ![CollectionSuggestion], hasMore :: !Bool}
+  deriving stock (Eq, Show, Generic)
+  deriving anyclass (FromJSON, ToJSON, ToSchema)
+
 data CollectionDetail = CollectionDetail {summary :: !CollectionSummary, capabilities :: ![Text]}
   deriving stock (Eq, Show, Generic)
   deriving anyclass (FromJSON, ToJSON, ToSchema)
@@ -66,6 +78,7 @@ data CollectionActivityEntry = CollectionActivityEntry
 
 data CollectionsRoutes mode = CollectionsRoutes
   { list :: mode :- Credentials (RelayPage 20 100 :> QueryParam' '[Optional, Lenient] "relation" PublicationRelationFilter :> QueryParam' '[Optional, Lenient] "q" Text :> QueryParam' '[Optional, Lenient] "sort" CollectionSort :> Paged 'GET "Collections visible to the caller" CollectionSummary),
+    suggestions :: mode :- "suggestions" :> Credentials (QueryParam' '[Optional, Lenient] "q" Text :> QueryParam' '[Optional, Lenient] "relation" PublicationRelationFilter :> QueryParam' '[Optional, Lenient] "limit" Int :> Reply 'GET "Collection names matching the text" CollectionSuggestions),
     collection :: mode :- Capture "collection" Text :> NamedRoutes CollectionRoutes
   }
   deriving stock (Generic)

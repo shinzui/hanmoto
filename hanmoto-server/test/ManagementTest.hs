@@ -641,12 +641,45 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
             invalidSort <- getApi "/v1/collections?sort=bogus" owner []
             thumbnailProblem "invalid_filter" status400 invalidSort
             (.parameter) <$> decode @RelayPageError (Http.responseBody invalidSort) @?= Just (Just "sort")
+            let createSuggestion name = do
+                  cid <- KindID.toText <$> freshCollection
+                  _ <- call ((collectionClient cid).create owner Nothing (Just "create") (C.CollectionDraft name Nothing)) >>= success
+                  pure (C.CollectionSuggestion cid name "owner")
+                suggest who query relation limit = call (serviceClient.collections.suggestions who Nothing query relation limit) >>= success
+                boardChoice = C.CollectionSuggestion boardId "Board reviews" "owner"
+                noSuggestions = C.CollectionSuggestions [] False
+            annual <- createSuggestion "Annual board pack"
+            keyboard <- createSuggestion "Keyboard research"
+            percent <- createSuggestion "100% done"
+            forM_ [owner, administrator] $ \who -> do
+              suggest who (Just " BoA ") Nothing Nothing >>= (@?= C.CollectionSuggestions [boardChoice, annual, keyboard] False)
+              recent <- listBoards who Nothing Nothing
+              blank <- suggest who (Just "  ") Nothing Nothing
+              map (.collection) blank.suggestions @?= recent
+              blank.hasMore @?= False
+              suggest who Nothing Nothing Nothing >>= (@?= blank)
+            suggest owner (Just "boa") Nothing (Just 1) >>= (@?= C.CollectionSuggestions [boardChoice] True)
+            suggest owner (Just "100%") Nothing Nothing >>= (@?= C.CollectionSuggestions [percent] False)
+            suggest owner (Just "%") Nothing Nothing >>= (@?= C.CollectionSuggestions [percent] False)
+            suggest owner (Just "_") Nothing Nothing >>= (@?= noSuggestions)
+            suggest owner (Just "\\") Nothing Nothing >>= (@?= noSuggestions)
+            suggest member Nothing Nothing Nothing >>= (@?= noSuggestions)
+            suggest administrator Nothing (Just Owned) Nothing >>= (@?= noSuggestions)
+            let suggestionPath = "/v1/collections/suggestions"
+            forM_ ["0", "21", "1.5", "bad"] $ \value ->
+              getApi (suggestionPath <> "?limit=" <> value) owner [] >>= thumbnailProblem "page_limit" status400
+            forM_ ["relation=bogus", "q=%00", "q=" <> Text.replicate 201 "a"] $ \param ->
+              getApi (suggestionPath <> "?" <> param) owner [] >>= thumbnailProblem "bad_request" status400
+            getApi suggestionPath Nothing [] >>= thumbnailProblem "invalid_credentials" status401
+            getApi (suggestionPath <> "?limit=bad") Nothing [] >>= thumbnailProblem "invalid_credentials" status401
             let renameBoard who key = call (boardApi.rename who Nothing (Just key) (C.CollectionDraft "Reports" (Just "Team")))
             renameBoard owner "rename" >>= (@?= Success createdBoard)
             renameBoard owner "noop" >>= (@?= Success (C.CollectionResult boardId False))
             renamed <- boardDetail owner >>= success
             renamed.summary.title @?= "Reports"
             atomicModifyIORef' collectionRoles (\rs -> (Map.adjust ((Auth.PersonSubject "member", Auth.Viewer) :) board rs, ()))
+            suggest member Nothing (Just AnyRelation) Nothing >>= (@?= C.CollectionSuggestions [C.CollectionSuggestion boardId "Reports" "owner"] False)
+            suggest member Nothing (Just Editable) Nothing >>= (@?= noSuggestions)
             renameBoard member "denied" >>= assertProblem "permission_denied"
             let grantEditor = call (boardApi.setRole owner Nothing (Just "editor") (RoleRequest "member" Editor True))
             grantEditor >>= (@?= Success createdBoard)
@@ -712,6 +745,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
             forM_ [owner, administrator] $ \who -> do
               call (group.detail who Nothing) >>= assertProblem "collection_unavailable"
               listBoards who Nothing Nothing >>= assertBool "deleted collection excluded" . notElem groupText
+              suggest who (Just "Board reviews") Nothing Nothing >>= (@?= noSuggestions)
             call (group.create owner Nothing (Just "again") draft) >>= assertProblem "collection_exists"
             forM_ [collected, extraApi] $ \p -> do
               _ <- call (p.detail owner Nothing) >>= success

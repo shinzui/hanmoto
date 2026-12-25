@@ -1,6 +1,6 @@
 {-# LANGUAGE MultilineStrings #-}
 
-module Hanmoto.Collection.Store (CollectionRow (..), CollectionOrder (..), CollectionFilter (..), CollectionState (..), listCollections, readCollection, collectionState, insertCollection, renameCollectionRow, setCollectionOwner, entombCollection, readMembership, putMembership, deleteMembership, releaseMembers) where
+module Hanmoto.Collection.Store (CollectionRow (..), CollectionOrder (..), CollectionFilter (..), CollectionState (..), SuggestionRow (..), listCollections, suggestCollections, readCollection, collectionState, insertCollection, renameCollectionRow, setCollectionOwner, entombCollection, readMembership, putMembership, deleteMembership, releaseMembers) where
 
 import Data.Aeson (object, (.=))
 import Data.Int (Int64)
@@ -34,6 +34,8 @@ data CollectionRow = CollectionRow
     publicationCount :: !Int64,
     titleKey :: !Text
   }
+
+data SuggestionRow = SuggestionRow {collection :: !Text, title :: !Text, owner :: !Text}
 
 data CollectionOrder = ByUpdated | ByTitle
 
@@ -73,15 +75,47 @@ listCollections order filters page = runTransaction . Tx.statement () <$> pagina
     primary = case order of
       ByUpdated -> KeyColumn "updated_at" Desc (.updatedAt) timestamptzKey
       ByTitle -> KeyColumn "title_key" Asc (.titleKey) textKey
-    query = base <> visibleIds (Set.toList filters.visible) <> foldMap titleContains filters.search
-    visibleIds publications =
-      " AND c.collection_id = ANY ("
-        <> Snippet.encoderAndParam (Enc.nonNullable (Enc.array (Enc.dimension foldl' (Enc.element (Enc.nonNullable Enc.text))))) (map KindID.toText publications)
-        <> ")"
-    titleContains fragment = " AND c.title ILIKE " <> Snippet.param ("%" <> Text.concatMap escape fragment <> "%") <> " ESCAPE E'\\\\'"
-    escape character
-      | character `elem` ['%', '_', '\\'] = Text.pack ['\\', character]
-      | otherwise = Text.singleton character
+    query = base <> visibleIds filters.visible <> foldMap titleContains filters.search
+
+suggestCollections :: (Store :> es) => Set CollectionId -> Maybe Text -> Int64 -> Eff es [SuggestionRow]
+suggestCollections visible search limit =
+  runTransaction $ Tx.statement () (Snippet.toPreparableStatement query (Dec.rowList row))
+  where
+    row = SuggestionRow <$> column Dec.text <*> column Dec.text <*> column Dec.text
+    query =
+      "SELECT c.collection_id,c.title,c.owner FROM hanmoto.collections c WHERE c.status='active'"
+        <> visibleIds visible
+        <> maybe " ORDER BY c.updated_at DESC, c.collection_id" ranked search
+        <> " LIMIT "
+        <> Snippet.param limit
+    ranked fragment =
+      let prefix = escape fragment <> "%"
+       in titleContains fragment
+            <> " ORDER BY CASE WHEN btrim(c.title)"
+            <> matches prefix
+            <> " THEN 0"
+            <> " WHEN btrim(c.title)"
+            <> matches ("% " <> prefix)
+            <> " THEN 1 ELSE 2 END,"
+            <> " lower(btrim(c.title)), c.collection_id"
+
+visibleIds :: Set CollectionId -> Snippet
+visibleIds ids =
+  " AND c.collection_id = ANY ("
+    <> Snippet.encoderAndParam (Enc.nonNullable (Enc.array (Enc.dimension foldl' (Enc.element (Enc.nonNullable Enc.text))))) (map KindID.toText (Set.toList ids))
+    <> ")"
+
+titleContains :: Text -> Snippet
+titleContains fragment = " AND c.title" <> matches ("%" <> escape fragment <> "%")
+
+matches :: Text -> Snippet
+matches pat = " ILIKE " <> Snippet.param pat <> " ESCAPE E'\\\\'"
+
+escape :: Text -> Text
+escape = Text.concatMap $ \character ->
+  if elem character ['%', '_', '\\']
+    then Text.pack ['\\', character]
+    else Text.singleton character
 
 readCollection :: (Store :> es) => CollectionId -> Eff es (Maybe CollectionRow) -- active rows only
 readCollection c = runTransaction (Tx.statement () (Snippet.toPreparableStatement (base <> " AND c.collection_id=" <> Snippet.param (KindID.toText c)) (Dec.rowMaybe decoder)))

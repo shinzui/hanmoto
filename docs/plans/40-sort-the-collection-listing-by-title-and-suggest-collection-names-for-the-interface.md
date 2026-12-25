@@ -53,12 +53,13 @@ The second request answers with titles that start with the text first, then titl
 ## Progress
 
 - [x] (2026-12-25) M1 — Both collection orders passed forward and backward walks over 45 rows. The management and pagination suites confirmed `invalid_filter` for an unknown sort and `invalid_cursor` for a title cursor in update order. The full build, OpenAPI suite and regenerated schema check passed.
-- [ ] M2: `GET /v1/collections/suggestions` returns ranked, visibility-checked names with validated `q`, `relation` and `limit`, and the management and OpenAPI suites pass.
+- [x] (2026-12-25) M2 — The management suite verified ranking, literal matching, recent results, visibility, deletion and 400/401 responses. All 18 pagination tests and 15 OpenAPI tests passed, including tied suggestions, exact limits and both schemas. The full build and `just openapi-check` passed.
 - [ ] M3: The Hurl checks pass against a running server, the interface guide and API reference describe both requests, and ADR 011 records the two orderings.
 
 
 ## Surprises & Discoveries
 
+- The derived OpenAPI schema for `limit` advertised the full machine integer range. The generator now publishes the handler’s bounds and default while preserving the lenient `Int` parameter. The OpenAPI suite checks all three values and the absence of cursor parameters.
 - The listing half of the request already existed. `listCollections` shipped with [plan 36](36-create-and-govern-collections-through-the-management-api.md), so this plan extends it.
 
 
@@ -127,7 +128,7 @@ For the proof, vary the seeded collection titles in `PaginationTest.hs` among "B
 
 This milestone adds the autocomplete request.
 
-Add the route field `suggestions` to `CollectionsRoutes`, **between** `list` and `collection`. Servant tries fields in order, and the capture would otherwise treat the word `suggestions` as an identifier and answer 400 `collection_id`. The route takes optional lenient `q`, `relation` and `limit`, and replies with `CollectionSuggestions`. Register the operation identifier `suggestCollections` in `OpenApi.hs`.
+Add the route field `suggestions` to `CollectionsRoutes`, **between** `list` and `collection`. Servant tries fields in order, and the capture would otherwise treat the word `suggestions` as an identifier and answer 400 `collection_id`. The route takes optional lenient `q`, `relation` and `limit`, and replies with `CollectionSuggestions`. Register the operation identifier `suggestCollections` in `OpenApi.hs` and describe `q` and the accepted `limit` range and default in the generated contract.
 
 Add `suggestCollections` to the store module. It selects identifier, title and owner from active collections in the visible set. With text, it keeps titles that contain it, ignoring case, and orders them by rank, then lowercased title, then identifier. Without text, it orders by update time descending, then identifier. Reuse the wildcard escaping in `listCollections` by lifting `escape` and the identifier filter to module level, so `%`, `_` and `\` match literally. The ranked order is:
 
@@ -174,7 +175,9 @@ just openapi-check
 
 Each suite reports `PASS`, and `openapi-check` prints no difference. `just openapi` rewrites `docs/openapi.json`; its diff should contain only the additions named here.
 
-For M3, start a disposable server in one terminal and run the checks from another:
+For M3, use the local provider builds described in [Operate standalone](../user/operate-standalone.md). In the terminal running `just interface-test`, export `SHOMEI_SERVER` and `SHOMEI_ADMIN` as the absolute paths from `cabal list-bin exe:shomei-server` and `cabal list-bin exe:shomei-admin` in mori://shinzui/shomei. Set `EN_SERVER` and `EN_MIGRATE` the same way for `exe:en-server` and `exe:en-migrate` in mori://shinzui/en.
+
+Start a disposable server in one terminal and run the checks from another.
 
 ```bash
 just api-perimeter-server 18080

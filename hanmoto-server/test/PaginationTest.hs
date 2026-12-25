@@ -18,6 +18,7 @@ import Hanmoto.Administration.Api qualified as Admin
 import Hanmoto.Api (ServiceApi (..))
 import Hanmoto.Api.Page (PageOutcome (..))
 import Hanmoto.Api.Publication
+import Hanmoto.Api.Result (Outcome (Success))
 import Hanmoto.Client (collectionClient, publicationClient, serviceClient)
 import Hanmoto.Collection.Activity qualified as CA
 import Hanmoto.Collection.Api qualified as C
@@ -173,6 +174,13 @@ main =
                   id
                   (\request -> fmap (\row -> (Text.toLower row.title, row.collection)) <$> (collectionList (Just C.SortTitle) (clientPage request) >>= pageSuccess))
                   (pure (sort [(Text.toLower name, KindID.toText c) | (c, name) <- collectionRows])),
+                testCase "suggestions break title ties by ID and flag only additional matches" $ do
+                  let boardIds = sort [KindID.toText c | (c, "Board") <- collectionRows]
+                      suggest limit = must (runClientM (serviceClient.collections.suggestions token Nothing (Just "boa") Nothing limit) client)
+                      expected count = Success (C.CollectionSuggestions [C.CollectionSuggestion cid "Board" "fixture" | cid <- take count boardIds] (length boardIds > count))
+                  suggest Nothing >>= (@?= expected 10)
+                  suggest (Just 15) >>= (@?= expected 15)
+                  suggest (Just 20) >>= (@?= expected 20),
                 testCase "a title cursor cannot resume the default collection order" $ do
                   titles <- collectionList (Just C.SortTitle) (forwardPage 20 Nothing) >>= pageSuccess
                   collectionList Nothing (forwardPage 20 titles.pageInfo.endCursor) >>= \case

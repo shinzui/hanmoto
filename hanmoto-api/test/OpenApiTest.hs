@@ -41,6 +41,15 @@ main =
           mapM_ checkErrorMedia operations,
         testCase "paginated operations expose Relay arguments and a single 400 body" $
           mapM_ checkPagination [operation | (_, operation) <- operations, at "operationId" operation `elem` pageOperations],
+        testCase "collection suggestions expose bounded results without cursors" $ do
+          let operation = at "get" (at "/v1/collections/suggestions" (at "paths" doc))
+              params = case at "parameters" operation of
+                Array values -> [(at "name" p, at "schema" p) | p <- foldr (:) [] values, at "in" p == "query"]
+                _ -> []
+          at "operationId" operation @?= "suggestCollections"
+          sort (map fst params) @?= ["limit", "q", "relation"]
+          limit <- maybe (assertFailure "missing suggestion limit") pure (lookup "limit" params)
+          map (\key -> at key limit) ["minimum", "maximum", "default"] @?= map Number [1, 20, 10],
         testCase "cross-publication share listings expose their filters and nullable publication title" $ do
           let get path = at "get" (at path (at "paths" doc))
               filters operation = case at "parameters" operation of
@@ -72,6 +81,9 @@ main =
           validate "Problem" (Problems.problem Problems.badRequest "Example")
           let collection = C.CollectionSummary "col_test" "Board reviews" Nothing "owner" time time 1
           validate "CollectionSummary" collection
+          let suggestion = C.CollectionSuggestion "col_test" "Board reviews" "owner"
+          validate "CollectionSuggestion" suggestion
+          validate "CollectionSuggestions" (C.CollectionSuggestions [suggestion] True)
           validate "CollectionDetail" (C.CollectionDetail collection ["view"])
           validate "CollectionDraft" (C.CollectionDraft "Board reviews" Nothing)
           validate "CollectionResult" (C.CollectionResult "col_test" True)
@@ -254,6 +266,7 @@ servedPaths =
     "/v1/associations",
     "/v1/associations/resolve",
     "/v1/collections",
+    "/v1/collections/suggestions",
     "/v1/collections/{collection}",
     "/v1/collections/{collection}/activity",
     "/v1/collections/{collection}/owner",
