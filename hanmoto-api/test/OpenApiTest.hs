@@ -12,6 +12,7 @@ import Data.Time (UTCTime)
 import Hanmoto.Api.OpenApi (openApi)
 import Hanmoto.Api.Publication qualified as Publication
 import Hanmoto.Api.Result qualified as Problems
+import Hanmoto.Collection.Api qualified as C
 import Hanmoto.Events.Api qualified as Events
 import Hanmoto.Indexing.Api qualified as Indexing
 import Hanmoto.Session.Api (SessionView (..))
@@ -69,6 +70,12 @@ main =
           let time = read "2026-11-27 12:00:00 UTC" :: UTCTime
               view = Publication.PublicationSummary "pub_test" "Example" Nothing "active" Nothing time time Nothing 0 Nothing
           validate "Problem" (Problems.problem Problems.badRequest "Example")
+          let collection = C.CollectionSummary "col_test" "Board reviews" Nothing "owner" time time 1
+          validate "CollectionSummary" collection
+          validate "CollectionDetail" (C.CollectionDetail collection ["view"])
+          validate "CollectionDraft" (C.CollectionDraft "Board reviews" Nothing)
+          validate "CollectionResult" (C.CollectionResult "col_test" True)
+          validate "CollectionActivityEntry" (C.CollectionActivityEntry "1" (C.CollectionActivityKindWire minBound) time "owner" Nothing False (Just "Board reviews") Nothing Nothing Nothing)
           validate "PublicationSummary" view
           validate "PublicationDetail" (Publication.PublicationDetail view ["view"] True)
           validate "PublicationAnalytics" (Publication.PublicationAnalytics False)
@@ -152,7 +159,7 @@ nonProblemErrorOperations :: [Value]
 nonProblemErrorOperations = ["getLiveness", "getReadiness"]
 
 pageOperations :: [Value]
-pageOperations = ["listPublications", "listRevisions", "listPublicationRoles", "listPublicationShares", "listCreatorShares", "listPublicationLabels", "listPublicationActivity", "listAdministrativePublications", "listAdministrativeShares", "listAdministrators", "listAssociationChanges", "listPublicationEvents"]
+pageOperations = ["listCollections", "listCollectionActivity", "listCollectionRoles", "listPublications", "listRevisions", "listPublicationRoles", "listPublicationShares", "listCreatorShares", "listPublicationLabels", "listPublicationActivity", "listAdministrativePublications", "listAdministrativeShares", "listAdministrators", "listAssociationChanges", "listPublicationEvents"]
 
 checkErrorMedia :: (Key, Value) -> IO ()
 checkErrorMedia (path, operation) = do
@@ -233,6 +240,12 @@ servedPaths =
     "/v1/admin/shares",
     "/v1/associations",
     "/v1/associations/resolve",
+    "/v1/collections",
+    "/v1/collections/{collection}",
+    "/v1/collections/{collection}/activity",
+    "/v1/collections/{collection}/owner",
+    "/v1/collections/{collection}/roles",
+    "/v1/collections/{collection}/roles/{role}",
     "/v1/events",
     "/v1/publications",
     "/v1/publications/{publication}",

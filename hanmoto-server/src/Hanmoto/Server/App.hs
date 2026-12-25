@@ -4,6 +4,7 @@ import Data.Aeson (encode, object, (.=))
 import Data.KindID qualified as KindID
 import Hanmoto.Administration.Handler (administrationServer)
 import Hanmoto.Api (ServiceApi (..))
+import Hanmoto.Collection.Handler (collectionServer)
 import Hanmoto.Events.Handler (eventServer)
 import Hanmoto.Indexing.Handler (indexingServer)
 import Hanmoto.Publication.Analytics (verifyPolicyAuthorization)
@@ -29,6 +30,7 @@ serveRoutes :: Maybe Management -> ProbeCheck -> ProbeCheck -> ServiceApi (AsSer
 serveRoutes settings liveCheck readyCheck =
   ServiceApi
     { health = healthServer liveCheck readyCheck,
+      collections = collectionServer settings,
       management = managementServer settings,
       shares = creatorShares settings,
       session = sessionServer settings,

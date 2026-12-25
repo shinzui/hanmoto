@@ -27,6 +27,10 @@ module Hanmoto.Api.Result
     pageLimit,
     uploadId,
     revisionId,
+    collectionId,
+    collectionUnavailable,
+    collectionConflict,
+    collectionExists,
     publicationId,
     entryPath,
     path,
@@ -224,6 +228,10 @@ problemCatalog =
     pageLimit,
     uploadId,
     revisionId,
+    collectionId,
+    collectionUnavailable,
+    collectionConflict,
+    collectionExists,
     publicationId,
     entryPath,
     path,
@@ -380,3 +388,9 @@ storageUnavailable = ProblemSpec "storage_unavailable" 503 "Dependency unavailab
 
 thumbnailUnavailable :: ProblemSpec
 thumbnailUnavailable = ProblemSpec "thumbnail_unavailable" 404 "Thumbnail unavailable" False
+
+collectionId, collectionUnavailable, collectionConflict, collectionExists :: ProblemSpec
+collectionId = ProblemSpec "collection_id" 400 "Invalid request" False
+collectionUnavailable = ProblemSpec "collection_unavailable" 404 "Collection unavailable" False
+collectionConflict = ProblemSpec "collection_conflict" 409 "Conflict" False
+collectionExists = ProblemSpec "collection_exists" 409 "Conflict" False

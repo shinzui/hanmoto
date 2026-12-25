@@ -40,6 +40,8 @@ library
   hs-source-dirs: src
   exposed-modules:
     Hanmoto.Bootstrap
+    Hanmoto.Collection.Activity
+    Hanmoto.Collection.Store
     Hanmoto.Generated.Conformance
     Hanmoto.Integration.Events
     Hanmoto.Prelude

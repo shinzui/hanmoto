@@ -41,6 +41,7 @@ library
     Hanmoto.Api.Publication.Access
     Hanmoto.Api.Publication.Activity
     Hanmoto.Api.Result
+    Hanmoto.Collection.Api
     Hanmoto.Events.Api
     Hanmoto.Indexing.Api
     Hanmoto.Session.Api

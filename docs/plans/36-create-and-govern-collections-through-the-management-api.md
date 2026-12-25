@@ -23,6 +23,11 @@ provenance:
       at: 2026-12-25T15:39:23Z
       mode: "update"
       note: "Bind operation kind to each fingerprint and guard deletion against unfinished membership changes under the exclusive lock."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-25T15:58:11Z
+      mode: "implement"
+      note: "Implement collection lifecycle, governance, paged reads, deletion recovery and HTTP checks."
 ---
 
 # Create and govern collections through the management API
@@ -58,17 +63,19 @@ curl -sS "$HANMOTO_URL/v1/collections/$COLLECTION" -H "Authorization: Bearer $HA
 
 ## Progress
 
-- [ ] M1, a collection exists. The migration, the storage modules, the journal and fence, and the routes `createCollection`, `getCollection`, `listCollections` and `renameCollection` pass the in-process management and pagination suites. `GET /v1/session` reports `create_collection`, and the OpenAPI test accepts the four operations.
-- [ ] M2, roles and audit. `listCollectionRoles`, `setCollectionRole`, `transferCollectionOwner` and `listCollectionActivity` pass the in-process suite, including a replayed grant that records one activity entry and an administrator's grant recorded as `administrative: true`.
-- [ ] M3, deletion and the HTTP checks. `deleteCollection` releases seeded members, leaves a tombstone and resumes after an interrupted En call. `tests/api/collections.hurl` validates in the workspace, the perimeter suite passes against the real binary, and `just openapi-check` shows no difference.
+- [x] M1 passed on 2026-12-25. The management, pagination and OpenAPI tests covered collection creation, visibility, replay and rename. The migration, the storage modules, the journal and fence, and the routes `createCollection`, `getCollection`, `listCollections` and `renameCollection` pass the in-process management and pagination suites. `GET /v1/session` reports `create_collection`, and the OpenAPI test accepts the four operations.
+- [x] M2 passed on 2026-12-25 with the role and activity tests and the tied-time pagination walk. `listCollectionRoles`, `setCollectionRole`, `transferCollectionOwner` and `listCollectionActivity` pass the in-process suite, including a replayed grant that records one activity entry and an administrator's grant recorded as `administrative: true`.
+- [x] M3 passed on 2026-12-25. Recovery by receipt, another delete and the worker all passed, along with both pending-link checks and all 12 perimeter requests. `deleteCollection` releases seeded members, leaves a tombstone and resumes after an interrupted En call. `tests/api/collections.hurl` validates in the workspace, the perimeter suite passes against the real binary, and `just openapi-check` shows no difference.
 
 
 ## Surprises & Discoveries
 
-(None yet.)
+The standalone executable and the management test both import the recovery function, so the server library exposes the handler module.
 
 
 ## Decision Log
+
+On 2026-12-25 the nine routes were compiled together because they share two Servant records and one journal. The management scenarios and pagination checks verify the milestones separately. Completion locks the receipt with SELECT FOR UPDATE and writes the actual result after projecting the change in the same transaction. This allows an unchanged rename to return false. Activity keys use the operation fingerprint so separators in an actor or key cannot cause collisions.
 
 - Decision: An unfinished `create` intent is the reservation of a collection identifier. `hanmoto.collections` has no provisioning status, and the row is inserted by the transaction that finishes the intent.
   Rationale: The MasterPlan fixes the row's status to `active` or `deleted`. [ADR 005](../adr/005-gate-management-on-publication-authority.md) only requires that the intent be recorded in PostgreSQL before the ownership tuples are written, and the journal row does that. A collection therefore becomes readable only after its tuples exist.
@@ -106,7 +113,7 @@ curl -sS "$HANMOTO_URL/v1/collections/$COLLECTION" -H "Authorization: Bearer $HA
 
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+All nine operations shipped together. The build, management suite, both collection pagination walks, OpenAPI suite, generated document comparison, Hurl validation and perimeter run passed. PostgreSQL retains only the deletion receipt and deletion activity after release. EP-37 adds publication-side activity. No friction entries required triage.
 
 
 ## Context and Orientation
@@ -212,7 +219,7 @@ CREATE INDEX collection_activity_feed
 
 **Storage in `hanmoto-core`.** Add `hanmoto-core/src/Hanmoto/Collection/Store.hs` and `hanmoto-core/src/Hanmoto/Collection/Activity.hs` and list both under `exposed-modules` in `hanmoto-core/hanmoto-core.cabal`. `Store` reads and writes `collections` and `collection_members`. Its `listCollections` follows `listCatalog` in `Hanmoto.Publication.Catalog`: a `SortSpec` of `updated_at` descending then `collection_id` ascending, the visible identifiers bound as one `text[]` parameter, `status = 'active'`, an optional title search with `%`, `_` and `\` escaped, and `publicationCount` as a correlated count over `collection_members`. `Activity` mirrors `Hanmoto.Publication.Activity`: a kind enumeration with its text form, `recordCollectionActivity`, which inserts with `ON CONFLICT (collection_id, source_key) DO NOTHING` and, when it inserted, raises the collection's `updated_at` to the entry's time, and a page reader sorted by `recorded_at` descending then `activity_id` ascending.
 
-**The journal and the fence.** Add `hanmoto-server/src/Hanmoto/Server/CollectionJournal.hs`, exposed in `hanmoto-server/hanmoto-server.cabal` beside `Hanmoto.Server.RoleJournal`, and written the same way. `withCollectionFence settings mode collection action` copies `withRoleFence` with the key `hanmoto:collection:<id>`; `ExclusiveFence` calls `pg_advisory_lock` and `SharedFence` calls `pg_advisory_lock_shared`. A `CollectionIntent` carries the actor, the agent session, the operation key, the fingerprint, the `administrative` flag and a `CollectionAction`, which is one of create, rename, role change, transfer and delete with the data each needs. `reserveCollectionIntent` inserts the row, `readCollectionIntent` finds the caller's row by actor and key, `pendingCollectionIntent` finds the unfinished row, and `finishCollectionIntent` is one `Hasql.Transaction` that claims the row with `UPDATE … WHERE result IS NULL RETURNING`, applies the action to the tables, records its activity and stores the `CollectionResult`. If the row was already finished it changes nothing and returns the stored result.
+**The journal and the fence.** Add `hanmoto-server/src/Hanmoto/Server/CollectionJournal.hs`, exposed in `hanmoto-server/hanmoto-server.cabal` beside `Hanmoto.Server.RoleJournal`, and written the same way. `withCollectionFence settings mode collection action` copies `withRoleFence` with the key `hanmoto:collection:<id>`; `ExclusiveFence` calls `pg_advisory_lock` and `SharedFence` calls `pg_advisory_lock_shared`. A `CollectionIntent` carries the actor, the agent session, the operation key, the fingerprint, the `administrative` flag and a `CollectionAction`, which is one of create, rename, role change, transfer and delete with the data each needs. `reserveCollectionIntent` inserts the row, `readCollectionIntent` finds the caller's row by actor and key, `pendingCollectionIntent` finds the unfinished row, and `finishCollectionIntent` is one `Hasql.Transaction` that locks the receipt with `SELECT … FOR UPDATE`, applies the action to the tables, records its activity and stores the `CollectionResult`. If the row was already finished it changes nothing and returns the stored result.
 
 **The API module.** Add `hanmoto-api/src/Hanmoto/Collection/Api.hs`, exposed in `hanmoto-api/hanmoto-api.cabal`. Export `Retriable` from `Hanmoto.Api.Publication`. Define `CollectionDraft`, `CollectionSummary`, `CollectionDetail` and `CollectionResult` as the MasterPlan gives them, deriving `FromJSON`, `ToJSON` and `ToSchema` generically as `PublicationDraft` does, and the two route records, with the fields `list`, `create`, `detail` and `rename` in this milestone. The `relation` parameter reuses `PublicationRelationFilter`, whose parameter schema is already declared in `hanmoto-api/src/Hanmoto/Api/OpenApi.hs`. Mount the routes in `ServiceApi` in `hanmoto-api/src/Hanmoto/Api.hs` as `collections :: mode :- "v1" :> "collections" :> NamedRoutes CollectionsRoutes`. In `hanmoto-api/src/Hanmoto/Api/Result.hs` add, export and append to `problemCatalog`: `collectionId` (`collection_id`, 400, "Invalid request"), `collectionUnavailable` (`collection_unavailable`, 404, "Collection unavailable"), `collectionExists` (`collection_exists`, 409, "Conflict") and `collectionConflict` (`collection_conflict`, 409, "Conflict"), none retryable. Add `collectionClient` to `hanmoto-client/src/Hanmoto/Client.hs` beside `publicationClient`.
 
@@ -226,7 +233,7 @@ CREATE INDEX collection_activity_feed
 6. Build the action and compute `administrative` as the negation of `holdsDirectlyOn principal permission (ExistingCollection collection)`. It is false for create.
 7. Reserve the intent, then apply it.
 
-Applying an intent performs its En write, if it has one, under the fingerprint as mutation key, then runs `finishCollectionIntent`. Create validates a non-blank title (400 `title`) and chooses the owner as `createPublication` does: a person owns what they create; an agent's accountable owner becomes owner and the agent becomes editor; an unowned agent is 403 `owner_required`; an agent whose owner cannot be read is 503 `authorization_unavailable`. Its En write is `changeCollectionRelations` with those roles and `LinkPolicy` in one batch, and its finishing transaction inserts the row and records `created`. Rename (fresh `Manage`) validates the title, has no En write, updates the row only if the title or description differs, records `renamed` only then, and reports that as `changed`. Activity source keys are `<kind>:<actor>:<operation key>`, so one intent records at most one entry.
+Applying an intent performs its En write, if it has one, under the fingerprint as mutation key, then runs `finishCollectionIntent`. Create validates a non-blank title (400 `title`) and chooses the owner as `createPublication` does: a person owns what they create; an agent's accountable owner becomes owner and the agent becomes editor; an unowned agent is 403 `owner_required`; an agent whose owner cannot be read is 503 `authorization_unavailable`. Its En write is `changeCollectionRelations` with those roles and `LinkPolicy` in one batch, and its finishing transaction inserts the row and records `created`. Rename (fresh `Manage`) validates the title, has no En write, updates the row only if the title or description differs, records `renamed` only then, and reports that as `changed`. Activity source keys are `<kind>:<fingerprint>`, so one intent records at most one entry.
 
 `getCollection` reads the active row and requires `View`, answering 404 `collection_unavailable` for a missing row and for a denied caller alike, then asks `checkMany` for `View`, `Contribute`, `Manage` and `Erase` and names the granted ones `view`, `contribute`, `manage` and `delete`. `listCollections` maps `relation` to a permission (`any` to `View`, `owned` to `Own`, `managed` to `Manage`, `editable` to `Contribute`), rejects a `q` containing a NUL character with `invalidFilter`, calls `Auth.verifyCallerProof` and `lookupCollections`, and pages the intersection with `readPage`. An administrator receives every collection because each is policy-linked at creation.
 

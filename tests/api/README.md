@@ -21,6 +21,10 @@ hurl-workbench --workspace hurl-workbench.dhall test recipe publications \
   --variable publication_id=<fresh-publication-id>
 ```
 
+The mutating `collections` recipe uses the same stack and creator token.
+Pass a fresh `col_` TypeID as `collection_id`. It checks creation and delete
+replays, rename, listing, roles, activity and the final missing collection.
+
 The read-only `collaborators`, `shares` and `labels` recipes take an active
 publication ID as `publication` and a management bearer token through
 `HANMOTO_TEST_MANAGER_TOKEN`. To run them locally, pass the standalone server

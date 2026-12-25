@@ -6,6 +6,7 @@ in Schema.Workspace::{
   , parameters =
       [ Schema.Parameter::{ name = "base_url", defaultValue = Some "http://127.0.0.1:8080" }
       , Schema.Parameter::{ name = "ui_origin", defaultValue = Some "https://ui.hanmoto.test" }
+      , Schema.Parameter::{ name = "collection_id" }
       , Schema.Parameter::{ name = "publication_id" }
       , Schema.Parameter::{ name = "publication" }
       , Schema.Parameter::{ name = "admin_guest_path" , kind = Schema.ParameterKind.Secret }
@@ -58,6 +59,7 @@ in Schema.Workspace::{
       , Schema.Fragment::{ name = "administrator", path = "tests/api/journeys/administrator.hurl" }
       , Schema.Fragment::{ name = "administration", path = "tests/api/administration.hurl" }
       , Schema.Fragment::{ name = "activity", path = "tests/api/activity.hurl" }
+      , Schema.Fragment::{ name = "collections", path = "tests/api/collections.hurl" }
       , Schema.Fragment::{ name = "publications", path = "tests/api/publications.hurl" }
       ]
   , workflows =
@@ -70,6 +72,7 @@ in Schema.Workspace::{
       , Schema.Workflow::{ name = "administrator-journey", fragments = [ "administrator" ], parameters = [ "base_url", "owner_subject", "collaborator_subject", "owner_token", "collaborator_token", "administrator_subject", "administrator_token", "journey_key", "admin_target", "archived_target", "admin_revision", "admin_share", "admin_guest_host", "admin_guest_path" ] }
       , Schema.Workflow::{ name = "administration", fragments = [ "administration" ], parameters = [ "base_url", "admin_token", "publication" ] }
       , Schema.Workflow::{ name = "activity", fragments = [ "activity" ], parameters = [ "base_url", "manager_token", "publication" ] }
+      , Schema.Workflow::{ name = "collections", fragments = [ "collections" ], parameters = [ "base_url", "person_token", "collection_id" ] }
       , Schema.Workflow::{ name = "publications", fragments = [ "publications" ], parameters = [ "base_url", "person_token", "publication_id" ] }
       ]
   , recipes =
@@ -82,6 +85,7 @@ in Schema.Workspace::{
       , Schema.Recipe::{ name = "administrator-journey", workflow = "administrator-journey", safety = Schema.Safety.Mutating }
       , Schema.Recipe::{ name = "administration", workflow = "administration", safety = Schema.Safety.Mutating }
       , Schema.Recipe::{ name = "activity", workflow = "activity", safety = Schema.Safety.ReadOnly }
+      , Schema.Recipe::{ name = "collections", workflow = "collections", safety = Schema.Safety.Mutating }
       , Schema.Recipe::{ name = "publications", workflow = "publications", safety = Schema.Safety.Mutating }
       ]
   , suites =

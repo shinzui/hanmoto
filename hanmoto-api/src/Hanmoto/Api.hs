@@ -5,6 +5,7 @@ import GHC.Generics (Generic)
 import Hanmoto.Administration.Api (AdministrationRoutes)
 import Hanmoto.Api.Page (Paged)
 import Hanmoto.Api.Publication (Credentials, ManagementRoutes, PublicationShareView, ShareStatusFilter)
+import Hanmoto.Collection.Api (CollectionsRoutes)
 import Hanmoto.Events.Api (EventRoutes)
 import Hanmoto.Indexing.Api (IndexingRoutes)
 import Hanmoto.Session.Api (SessionRoutes)
@@ -15,6 +16,7 @@ import Servant.Health
 
 data ServiceApi mode = ServiceApi
   { health :: mode :- "health" :> NamedRoutes HealthApi,
+    collections :: mode :- "v1" :> "collections" :> NamedRoutes CollectionsRoutes,
     management :: mode :- "v1" :> "publications" :> NamedRoutes ManagementRoutes,
     shares ::
       mode

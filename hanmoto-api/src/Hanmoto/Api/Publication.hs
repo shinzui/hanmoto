@@ -5,6 +5,7 @@ module Hanmoto.Api.Publication
   ( ManagementRoutes (..),
     PublicationRoutes (..),
     Credentials,
+    Retriable,
     Reply,
     PublicationDraft (..),
     ManifestDraft (..),

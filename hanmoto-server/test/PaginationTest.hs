@@ -18,7 +18,10 @@ import Hanmoto.Administration.Api qualified as Admin
 import Hanmoto.Api (ServiceApi (..))
 import Hanmoto.Api.Page (PageOutcome (..))
 import Hanmoto.Api.Publication
-import Hanmoto.Client (publicationClient, serviceClient)
+import Hanmoto.Client (collectionClient, publicationClient, serviceClient)
+import Hanmoto.Collection.Activity qualified as CA
+import Hanmoto.Collection.Api qualified as C
+import Hanmoto.Collection.Store qualified as Collections
 import Hanmoto.Migrations.TestSupport (withHanmotoSuite)
 import Hanmoto.Publication.Grant qualified as Grant
 import Hanmoto.Publication.Identity (PublicationId)
@@ -60,6 +63,7 @@ main =
   withHanmotoSuite $ \fixture ->
     withFreshResourceStoresSameDatabaseWithConnection fixture $ \connection ((_, StoreRunner runStore), _) ->
       withSystemTempDirectory "hanmoto-pagination" $ \root -> do
+        collections <- replicateM 45 (KindID.genKindID @"col")
         ids <- replicateM 45 (KindID.genKindID @"pub")
         history <- KindID.genKindID @"pub"
         key <- maybe (assertFailure "invalid fixture operation key") pure (operationKey "pagination")
@@ -77,12 +81,18 @@ main =
               Auth.unavailableAuthority
                 { Auth.authenticate = \token -> pure (if token == "fixture" then Right principal else Left Auth.InvalidCredentials),
                   Auth.check = \_ _ _ -> pure (Right ()),
+                  Auth.lookupCollections = \_ _ -> pure (Right (Set.fromList collections)),
                   Auth.lookup = \_ permission -> pure (Right (Set.fromList (if permission == Auth.ShareInternal then history : ids else ids)))
                 }
             grants = ViewGrantConfig (pure signer) domain 600 (pure time)
             settings = Management authority publisher runStore "https://shell.test" Nothing (Just grants) Nothing (const (pure AssociationUnavailable)) [] unavailableMori Nothing
         must (runStore (submitPublication history (CommandActor "fixture" Nothing) key (CreatePublication "fixture" (PublicationMetadata "History" Nothing)))) >>= either (assertFailure . show) (const (pure ()))
         must (runStore (runTransaction (Tx.statement (toJSON catalogValues) seedCatalog)))
+        firstCollection <- maybe (assertFailure "missing collection") pure (Set.lookupMin (Set.fromList collections))
+        let activityKeys = map (Text.pack . show) [1 :: Int .. 45]
+        must $ runStore $ runTransaction $ do
+          mapM_ (\c -> Collections.insertCollection c "Board" Nothing "fixture" "fixture" time) collections
+          mapM_ (\source -> CA.recordCollectionActivity (CA.CollectionActivityRecord firstCollection source time CA.CollectionCreated "fixture" Nothing False (object ["title" .= source]))) activityKeys
         revisions <- replicateM 105 (KindID.genKindID @"rev")
         let historyRows =
               [ object
@@ -134,6 +144,8 @@ main =
           manager <- newManager defaultManagerSettings
           let client = mkClientEnv manager (BaseUrl Http "127.0.0.1" port "")
               token = Just "Bearer fixture"
+              collectionList request = must (runClientM (serviceClient.collections.list token Nothing (clientPage request) Nothing Nothing) client) >>= pageSuccess
+              collectionActivity request = must (runClientM ((collectionClient (KindID.toText firstCollection)).activity token Nothing (clientPage request)) client) >>= pageSuccess
               list page query = must (runClientM (serviceClient.management.list token Nothing page Nothing Nothing query) client) >>= pageSuccess
               historyClient include request =
                 must (runClientM ((publicationClient (KindID.toText history)).history token Nothing (clientPage request) include) client)
@@ -153,7 +165,9 @@ main =
           defaultMain $
             testGroup
               "management Relay pagination"
-              [ testConformance
+              [ testConformance "collections with tied update times" (defaultConformanceConfig 20) id (\request -> fmap (.collection) <$> collectionList request) (pure (sort (map KindID.toText collections))),
+                testConformance "collection activity with tied times" (defaultConformanceConfig 20) id (\request -> fmap (.title) <$> collectionActivity request) (pure (map Just activityKeys)),
+                testConformance
                   "publication list walks tied update times"
                   (defaultConformanceConfig 20)
                   id

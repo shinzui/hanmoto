@@ -22,6 +22,7 @@ import Data.Text.Encoding (encodeUtf8)
 import Data.Time (addUTCTime, getCurrentTime)
 import Effectful (Eff, runEff)
 import Effectful.Error.Static (runErrorNoCallStack)
+import Hanmoto.Collection.Handler (recoverCollectionDeletes)
 import Hanmoto.Integration.Events qualified as Integration
 import Hanmoto.Publication.Analytics (PolicyReaderToken, policyReaderToken)
 import Hanmoto.Publication.Grant qualified as Grant
@@ -388,13 +389,14 @@ withStandalone connection config action = do
           now <- getCurrentTime
           _ <- runDatabase (runTransaction (Integration.pruneFactsTx (addUTCTime (negate (fromIntegral days * 86_400)) now)))
           threadDelay 3_600_000_000
+    let recoverCollections = forever $ recoverCollectionDeletes management >> threadDelay 30_000_000
     let recoverAnalytics = forM_ config.analyticsReader $ \_ -> forever $ do
           _ <- runDatabase recoverAnalyticsConfirmations
           threadDelay 30_000_000
     let captureThumbnails = forM_ (liftA2 (,) renderer config.rendererToken) $ \(endpoint, token) ->
           runThumbnailWorker (ThumbnailWorker publisher runDatabase manager endpoint token)
         mirrorTeams = forM_ meibo (reconcileMeiboTeams manager en)
-    withAsync reconcile $ \_ ->
+    withAsync recoverCollections $ \_ -> withAsync reconcile $ \_ ->
       withAsync mirrorTeams $ \_ ->
         withAsync pruneFacts $ \_ ->
           withAsync recoverAnalytics $ \_ ->

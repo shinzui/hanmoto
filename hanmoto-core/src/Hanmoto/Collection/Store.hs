@@ -1,0 +1,153 @@
+{-# LANGUAGE MultilineStrings #-}
+
+module Hanmoto.Collection.Store (CollectionRow (..), CollectionFilter (..), CollectionState (..), listCollections, readCollection, collectionState, insertCollection, renameCollectionRow, setCollectionOwner, entombCollection, readMembership, putMembership, deleteMembership, releaseMembers) where
+
+import Data.Aeson (object, (.=))
+import Data.Int (Int64)
+import Data.KindID qualified as KindID
+import Data.List.NonEmpty (NonEmpty (..))
+import Data.Set (Set)
+import Data.Set qualified as Set
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Time (UTCTime)
+import Effectful (Eff, (:>))
+import Hanmoto.Publication.Identity (CollectionId, PublicationId)
+import Hasql.Decoders qualified as Dec
+import Hasql.DynamicStatements.Snippet (Snippet)
+import Hasql.DynamicStatements.Snippet qualified as Snippet
+import Hasql.Encoders qualified as Enc
+import Hasql.Statement (preparable)
+import Hasql.Transaction qualified as Tx
+import Kiroku.Store.Effect (Store)
+import Kiroku.Store.Transaction (runTransaction)
+import Relay.Pagination (Connection, CursorError, PageRequest)
+import Relay.Pagination.Hasql
+
+data CollectionRow = CollectionRow
+  { collection :: !Text,
+    title :: !Text,
+    description :: !(Maybe Text),
+    owner :: !Text,
+    createdAt :: !UTCTime,
+    updatedAt :: !UTCTime,
+    publicationCount :: !Int64
+  }
+
+data CollectionFilter = CollectionFilter {visible :: !(Set CollectionId), search :: !(Maybe Text)}
+
+data CollectionState = CollectionActive | CollectionTombstone
+  deriving stock (Eq, Show)
+
+base :: Snippet
+base =
+  """
+  SELECT c.collection_id,c.title,c.description,c.owner,c.created_at,c.updated_at,
+  (SELECT count(*) FROM hanmoto.collection_members m WHERE m.collection_id=c.collection_id)
+  FROM hanmoto.collections c WHERE c.status='active'
+  """
+
+decoder :: Dec.Row CollectionRow
+decoder =
+  CollectionRow
+    <$> column Dec.text
+    <*> column Dec.text
+    <*> Dec.column (Dec.nullable Dec.text)
+    <*> column Dec.text
+    <*> column Dec.timestamptz
+    <*> column Dec.timestamptz
+    <*> column Dec.int8
+
+column :: Dec.Value a -> Dec.Row a
+column = Dec.column . Dec.nonNullable
+
+listCollections :: (Store :> es) => CollectionFilter -> PageRequest -> Either CursorError (Eff es (Connection CollectionRow))
+listCollections filters page = runTransaction . Tx.statement () <$> paginate sortSpec page query decoder
+  where
+    sortSpec = SortSpec (KeyColumn "updated_at" Desc (.updatedAt) timestamptzKey :| [KeyColumn "collection_id" Asc (.collection) textKey])
+    query = base <> visibleIds (Set.toList filters.visible) <> foldMap titleContains filters.search
+    visibleIds publications =
+      " AND c.collection_id = ANY ("
+        <> Snippet.encoderAndParam (Enc.nonNullable (Enc.array (Enc.dimension foldl' (Enc.element (Enc.nonNullable Enc.text))))) (map KindID.toText publications)
+        <> ")"
+    titleContains fragment = " AND c.title ILIKE " <> Snippet.param ("%" <> Text.concatMap escape fragment <> "%") <> " ESCAPE E'\\\\'"
+    escape character
+      | character `elem` ['%', '_', '\\'] = Text.pack ['\\', character]
+      | otherwise = Text.singleton character
+
+readCollection :: (Store :> es) => CollectionId -> Eff es (Maybe CollectionRow) -- active rows only
+readCollection c = runTransaction (Tx.statement () (Snippet.toPreparableStatement (base <> " AND c.collection_id=" <> Snippet.param (KindID.toText c)) (Dec.rowMaybe decoder)))
+
+textParam :: Enc.Params Text
+textParam = Enc.param (Enc.nonNullable Enc.text)
+
+collectionState :: (Store :> es) => CollectionId -> Eff es (Maybe CollectionState)
+collectionState c = runTransaction $ Tx.statement (KindID.toText c) $ preparable "SELECT status='active' FROM hanmoto.collections WHERE collection_id=$1" textParam (Dec.rowMaybe ((\active -> if active then CollectionActive else CollectionTombstone) <$> column Dec.bool))
+
+insertCollection :: CollectionId -> Text -> Maybe Text -> Text -> Text -> UTCTime -> Tx.Transaction () -- title, description, owner, creator
+insertCollection c title description owner creator instant =
+  Tx.statement (object ["id" .= c, "title" .= title, "description" .= description, "owner" .= owner, "creator" .= creator, "instant" .= instant]) $
+    preparable
+      """
+      INSERT INTO hanmoto.collections (collection_id,title,description,status,owner,created_by,created_at,updated_at)
+      SELECT id,title,description,'active',owner,creator,instant,instant
+      FROM jsonb_to_record($1) AS r(id text,title text,description text,owner text,creator text,instant timestamptz)
+      """
+      (Enc.param (Enc.nonNullable Enc.jsonb))
+      Dec.noResult
+
+renameCollectionRow :: CollectionId -> Text -> Maybe Text -> Tx.Transaction Bool
+renameCollectionRow c title description =
+  Tx.statement (object ["id" .= c, "title" .= title, "description" .= description]) $
+    preparable
+      """
+      UPDATE hanmoto.collections SET title=$1->>'title', description=$1->>'description'
+      WHERE collection_id=$1->>'id' AND status='active'
+        AND (title,description) IS DISTINCT FROM ($1->>'title',$1->>'description')
+      """
+      (Enc.param (Enc.nonNullable Enc.jsonb))
+      ((> 0) <$> Dec.rowsAffected)
+
+setCollectionOwner :: CollectionId -> Text -> Tx.Transaction ()
+setCollectionOwner c owner =
+  Tx.statement (object ["id" .= c, "owner" .= owner]) $
+    preparable "UPDATE hanmoto.collections SET owner=$1->>'owner' WHERE collection_id=$1->>'id' AND status='active'" (Enc.param (Enc.nonNullable Enc.jsonb)) Dec.noResult
+
+entombCollection :: CollectionId -> Tx.Transaction ()
+entombCollection c =
+  Tx.statement (KindID.toText c) $
+    preparable "UPDATE hanmoto.collections SET status='deleted', title=NULL, description=NULL WHERE collection_id=$1" textParam Dec.noResult
+
+collectionDecoder :: Dec.Row CollectionId
+collectionDecoder = column (Dec.refine (either (Left . Text.pack . show) Right . KindID.parseText @"col") Dec.text)
+
+readMembership :: PublicationId -> Tx.Transaction (Maybe CollectionId)
+readMembership p =
+  Tx.statement (KindID.toText p) $
+    preparable "SELECT collection_id FROM hanmoto.collection_members WHERE publication_id=$1" textParam (Dec.rowMaybe collectionDecoder)
+
+putMembership :: PublicationId -> CollectionId -> Text -> UTCTime -> Tx.Transaction Bool -- upsert; True if the row changed
+putMembership p c who instant =
+  Tx.statement (object ["pub" .= p, "col" .= c, "actor" .= who, "instant" .= instant]) $
+    preparable
+      """
+      INSERT INTO hanmoto.collection_members AS m (publication_id,collection_id,added_by,added_at)
+      SELECT pub,col,actor,instant FROM jsonb_to_record($1) AS r(pub text,col text,actor text,instant timestamptz)
+      ON CONFLICT (publication_id) DO UPDATE SET collection_id=excluded.collection_id,added_by=excluded.added_by,added_at=excluded.added_at
+      WHERE m.collection_id <> excluded.collection_id
+      """
+      (Enc.param (Enc.nonNullable Enc.jsonb))
+      ((> 0) <$> Dec.rowsAffected)
+
+deleteMembership :: PublicationId -> Tx.Transaction (Maybe CollectionId) -- the collection it left
+deleteMembership p =
+  Tx.statement (KindID.toText p) $
+    preparable "DELETE FROM hanmoto.collection_members WHERE publication_id=$1 RETURNING collection_id" textParam (Dec.rowMaybe collectionDecoder)
+
+releaseMembers :: CollectionId -> Tx.Transaction [PublicationId] -- delete all, return them
+releaseMembers c =
+  Tx.statement (KindID.toText c) $
+    preparable
+      "DELETE FROM hanmoto.collection_members WHERE collection_id=$1 RETURNING publication_id"
+      textParam
+      (Dec.rowList (column (Dec.refine (either (Left . Text.pack . show) Right . KindID.parseText @"pub") Dec.text)))

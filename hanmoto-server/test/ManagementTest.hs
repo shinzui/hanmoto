@@ -23,7 +23,10 @@ import Hanmoto.Api (ServiceApi (..))
 import Hanmoto.Api.Page (PageOutcome (..))
 import Hanmoto.Api.Publication
 import Hanmoto.Api.Result (Outcome (..), Problem (..))
-import Hanmoto.Client (publicationClient, serviceClient)
+import Hanmoto.Client (collectionClient, publicationClient, serviceClient)
+import Hanmoto.Collection.Api qualified as C
+import Hanmoto.Collection.Handler (recoverCollectionDeletes)
+import Hanmoto.Collection.Store qualified as Collections
 import Hanmoto.Migrations.TestSupport (withHanmotoSuite)
 import Hanmoto.Publication.Analytics (policyAuthorization, policyReaderToken)
 import Hanmoto.Publication.Grant qualified as Grant
@@ -36,12 +39,18 @@ import Hanmoto.Server.App (mkAppWithManagement)
 import Hanmoto.Server.Authority qualified as Auth
 import Hanmoto.Server.Management (AssociationLookup (..), Management (..), ViewGrantConfig (..), subjectText)
 import Hanmoto.Server.Mori (unavailableMori)
+import Hanmoto.Server.RoleJournal qualified as Roles
 import Hanmoto.Session.Api qualified as Session
 import Hasql.Connection.Settings qualified as Settings
+import Hasql.Decoders qualified as Dec
+import Hasql.Encoders qualified as Enc
+import Hasql.Statement (preparable)
+import Hasql.Transaction qualified as Tx
 import Keiro.Test.Postgres (StoreRunner (..), withFreshResourceStoresSameDatabaseWithConnection)
+import Kiroku.Store.Transaction (runTransaction)
 import Network.HTTP.Client (defaultManagerSettings, newManager)
 import Network.HTTP.Client qualified as Http
-import Network.HTTP.Types (hAuthorization, status200, status304, status401, status403, status404)
+import Network.HTTP.Types (hAuthorization, status200, status304, status400, status401, status403, status404)
 import Network.Wai.Handler.Warp (testWithApplication)
 import Relay.Pagination (Connection (..), Direction (..), Edge (..), PageInfo (..), PageRequest (..))
 import Relay.Pagination.Conformance (checkConformance, conformancePassed, defaultConformanceConfig, renderConformanceReport)
@@ -88,6 +97,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
           roles <- newIORef Map.empty
           collectionRoles <- newIORef Map.empty
           memberships <- newIORef Map.empty
+          failClear <- newIORef False
           failProvision <- newIORef True
           outage <- newIORef False
           associationOutage <- newIORef False
@@ -160,7 +170,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                         then pure (Left Auth.AuthorityUnavailable)
                         else case resource of
                           Auth.NewPublication _ -> pure (Right ())
-                          Auth.DeploymentPolicy -> pure (if permission == Auth.Administer && isAdmin principal then Right () else Left Auth.Denied)
+                          Auth.DeploymentPolicy -> pure (if permission == Auth.Create || (permission == Auth.Administer && isAdmin principal) then Right () else Left Auth.Denied)
                           Auth.ExistingCollection target -> do
                             allowed <- effectiveCollection principal permission target
                             pure (if allowed then Right () else Left Auth.Denied)
@@ -223,7 +233,8 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                       interruptedResult released,
                     clearCollection = \target -> do
                       atomicModifyIORef' collectionRoles (\current -> (Map.delete target current, ()))
-                      interruptedResult (),
+                      failedClear <- readIORef failClear
+                      if failedClear then pure (Left Auth.AuthorityUnavailable) else interruptedResult (),
                     linkPolicies = Auth.unavailableAuthority.linkPolicies,
                     checkShare = Auth.unavailableAuthority.checkShare,
                     changeShare = Auth.unavailableAuthority.changeShare
@@ -339,7 +350,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
             ownerDetails <- call (api.detail owner Nothing) >>= success
             assertBool "owner can erase" ("erase" `elem` ownerDetails.capabilities)
             session <- call (serviceClient.session.current owner Nothing) >>= success
-            session.capabilities @?= ["create_publication"]
+            session.capabilities @?= ["create_publication", "create_collection"]
             call (api.detail member Nothing) >>= (@?= Success details)
             call (hiddenApi.detail member Nothing) >>= assertProblem "permission_denied"
             call (hiddenApi.detail member (Just "member-proof")) >>= assertProblem "permission_denied"
@@ -580,6 +591,146 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
             call (collected.erase member Nothing (Just "cannot-erase")) >>= assertProblem "permission_denied"
             writeIORef memberships Map.empty
             detail >>= assertProblem "permission_denied"
+            board <- KindID.genKindID @"col"
+            let boardId = KindID.toText board
+                boardApi = collectionClient boardId
+                draft = C.CollectionDraft "Board reviews" Nothing
+                createBoard = boardApi.create owner Nothing (Just "k1") draft
+                freshCollection = KindID.genKindID @"col"
+                listBoards token relation query = do
+                  listed <- call (serviceClient.collections.list token Nothing (forwardPage 100 Nothing) relation query) >>= pageSuccess
+                  pure (map (\edge -> edge.node.collection) listed.edges)
+                boardDetail token = call (boardApi.detail token Nothing)
+            createdBoard <- call createBoard >>= success
+            createdBoard @?= C.CollectionResult boardId True
+            call createBoard >>= (@?= Success createdBoard)
+            call (boardApi.rename owner Nothing (Just "k1") draft) >>= assertProblem "operation_key_conflict"
+            call (boardApi.create owner Nothing (Just "k1") (C.CollectionDraft "Other" Nothing)) >>= assertProblem "operation_key_conflict"
+            call (boardApi.create owner Nothing (Just "other") draft) >>= assertProblem "collection_exists"
+            call (boardApi.create owner Nothing Nothing draft) >>= assertProblem "idempotency_key"
+            call ((collectionClient "col_x").create owner Nothing (Just "bad") draft) >>= assertProblem "collection_id"
+            agentBoard <- freshCollection
+            let agentBoardApi = collectionClient (KindID.toText agentBoard)
+            call (agentBoardApi.create owner Nothing (Just "blank") (C.CollectionDraft " " Nothing)) >>= assertProblem "title"
+            call (agentBoardApi.create (Just "Bearer orphan") Nothing (Just "no-owner") draft) >>= assertProblem "owner_required"
+            call (agentBoardApi.create (Just "Bearer unreachable") Nothing (Just "down") draft) >>= assertProblem "authorization_unavailable"
+            let createAgentBoard = call (agentBoardApi.create author Nothing (Just "by-agent") (C.CollectionDraft "Agent" Nothing))
+            writeIORef failProvision True
+            createAgentBoard >>= assertProblem "authorization_unavailable"
+            call (agentBoardApi.detail owner Nothing) >>= assertProblem "collection_unavailable"
+            writeIORef failProvision False
+            _ <- createAgentBoard >>= success
+            byAgent <- call (agentBoardApi.detail author Nothing) >>= success
+            byAgent.summary.owner @?= "owner"
+            byAgent.capabilities @?= ["view", "contribute"]
+            forM_ [owner, administrator] $ \who -> do
+              found <- boardDetail who >>= success
+              found.summary.publicationCount @?= 0
+              found.capabilities @?= ["view", "contribute", "manage", "delete"]
+              listBoards who (Just AnyRelation) (Just "board") >>= (@?= [boardId])
+            boardDetail member >>= assertProblem "collection_unavailable"
+            listBoards member Nothing Nothing >>= (@?= [])
+            listBoards administrator (Just Owned) Nothing >>= (@?= [])
+            invalid <- getApi "/v1/collections?relation=bogus" owner []
+            thumbnailProblem "invalid_filter" status400 invalid
+            let renameBoard who key = call (boardApi.rename who Nothing (Just key) (C.CollectionDraft "Reports" (Just "Team")))
+            renameBoard owner "rename" >>= (@?= Success createdBoard)
+            renameBoard owner "noop" >>= (@?= Success (C.CollectionResult boardId False))
+            renamed <- boardDetail owner >>= success
+            renamed.summary.title @?= "Reports"
+            atomicModifyIORef' collectionRoles (\rs -> (Map.adjust ((Auth.PersonSubject "member", Auth.Viewer) :) board rs, ()))
+            renameBoard member "denied" >>= assertProblem "permission_denied"
+            let grantEditor = call (boardApi.setRole owner Nothing (Just "editor") (RoleRequest "member" Editor True))
+            grantEditor >>= (@?= Success createdBoard)
+            grantEditor >>= (@?= Success createdBoard)
+            editor <- boardDetail member >>= success
+            editor.capabilities @?= ["view", "contribute"]
+            let editors who = call (boardApi.listRoles EditorRole who Nothing noPageArgs)
+            holders <- editors owner >>= pageSuccess
+            map (.node) holders.edges @?= [RoleAssignment "member" PersonKind EditorRole]
+            editors member >>= \case
+              PageForbidden e -> e.code @?= "permission_denied"
+              _ -> assertFailure "editor read roles"
+            editors author >>= \case
+              PageNotFound e -> e.code @?= "collection_unavailable"
+              _ -> assertFailure "outsider read roles"
+            getApi ("/v1/collections/" <> boardId <> "/roles/bogus") owner [] >>= thumbnailProblem "collection_unavailable" status404
+            call (boardApi.setRole owner Nothing (Just "unknown") (RoleRequest "stranger" Viewer True)) >>= assertProblem "permission_denied"
+            _ <- call (boardApi.setRole administrator Nothing (Just "grant") (RoleRequest "operator" Viewer True)) >>= success
+            let transferBoard who = call (boardApi.transfer owner Nothing (Just ("to-" <> who)) (TransferOwnership who))
+            transferBoard "operator" >>= assertProblem "owner"
+            transferBoard "owner" >>= (@?= Success (C.CollectionResult boardId False))
+            transferBoard "member" >>= (@?= Success createdBoard)
+            boardDetail owner >>= assertProblem "collection_unavailable"
+            transferred <- boardDetail member >>= success
+            transferred.summary.owner @?= "member"
+            feed <- call (boardApi.activity member Nothing noPageArgs) >>= pageSuccess
+            map (\e -> e.node.administrative) feed.edges @?= [False, True, False, False, False]
+            map (\e -> e.node.roleChanges) feed.edges @?= [Nothing, Just [RoleChangeView "operator" "viewer" True], Just [RoleChangeView "member" "editor" True], Nothing, Nothing]
+            map (\e -> e.node.title) feed.edges @?= [Nothing, Nothing, Nothing, Just "Reports", Just "Board reviews"]
+            let sql :: Tx.Transaction a -> IO a
+                sql action = runStore (runTransaction action) >>= requireRight
+                command text arg = sql (Tx.statement arg (preparable text (Enc.param (Enc.nonNullable Enc.text)) Dec.noResult))
+                verify text arg = do
+                  result <- sql (Tx.statement arg (preparable text (Enc.param (Enc.nonNullable Enc.text)) (Dec.singleRow (Dec.column (Dec.nonNullable Dec.bool)))))
+                  assertBool (Text.unpack text) result
+                newGroup = do
+                  c <- freshCollection
+                  let group = collectionClient (KindID.toText c)
+                  _ <- call (group.create owner Nothing (Just "group") draft) >>= success
+                  pure (c, group)
+                interruptedDelete group = do
+                  writeIORef failClear True
+                  call (group.delete owner Nothing (Just "d1")) >>= assertProblem "authorization_unavailable"
+                  writeIORef failClear False
+            (groupId, group) <- newGroup
+            _ <- call (group.setRole owner Nothing (Just "share") (RoleRequest "member" Viewer True)) >>= success
+            extra <- KindID.genKindID @"pub"
+            let extraApi = publicationClient (KindID.toText extra)
+            _ <- call (extraApi.create owner Nothing (Just "extra") (PublicationDraft "Extra" Nothing)) >>= success
+            now <- getCurrentTime
+            forM_ [shelved, extra] $ \pub -> do
+              sql (Collections.putMembership pub groupId "owner" now) >>= (@?= True)
+              authority.changeRelations pub "seed" [Auth.JoinCollection groupId] >>= (@?= Right ())
+              _ <- call ((publicationClient (KindID.toText pub)).detail member Nothing) >>= success
+              pure ()
+            call (group.delete member Nothing (Just "denied")) >>= assertProblem "permission_denied"
+            interruptedDelete group
+            readIORef memberships >>= (@?= Map.empty)
+            let groupText = KindID.toText groupId
+            verify "SELECT status='active' FROM hanmoto.collections WHERE collection_id=$1" groupText
+            forM_ [1 :: Int, 2] $ \_ -> call (group.delete owner Nothing (Just "d1")) >>= (@?= Success (C.CollectionResult groupText True))
+            verify "SELECT status='deleted' AND title IS NULL AND description IS NULL AND NOT EXISTS (SELECT FROM hanmoto.collection_members WHERE collection_id=$1) AND (SELECT array_agg(kind) FROM hanmoto.collection_activity WHERE collection_id=$1)=ARRAY['deleted'] AND (SELECT count(*) FROM hanmoto.collection_intents WHERE collection_id=$1)=1 FROM hanmoto.collections WHERE collection_id=$1" groupText
+            forM_ [owner, administrator] $ \who -> do
+              call (group.detail who Nothing) >>= assertProblem "collection_unavailable"
+              listBoards who Nothing Nothing >>= assertBool "deleted collection excluded" . notElem groupText
+            call (group.create owner Nothing (Just "again") draft) >>= assertProblem "collection_exists"
+            forM_ [collected, extraApi] $ \p -> do
+              _ <- call (p.detail owner Nothing) >>= success
+              call (p.detail member Nothing) >>= assertProblem "permission_denied"
+            (_, otherGroup) <- newGroup
+            interruptedDelete otherGroup
+            call (otherGroup.delete administrator Nothing (Just "d2")) >>= assertProblem "collection_unavailable"
+            _ <- call (otherGroup.delete owner Nothing (Just "d1")) >>= success
+            (abandonedId, abandoned) <- newGroup
+            interruptedDelete abandoned
+            command "UPDATE hanmoto.collection_intents SET created_at=now()-interval '2 minutes' WHERE collection_id=$1" (KindID.toText abandonedId)
+            recoverCollectionDeletes settings
+            verify "SELECT status='deleted' FROM hanmoto.collections WHERE collection_id=$1" (KindID.toText abandonedId)
+            forM_ [Auth.JoinCollection, Auth.LeaveCollection] $ \relation -> do
+              (blockedId, blocked) <- newGroup
+              let key = KindID.toText blockedId
+                  remove = call (blocked.delete owner Nothing (Just "blocked"))
+                  reserve change op = runStore (Roles.reserveRoleIntent extra (Roles.RoleIntent "owner" Nothing op op [change] Nothing (Just False))) >>= requireRight
+                  finish op = command "UPDATE hanmoto.publication_role_intents SET result='{}' WHERE operation_key=$1" op
+              reserve (relation blockedId) key
+              remove >>= assertProblem "collection_conflict"
+              _ <- call (blocked.detail owner Nothing) >>= success
+              verify "SELECT (SELECT count(*) FROM hanmoto.collection_intents WHERE collection_id=$1)=1 AND (SELECT count(*) FROM hanmoto.collection_activity WHERE collection_id=$1)=1" key
+              finish key
+              reserve (Auth.PutRelation (Auth.PersonSubject "member") Auth.Viewer) ("role-" <> key)
+              _ <- remove >>= success
+              command "DELETE FROM hanmoto.publication_role_intents WHERE operation_key IN ($1,'role-'||$1)" key
             exerciseCli port $ \published -> do
               identifier <- requireRight (KindID.parseText @"pub" published.publication)
               atomicModifyIORef' roles (\grants -> (Map.adjust ((Auth.AgentSubject "operator", Auth.Manager) :) identifier grants, ()))

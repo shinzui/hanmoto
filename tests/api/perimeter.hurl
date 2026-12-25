@@ -1,3 +1,13 @@
+GET {{base_url}}/v1/collections
+HTTP 401
+[Asserts]
+jsonpath "$.code" == "invalid_credentials"
+
+GET {{base_url}}/v1/collections?first=500
+HTTP 400
+[Asserts]
+jsonpath "$.code" == "page_size_too_large"
+
 GET {{base_url}}/v1/publications
 HTTP 401
 [Asserts]

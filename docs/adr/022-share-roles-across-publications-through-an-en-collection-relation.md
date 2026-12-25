@@ -5,7 +5,8 @@ Authorization accepted, 2026-12-25. The
 ran against mori://shinzui/en at `7ba0a8ef750ac697f145270dfd4a5bef41916fbb`.
 Lookup exhausted 1,000 collected publications in 14 ms on a local instance.
 The adapter returned the same set in 128 ms across ten requests.
-Storage and recovery remain proposed pending the management and membership tests.
+Collection storage and deletion recovery were verified on 2026-12-25.
+Publication membership recovery remains proposed.
 
 ## Context
 
@@ -34,7 +35,11 @@ that collection, return 409 `collection_conflict` and release the lock
 without reserving deletion. The worker can then finish the pending change.
 Once reserved, deletion excludes new membership changes.
 It releases publications and removes collection metadata and prior activity.
-It never erases publications.
+It never erases publications. After releasing the En links, use PostgreSQL
+membership rows to identify all released publications, including links
+removed before a lost response. Retain the tombstone, one deletion entry
+and the initiating actor’s receipt. The recovery pass locks and rechecks
+the original pending deletion before resuming it.
 
 Authorize each inherited role page freshly against the same stable membership
 used to query En. Withhold results while membership is unresolved. Otherwise
