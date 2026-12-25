@@ -2,7 +2,7 @@ module Main (main) where
 
 import CliAcceptance (exerciseCli)
 import Control.Monad (forM_)
-import Data.Aeson (Value, decode, object, withObject, (.:), (.=))
+import Data.Aeson (Value, decode, encode, object, withObject, (.:), (.=))
 import Data.Aeson.Types (parseEither)
 import Data.ByteString qualified as Bytes
 import Data.ByteString.Lazy qualified as Lazy
@@ -17,7 +17,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
 import Data.Time (getCurrentTime)
-import EnAcceptance (exerciseEn)
+import EnAcceptance (exerciseEn, exercisePreviousSchema)
 import Hanmoto.Administration.Api qualified as Admin
 import Hanmoto.Api (ServiceApi (..))
 import Hanmoto.Api.Page (PageOutcome (..))
@@ -61,7 +61,10 @@ main = do
   case en of
     Just endpoint -> do
       key <- getEnv "HANMOTO_TEST_EN_KEY"
-      defaultMain (testCase "standalone authority against En" (exerciseEn endpoint key))
+      previous <- lookupEnv "HANMOTO_TEST_EN_PREVIOUS_SCHEMA"
+      if previous == Just "1"
+        then defaultMain (testCase "collections fail closed on the previous schema" (exercisePreviousSchema endpoint key))
+        else defaultMain (testCase "standalone authority against En" (exerciseEn endpoint key))
     Nothing -> exerciseManagement
 
 exerciseManagement :: IO ()
@@ -70,6 +73,12 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
     testCase "management authorizes, publishes, and returns authority-filtered history" $
       withFreshResourceStoresSameDatabaseWithConnection fixture $ \connection ((_, StoreRunner runStore), _) ->
         withSystemTempDirectory "hanmoto-http-publications" $ \root -> do
+          let viewer = Auth.PersonSubject "user_example"
+          decode "{\"tag\":\"PutRelation\",\"contents\":[{\"tag\":\"PersonSubject\",\"contents\":\"user_example\"},\"Viewer\"]}" @?= Just (Auth.PutRelation viewer Auth.Viewer)
+          decode "{\"tag\":\"RemoveRelation\",\"contents\":[{\"tag\":\"PersonSubject\",\"contents\":\"user_example\"},\"Viewer\"]}" @?= Just (Auth.RemoveRelation viewer Auth.Viewer)
+          decode "{\"tag\":\"LinkPolicy\"}" @?= Just Auth.LinkPolicy
+          example <- KindID.genKindID @"col"
+          forM_ [Auth.JoinCollection example, Auth.LeaveCollection example] $ \change -> decode (encode change) @?= Just change
           publication <- KindID.genKindID @"pub"
           hidden <- KindID.genKindID @"pub"
           orphan <- KindID.genKindID @"pub"
@@ -175,6 +184,11 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                     readRoles = \target relation page -> do
                       available <- Map.findWithDefault [] target <$> readIORef roles
                       pure (Right (Right (rolePage page [subject | (subject, role) <- available, role == relation]))),
+                    lookupCollections = Auth.unavailableAuthority.lookupCollections,
+                    changeCollectionRelations = Auth.unavailableAuthority.changeCollectionRelations,
+                    readCollectionRoles = Auth.unavailableAuthority.readCollectionRoles,
+                    releaseCollectionMembers = Auth.unavailableAuthority.releaseCollectionMembers,
+                    clearCollection = Auth.unavailableAuthority.clearCollection,
                     linkPolicies = Auth.unavailableAuthority.linkPolicies,
                     checkShare = Auth.unavailableAuthority.checkShare,
                     changeShare = Auth.unavailableAuthority.changeShare
@@ -519,6 +533,8 @@ applyChanges changes roles = Set.toList (foldl update (Set.fromList roles) chang
     update current (Auth.PutRelation subject relation) = Set.insert (subject, relation) current
     update current (Auth.RemoveRelation subject relation) = Set.delete (subject, relation) current
     update current Auth.LinkPolicy = current
+    update current (Auth.JoinCollection _) = current
+    update current (Auth.LeaveCollection _) = current
 
 filterIO :: (a -> IO Bool) -> [a] -> IO [a]
 filterIO predicate =

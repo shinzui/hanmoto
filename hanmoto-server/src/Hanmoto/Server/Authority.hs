@@ -96,7 +96,7 @@ data Relation = Owner | Manager | Editor | Commenter | Viewer
   deriving stock (Eq, Ord, Show, Generic)
   deriving anyclass (FromJSON, ToJSON)
 
-data RelationChange = PutRelation !Subject !Relation | RemoveRelation !Subject !Relation | LinkPolicy
+data RelationChange = PutRelation !Subject !Relation | RemoveRelation !Subject !Relation | LinkPolicy | JoinCollection !CollectionId | LeaveCollection !CollectionId
   deriving stock (Eq, Show, Generic)
   deriving anyclass (FromJSON, ToJSON)
 
@@ -109,6 +109,11 @@ data Authority = Authority
     check :: !(Principal -> Permission -> Resource -> IO (Either AuthorityFailure ())),
     checkMany :: !(Principal -> [(Permission, Resource)] -> IO (Either AuthorityFailure [Bool])),
     lookup :: !(Principal -> Permission -> IO (Either AuthorityFailure (Set PublicationId))),
+    lookupCollections :: !(Principal -> Permission -> IO (Either AuthorityFailure (Set CollectionId))),
+    changeCollectionRelations :: !(CollectionId -> Text -> [RelationChange] -> IO (Either AuthorityFailure ())),
+    readCollectionRoles :: !(CollectionId -> Relation -> PageRequest -> IO (Either AuthorityFailure (Either RelayPageError (Connection Subject)))),
+    releaseCollectionMembers :: !(CollectionId -> IO (Either AuthorityFailure [PublicationId])),
+    clearCollection :: !(CollectionId -> IO (Either AuthorityFailure ())),
     resolveSubject :: !(Eligibility -> Text -> IO (Either AuthorityFailure Subject)),
     -- A mutation key identifies one atomic batch of idempotent tuple updates.
     changeRelations :: !(PublicationId -> Text -> [RelationChange] -> IO (Either AuthorityFailure ())),
@@ -168,6 +173,11 @@ unavailableAuthority =
       check = \_ _ _ -> unavailable,
       checkMany = \_ _ -> unavailable,
       lookup = \_ _ -> unavailable,
+      lookupCollections = \_ _ -> unavailable,
+      changeCollectionRelations = \_ _ _ -> unavailable,
+      readCollectionRoles = \_ _ _ -> unavailable,
+      releaseCollectionMembers = \_ -> unavailable,
+      clearCollection = \_ -> unavailable,
       resolveSubject = \_ _ -> unavailable,
       changeRelations = \_ _ _ -> unavailable,
       holdsDirectlyOn = \_ _ _ -> unavailable,

@@ -1,7 +1,8 @@
-module EnAcceptance (exerciseEn) where
+module EnAcceptance (exerciseEn, exercisePreviousSchema) where
 
-import Control.Monad (forM_, replicateM)
+import Control.Monad (forM_, replicateM, replicateM_)
 import Data.Aeson (Value (Null), eitherDecode, encode, object, withObject, (.:), (.=))
+import Data.Aeson qualified
 import Data.Aeson.Types (parseEither)
 import Data.ByteString.Char8 qualified as Bytes
 import Data.KindID qualified as KindID
@@ -10,6 +11,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import GHC.Clock (getMonotonicTimeNSec)
+import Hanmoto.Publication.Identity (CollectionId, PublicationId)
 import Hanmoto.Server.Authority qualified as Auth
 import Hanmoto.Server.En (bindEn)
 import Network.HTTP.Client qualified as Http
@@ -276,6 +278,89 @@ exerciseCollections authority manager post = do
     parseEither readPage result @?= Right (1000, "exhausted")
   timed "adapter pages of 100" $
     authority.lookup (person "bulk-reader") Auth.View >>= (@?= Right (Set.fromList pages))
+
+  exerciseWrites authority shelf page bulk pages raw
+
+exerciseWrites :: Auth.Authority -> CollectionId -> PublicationId -> CollectionId -> [PublicationId] -> (Bytes.ByteString -> Value -> IO Value) -> IO ()
+exerciseWrites authority shelf page bulk pages raw = do
+  second <- KindID.genKindID @"col"
+  let change = authority.changeCollectionRelations second
+      operator = Auth.AgentSubject "operator"
+      agent = Auth.Principal operator (Auth.Agent Auth.Unowned) (Just "agent-session")
+      resource = Auth.ExistingCollection second
+      team = Auth.TeamMembers "shelvers"
+      setup = [Auth.PutRelation (Auth.PersonSubject "second-owner") Auth.Owner, Auth.PutRelation operator Auth.Editor, Auth.PutRelation team Auth.Viewer, Auth.LinkPolicy]
+      fetch request =
+        authority.readCollectionRoles shelf Auth.Viewer request >>= \case
+          Right (Right connection) -> pure connection
+          failure -> assertFailure (show failure)
+  replicateM_ 2 $ change "initialize" setup >>= (@?= Right ())
+  authority.check (person "second-owner") Auth.Erase resource >>= (@?= Right ())
+  authority.check agent Auth.Contribute resource >>= (@?= Right ())
+  authority.check (person "shelf-team-member") Auth.View resource >>= (@?= Right ())
+  authority.check (person "administrator") Auth.Manage resource >>= (@?= Right ())
+  replicateM_ 2 $ change "remove" [Auth.RemoveRelation operator Auth.Editor] >>= (@?= Right ())
+  change "invalid-owner" [Auth.PutRelation operator Auth.Owner] >>= (@?= Left Auth.AuthorityUnavailable)
+  change "invalid-link" [Auth.PutRelation operator Auth.Viewer, Auth.JoinCollection shelf] >>= (@?= Left Auth.AuthorityUnavailable)
+  authority.check agent Auth.View resource >>= (@?= Left Auth.Denied)
+  replicateM_ 2 $ authority.changeRelations page "move" [Auth.LeaveCollection shelf, Auth.JoinCollection second] >>= (@?= Right ())
+  let publication = Auth.ExistingPublication page
+  authority.check (person "shelf-viewer") Auth.View publication >>= (@?= Left Auth.Denied)
+  authority.check (person "shelf-team-member") Auth.View publication >>= (@?= Right ())
+  authority.changeRelations page "absent" [Auth.LeaveCollection shelf] >>= (@?= Right ())
+  result <-
+    raw "/v1/relationships/query" $
+      object
+        [ "consistency" .= object ["mode" .= ("fullyConsistent" :: Text)],
+          "filter" .= object ["objectType" .= ("publication" :: Text), "objectId" .= KindID.toText page, "relation" .= ("collection" :: Text)]
+        ]
+  fmap (length . (.edges)) (parseEither (Data.Aeson.parseJSON @(Connection Value)) result) @?= Right 1
+  authority.lookupCollections (person "shelf-viewer") Auth.View >>= (@?= Right (Set.singleton shelf))
+  authority.lookupCollections (person "second-owner") Auth.Own >>= (@?= Right (Set.singleton second))
+  authority.lookupCollections (person "administrator") Auth.View >>= (@?= Right (Set.fromList [shelf, second]))
+  ordered <- map (.node) . (.edges) <$> fetch (PageRequest 100 Forward Nothing)
+  sort ordered @?= sort [Auth.PersonSubject "shelf-viewer", team]
+  forM_ [1, 7, 20] $ \size -> do
+    report <- checkConformance (defaultConformanceConfig size) id fetch ordered
+    assertBool (Text.unpack (renderConformanceReport report)) (conformancePassed report)
+  released <- replicateM 10 $ do
+    ids <- authority.releaseCollectionMembers bulk >>= either (assertFailure . show) pure
+    length ids @?= 100
+    pure ids
+  sort (concat released) @?= sort pages
+  authority.releaseCollectionMembers bulk >>= (@?= Right [])
+  authority.lookup (person "bulk-reader") Auth.View >>= (@?= Right Set.empty)
+  replicateM_ 2 $ authority.clearCollection shelf >>= (@?= Right ())
+  authority.check (person "shelf-owner") Auth.View (Auth.ExistingCollection shelf) >>= (@?= Left Auth.Denied)
+  authority.readCollectionRoles shelf Auth.Owner (PageRequest 100 Forward Nothing) >>= \case
+    Right (Right connection) -> connection.edges @?= []
+    failure -> assertFailure (show failure)
+
+exercisePreviousSchema :: String -> String -> IO ()
+exercisePreviousSchema url key = do
+  base <- Http.parseRequest url
+  manager <- Http.newManager Http.defaultManagerSettings
+  p <- KindID.genKindID @"pub"
+  c <- KindID.genKindID @"col"
+  let endpoint = base {Http.requestHeaders = [("Authorization", "Bearer " <> Bytes.pack key)]}
+      authority = bindEn manager endpoint Auth.unavailableAuthority
+      owner = person "owner"
+      publish = [Auth.PutRelation owner.subject Auth.Owner, Auth.LinkPolicy]
+      publication = Auth.ExistingPublication p
+      collection = Auth.ExistingCollection c
+  authority.check owner Auth.View collection >>= (@?= Left Auth.AuthorityUnavailable)
+  authority.changeCollectionRelations c "create" publish >>= (@?= Left Auth.AuthorityUnavailable)
+  authority.changeRelations p "join" (publish <> [Auth.JoinCollection c]) >>= (@?= Left Auth.AuthorityUnavailable)
+  authority.check owner Auth.View publication >>= (@?= Left Auth.Denied)
+  authority.lookupCollections owner Auth.View >>= (@?= Left Auth.AuthorityUnavailable)
+  authority.changeRelations p "publish" publish >>= (@?= Right ())
+  authority.check owner Auth.View publication >>= (@?= Right ())
+  authority.checkMany owner [(Auth.View, publication), (Auth.View, collection)] >>= (@?= Right [True, False])
+  authority.readCollectionRoles c Auth.Owner (PageRequest 100 Forward Nothing) >>= \case
+    Right (Right connection) -> connection.edges @?= []
+    failure -> assertFailure (show failure)
+  authority.releaseCollectionMembers c >>= (@?= Right [])
+  authority.clearCollection c >>= (@?= Right ())
 
 timed :: String -> IO () -> IO ()
 timed label action = do

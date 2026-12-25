@@ -102,6 +102,8 @@ fixtureAuthority roles publishers =
     update current (Auth.PutRelation subject relation) = Set.insert (subject, relation) current
     update current (Auth.RemoveRelation subject relation) = Set.delete (subject, relation) current
     update current Auth.LinkPolicy = current
+    update current (Auth.JoinCollection _) = current
+    update current (Auth.LeaveCollection _) = current
 
 outcomeCode :: Outcome a -> Text
 outcomeCode = \case

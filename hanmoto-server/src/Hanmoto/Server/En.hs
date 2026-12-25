@@ -2,7 +2,7 @@ module Hanmoto.Server.En (bindEn, bindStandaloneEn, reconcileMeiboTeams, teamMem
 
 import Control.Concurrent (threadDelay)
 import Control.Exception (SomeException, try)
-import Control.Monad (forM_, forever, unless)
+import Control.Monad (forM_, forever, unless, when)
 import Control.Monad.Except (ExceptT (..), catchError, runExceptT, throwError)
 import Data.Aeson (FromJSON (..), Value, encode, object, withObject, (.:), (.:?), (.=))
 import Data.Aeson.Types (Pair, Parser, parseEither)
@@ -14,7 +14,6 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
-import Hanmoto.Publication.Identity (PublicationId)
 import Hanmoto.Server.Authority
 import Hanmoto.Server.Meibo (MeiboOwner (..), MeiboOwners, knownTeams, meiboOwnerFor, rememberTeam, teamIdOf, teamRoster, teamSubject)
 import Hanmoto.Server.ProviderHttp (postProvider, queryProvider)
@@ -37,12 +36,22 @@ bindEn manager endpoint authority =
       checkMany = \principal pairs ->
         runExceptT $
           post "/v1/batch-check" (fullyConsistent <> ["pairs" .= map (batchPair principal) pairs]) (batchResponse (length pairs)),
-      lookup = \principal permission -> runExceptT (pages (common principal permission) Set.empty Set.empty Nothing),
+      lookup = search "publication" (KindID.parseText @"pub"),
+      lookupCollections = search "collection" (KindID.parseText @"col"),
       changeRelations = \publication _ changes ->
         runExceptT $
-          writeTuples
-            ([tuple publication subject relation | PutRelation subject relation <- changes] <> [policyTuple publication | LinkPolicy <- changes])
-            [tuple publication subject relation | RemoveRelation subject relation <- changes],
+          writeChanges (resourceRef (ExistingPublication publication)) changes,
+      changeCollectionRelations = \collection _ changes -> runExceptT $ do
+        when (any membership changes) (throwError AuthorityUnavailable)
+        writeChanges (resourceRef (ExistingCollection collection)) changes,
+      readCollectionRoles = \collection relation ->
+        relationshipPage manager endpoint "collection" (KindID.toText collection) (relationName relation) (readSubject "member"),
+      releaseCollectionMembers = runExceptT . release,
+      clearCollection = \collection -> runExceptT $
+        post "/v1/relationships/delete-by-filter" ["filter" .= resourceRef (ExistingCollection collection), "dryRun" .= False] $
+          withObject "En delete" $ \reply -> do
+            _ <- reply .: "count" :: Parser Int
+            pure (),
       holdsDirectlyOn = holdsOn,
       holdsDirectly = \principal permission publication -> holdsOn principal permission (ExistingPublication publication),
       readAdministrators =
@@ -54,7 +63,7 @@ bindEn manager endpoint authority =
       readRoles = \publication relation ->
         relationshipPage manager endpoint "publication" (KindID.toText publication) (relationName relation) (readSubject "member"),
       linkPolicies = \publications ->
-        runExceptT (mapM_ (\batch -> writeTuples (map policyTuple batch) []) (policyBatches publications)),
+        runExceptT (mapM_ (\batch -> writeTuples (map (policyTuple . resourceRef . ExistingPublication) batch) []) (policyBatches publications)),
       checkShare = \publication share -> runExceptT $ do
         allowed <-
           post
@@ -82,15 +91,58 @@ bindEn manager endpoint authority =
     writeTuples :: [Value] -> [Value] -> ExceptT AuthorityFailure IO ()
     writeTuples puts deletes = post "/v1/relationships" ["tuples" .= puts, "deletes" .= deletes] writeResponse
 
-    pages query seen accumulated cursor = do
-      (identifiers, next) <-
-        post "/v1/lookup" (query <> ["objectType" .= ("publication" :: Text), "limit" .= (100 :: Int), "cursor" .= cursor]) lookupResponse
-      let results = Set.union accumulated identifiers
-      case next of
-        Nothing -> pure results
-        Just value
-          | Set.member value seen -> throwError AuthorityUnavailable
-          | otherwise -> pages query (Set.insert value seen) results (Just value)
+    membership = \case
+      JoinCollection _ -> True
+      LeaveCollection _ -> True
+      _ -> False
+
+    writeChanges target changes =
+      writeTuples
+        ( [tuple target subject relation | PutRelation subject relation <- changes]
+            <> [policyTuple target | LinkPolicy <- changes]
+            <> [memberLink target collection | JoinCollection collection <- changes]
+        )
+        ( [tuple target subject relation | RemoveRelation subject relation <- changes]
+            <> [memberLink target collection | LeaveCollection collection <- changes]
+        )
+
+    memberLink target collection =
+      object ["object" .= target, "relation" .= ("collection" :: Text), "subject" .= concrete "collection" (KindID.toText collection)]
+
+    -- Start at the first remaining page on each retry. Even links to malformed
+    -- publication IDs must be retired before an empty result signals completion.
+    release collection = do
+      let scope =
+            object
+              [ "objectType" .= ("publication" :: Text),
+                "relation" .= ("collection" :: Text),
+                "subjectType" .= ("collection" :: Text),
+                "subjectId" .= KindID.toText collection
+              ]
+          payload = object ["filter" .= scope, "consistency" .= object ["mode" .= ("fullyConsistent" :: Text)]]
+          readId = withObject "En link" $ \node -> node .: "object" >>= withObject "publication" (.: "objectId")
+      reply <- ExceptT $ queryProvider manager endpoint "/v1/relationships/query" "?first=100" (Http.RequestBodyLBS (encode payload))
+      page <- either (const (throwError AuthorityUnavailable)) pure reply
+      (ids, _) <- either (const (throwError AuthorityUnavailable)) pure (parseEither (memberPage readId) page)
+      if null ids
+        then pure []
+        else do
+          writeTuples [] [memberLink (objectRef "publication" identifier) collection | identifier <- ids]
+          case [pub | Right pub <- map (KindID.parseText @"pub") ids] of
+            [] -> release collection
+            valid -> pure valid
+
+    search kind parse principal permission = runExceptT (pages Set.empty Set.empty Nothing)
+      where
+        pages seen accumulated cursor = do
+          (identifiers, next) <-
+            post "/v1/lookup" (common principal permission <> ["objectType" .= kind, "limit" .= (100 :: Int), "cursor" .= cursor]) (lookupResponse kind parse)
+          let results = Set.union accumulated identifiers
+          case next of
+            Nothing -> pure results
+            Just value
+              | Set.member value seen -> throwError AuthorityUnavailable
+              | otherwise -> pages (Set.insert value seen) results (Just value)
 
     holdsOn principal permission resource = runExceptT $ case resource of
       ExistingPublication _ -> directCheck
@@ -419,18 +471,18 @@ subjectWire = \case
 concrete :: Text -> Text -> Value
 concrete kind identifier = object ["kind" .= ("id" :: Text), "objectType" .= kind, "objectId" .= identifier]
 
-tuple :: PublicationId -> Subject -> Relation -> Value
-tuple publication subject relation =
+tuple :: Value -> Subject -> Relation -> Value
+tuple target subject relation =
   object
-    [ "object" .= objectRef "publication" (KindID.toText publication),
+    [ "object" .= target,
       "subject" .= subjectWire subject,
       "relation" .= relationName relation
     ]
 
-policyTuple :: PublicationId -> Value
-policyTuple publication =
+policyTuple :: Value -> Value
+policyTuple target =
   object
-    [ "object" .= objectRef "publication" (KindID.toText publication),
+    [ "object" .= target,
       "subject" .= concrete "publication_policy" "hanmoto",
       "relation" .= ("policy" :: Text)
     ]
@@ -492,21 +544,21 @@ writeResponse = withObject "En relationship write" $ \reply -> do
   _ <- reply .: "token" :: Parser Text
   pure ()
 
-lookupResponse :: Value -> Parser (Set.Set PublicationId, Maybe Text)
-lookupResponse = withObject "En lookup page" $ \reply -> do
+lookupResponse :: (Ord a) => Text -> (Text -> Either e a) -> Value -> Parser (Set.Set a, Maybe Text)
+lookupResponse expected parse = withObject "En lookup page" $ \reply -> do
   identifiers <- reply .: "objects" >>= traverse readEntry
   next <- reply .: "state" >>= withObject "En lookup state" readState
   pure (Set.fromList [identifier | (identifier, True) <- identifiers], next)
   where
     readEntry = withObject "En lookup entry" $ \entry -> do
       allowed <- entry .: "decision" >>= readDecision
-      identifier <- entry .: "object" >>= withObject "En object" readPublication
+      identifier <- entry .: "object" >>= withObject "En object" readIdentifier
       pure (identifier, allowed)
-    readPublication ref = do
+    readIdentifier ref = do
       kind <- ref .: "objectType" :: Parser Text
-      unless (kind == "publication") (fail "Unexpected En lookup object type")
+      unless (kind == expected) (fail "Unexpected En lookup object type")
       raw <- ref .: "objectId"
-      either (const (fail "Invalid publication identity from En")) pure (KindID.parseText @"pub" raw)
+      either (const (fail "Invalid identity from En")) pure (parse raw)
     readState state =
       state .: "status" >>= \case
         "exhausted" -> pure Nothing

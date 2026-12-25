@@ -881,6 +881,8 @@ activityEntry row =
       Auth.PutRelation subject relation -> Just (RoleChangeView (subjectText subject) (roleText relation) True)
       Auth.RemoveRelation subject relation -> Just (RoleChangeView (subjectText subject) (roleText relation) False)
       Auth.LinkPolicy -> Nothing
+      Auth.JoinCollection _ -> Nothing
+      Auth.LeaveCollection _ -> Nothing
     roleText = \case
       Auth.Owner -> "owner"
       Auth.Manager -> "manager"
