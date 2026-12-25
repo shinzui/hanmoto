@@ -112,7 +112,7 @@ main = withHanmotoSuite $ \fixture ->
                   rightClaim = byPublication right
                   leftObject = thumbnailKey left leftAttempt.revisionId
                   rightObject = thumbnailKey right rightAttempt.revisionId
-                  picture = Bytes.pack [82, 73, 70, 70, 44, 0, 0, 0, 87, 69, 66, 80, 86, 80, 56, 76, 31, 0, 0, 0, 47, 127, 194, 99, 0, 7, 208, 255, 136, 254, 7, 0, 20, 233, 255, 127, 138, 232, 127, 234, 127, 255, 251, 223, 255, 254, 247, 191, 255, 11, 2, 0]
+                  picture = Bytes.pack [82, 73, 70, 70, 26, 0, 0, 0, 87, 69, 66, 80, 86, 80, 56, 76, 14, 0, 0, 0, 47, 127, 199, 43, 1, 7, 16, 17, 253, 15, 68, 68, 255, 3]
               leftClaim.revision @?= leftAttempt.revisionId
               rightClaim.revision @?= rightAttempt.revisionId
               -- Simulate a crash between the storage write and the SQL commit.

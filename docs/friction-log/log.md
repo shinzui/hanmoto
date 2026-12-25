@@ -2,6 +2,12 @@
 
 ## 2026-12-25
 
+* **Update**: FRIC-31 resolved: Replaced the old thumbnail in the cleanup test without changing storage validation.
+
+
+* **Addition**: FRIC-31 records detour tooling friction with mori://shinzui/hanmoto: Publish recovery test still stores legacy thumbnails
+
+
 * **Update**: FRIC-30 resolved: Updated the test fixture to follow the existing storage contract.
 
 * **Addition**: FRIC-30 records detour tooling friction with mori://shinzui/hanmoto: Management tests still write the legacy thumbnail size
