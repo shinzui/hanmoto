@@ -3,6 +3,12 @@ HTTP 401
 [Asserts]
 jsonpath "$.code" == "invalid_credentials"
 
+GET {{base_url}}/v1/collections/suggestions
+HTTP 401
+[Asserts]
+header "Content-Type" contains "application/problem+json"
+jsonpath "$.code" == "invalid_credentials"
+
 GET {{base_url}}/v1/collections?first=500
 HTTP 400
 [Asserts]

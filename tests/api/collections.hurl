@@ -40,6 +40,20 @@ HTTP 200
 [Asserts]
 jsonpath "$.pageInfo.hasNextPage" exists
 
+GET {{base_url}}/v1/collections?sort=title&q=Retitled%20Hurl%20fixture
+Authorization: Bearer {{person_token}}
+HTTP 200
+[Asserts]
+jsonpath "$.edges[0].node.collection" == "{{collection_id}}"
+
+GET {{base_url}}/v1/collections/suggestions?q=Retitled%20Hurl%20fixture&relation=editable
+Authorization: Bearer {{person_token}}
+HTTP 200
+[Asserts]
+jsonpath "$.suggestions[0].collection" == "{{collection_id}}"
+jsonpath "$.suggestions[0].title" == "Retitled Hurl fixture"
+jsonpath "$.hasMore" == false
+
 GET {{base_url}}/v1/session
 Authorization: Bearer {{person_token}}
 HTTP 200

@@ -36,6 +36,21 @@ activation time descending, then share ID ascending, for share listings. Malform
 query arguments, filters and cursors share one JSON 400 schema. A filter error
 carries the `invalid_filter` code and the parameter name.
 
+Collection listings use the same intersection with En for active collections,
+following [ADR 022](022-share-roles-across-publications-through-an-en-collection-relation.md).
+Keep update time descending, then collection ID ascending, as the default
+to preserve existing cursors. For `sort=title`, PostgreSQL computes the first
+100 characters of the trimmed, lowercased title under its default collation.
+Use that same value in the cursor and the ordering, then collection ID
+ascending to break ties. This bounds the cursor even for long titles.
+
+Collection suggestions apply the same visibility and relation checks before
+limiting results. Rank title prefixes ahead of matches after a space and
+other substrings, then order by full normalized title and ID. Use recent
+updates for blank input. Return at most 20 results and use one extra row
+to report `hasMore`. The picker narrows the query instead of paging through
+a ranking that changes with each keystroke.
+
 ## Consequences
 
 A page cannot expose title metadata from outside the En-authorized set. En

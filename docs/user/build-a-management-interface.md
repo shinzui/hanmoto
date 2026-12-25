@@ -4,7 +4,7 @@ title: "Build a publication management interface"
 description: "Use the Hanmoto API to list, publish, share, and administer publications from a browser."
 docId: DOC-7
 tags: ["api", "browser", "administration"]
-timestamp: 2026-12-25T16:16:30Z
+timestamp: 2026-12-25T20:26:14Z
 generated:
   by: codex-cli/gpt-6.2-sol
   at: "2026-11-27T15:00:00Z"
@@ -86,7 +86,7 @@ with the original idempotency key.
 
 | HTTP status | Codes | UI behavior |
 | --- | --- | --- |
-| 400 | `idempotency_key`, `operation_key`, `body_parse_error`, `bad_request`, `title`, `owner`, `metadata`, `publication_id`, `collection_id`, `revision_id`, `share_id`, `share_expiry`, `share_note`, `share_scope` | Correct the indicated input and submit a new intent. |
+| 400 | `idempotency_key`, `operation_key`, `body_parse_error`, `bad_request`, `page_limit`, `title`, `owner`, `metadata`, `publication_id`, `collection_id`, `revision_id`, `share_id`, `share_expiry`, `share_note`, `share_scope` | Correct the indicated input and submit a new intent. |
 | 400 | `manifest`, `entry_path`, `path`, `digest`, `file_size`, `media_type`, `upload_id`, `upload_missing`, `file_not_declared`, `entry_text` | Check the manifest and upload state before continuing. |
 | 401 | `invalid_credentials` | Renew the session through Shomei. |
 | 403 | `permission_denied`, `owner_required`, `cors_origin_denied` | Refresh capabilities and check the caller's access. A browser blocks responses when its origin is disallowed. |
@@ -155,8 +155,20 @@ after its expiry passes.
 
 ## Build collection screens
 
-1. Page `GET /v1/collections` with `relation=any|owned|managed|editable` and a
-   title substring `q`. Load `GET /v1/collections/{collection}` for the summary,
+For **New publication** and **Move to collection**, open the picker with
+`GET /v1/collections/suggestions?relation=editable`. It shows recent
+collections the caller can contribute to. Wait about 200 ms after the last
+keystroke, then add the URL-encoded input as `q`, for example
+`GET /v1/collections/suggestions?relation=editable&q=boa`. Discard responses
+that no longer match the current input. Show each suggestion’s `title` and
+`owner`. If `hasMore` is true, invite the user to type more. Titles can
+repeat, so submit the selected `collection` ID.
+
+1. For an A–Z list, page `GET /v1/collections?sort=title&first=20`. Omit
+   `sort` for recent updates first. Both orders accept
+   `relation=any|owned|managed|editable` and a title substring `q`.
+   Restart from the first page when the order or filters change.
+   Load `GET /v1/collections/{collection}` for the summary,
    `publicationCount` and capabilities. Use `view`, `contribute`, `manage` and
    `delete` as hints. The server checks each action again. An invisible
    collection gives 404, while lack of access to a publication gives 403.

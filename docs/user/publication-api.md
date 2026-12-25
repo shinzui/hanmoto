@@ -4,7 +4,7 @@ title: "Publication API and discussion sources"
 description: "Find the typed management contract and the status of revision-bound discussion operations."
 docId: DOC-3
 tags: ["api", "revisions", "discussion"]
-timestamp: 2026-12-25T16:16:30Z
+timestamp: 2026-12-25T20:26:14Z
 generated:
   by: codex-cli/gpt-6.2-sol
   at: "2026-11-25T18:25:08Z"
@@ -109,6 +109,49 @@ transfer, erasure and the `owned` filter never pass through the collection.
 | Viewer or Commenter | View |
 | Editor | View, read history and publish revisions |
 | Manager or Owner | Editor access plus management and internal and external sharing |
+
+### List collections and suggest names
+
+Both requests return only active collections the caller may view. The optional
+`relation` selects all visible collections (`any`, the default), those the
+caller owns (`owned`), can manage (`managed`) or can contribute to (`editable`).
+Administrators see every active collection with `any`. Both requests match
+`q` as a case-insensitive title substring. The characters `%`, `_` and `\`
+match literally. Encode a percent sign as `%25` in the URL.
+
+`GET /v1/collections?sort=title&first=20` returns a page of summaries.
+`sort=updated` (the default) puts the most recent update first.
+`sort=title` uses the first 100 characters of the trimmed, lowercased
+title in database collation order. Both break ties by ascending collection ID.
+Use `first` and `after` to page forward or `last` and `before` to page backward
+(default 20, maximum 100). Switching order with a cursor returns 400
+`invalid_cursor`. Unknown sorts or relations and a null character in `q`
+return 400 `invalid_filter` with the offending `parameter` in the JSON page error.
+
+`GET /v1/collections/suggestions?q=boa&relation=editable&limit=10` returns
+up to `limit` names without cursors. A match at the start of a trimmed title
+comes first, then a match just after a space, then any other match. Within
+each group the server sorts by the full trimmed, lowercased title and then
+by collection ID. A missing or blank `q` uses the listing’s update order.
+For example, `q=boa&limit=2` returns the two higher-ranked titles below.
+“Keyboard research” also matches, so the server sets `hasMore` to true.
+
+```json
+{
+  "suggestions": [
+    {"collection": "col_…1", "title": "Board reviews", "owner": "user_…"},
+    {"collection": "col_…2", "title": "Annual board pack", "owner": "user_…"}
+  ],
+  "hasMore": true
+}
+```
+
+Suggestion errors use `application/problem+json`. The default `limit` is 10.
+Supply a whole number from 1 to 20 or the server returns 400 `page_limit`.
+An unknown `relation`, a null character in `q`, or more than 200 characters
+after trimming `q` returns 400 `bad_request`.
+
+### Create collections and change membership
 
 Use `GET /v1/session` to check `create_collection`. Choose a fresh `col_…`
 TypeID and a separate operation key for each change. Retry with the same

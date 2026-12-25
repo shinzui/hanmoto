@@ -1,6 +1,9 @@
 # Bundle Update Log
 
 ## 2026-12-25
+
+* **Update**: Describe collection title sorting and ranked suggestions for the destination picker.
+
 * **Update**: Document shared collection roles, membership changes, interface flows and the En rollout order.
 
 ## 2026-12-18

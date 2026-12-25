@@ -54,7 +54,7 @@ The second request answers with titles that start with the text first, then titl
 
 - [x] (2026-12-25) M1 — Both collection orders passed forward and backward walks over 45 rows. The management and pagination suites confirmed `invalid_filter` for an unknown sort and `invalid_cursor` for a title cursor in update order. The full build, OpenAPI suite and regenerated schema check passed.
 - [x] (2026-12-25) M2 — The management suite verified ranking, literal matching, recent results, visibility, deletion and 400/401 responses. All 18 pagination tests and 15 OpenAPI tests passed, including tied suggestions, exact limits and both schemas. The full build and `just openapi-check` passed.
-- [ ] M3: The Hurl checks pass against a running server, the interface guide and API reference describe both requests, and ADR 011 records the two orderings.
+- [x] (2026-12-25) M3 — All 13 perimeter requests and the authenticated interface journeys passed, including the collection recipe, CLI, schema-order and Chromium checks. The API workspace, both documentation bundles and formatting passed validation. ADR 011 records both orderings and the bounded picker.
 
 
 ## Surprises & Discoveries
@@ -92,20 +92,22 @@ The second request answers with titles that start with the text first, then titl
 
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+Completed on 2026-12-25. Both requests use the same authorization lookup and active collection filter. The listing preserves existing update cursors and uses a bounded PostgreSQL key for title cursors. Suggestions use the full title for ranking. The generated contract and [interface guide](../user/build-a-management-interface.md#build-collection-screens) describe how to request editable destinations. The change requires no migration and preserves the CLI flags and output.
+
+The live collection recipe found the renamed fixture by ID through both requests, using local builds of mori://shinzui/shomei and mori://shinzui/en. [ADR 011](../adr/011-page-listings-over-a-postgresql-catalog-intersected-with-en-lookup.md) records the ordering and authorization rules. No friction entries required triage. Deploy the server before using the new requests in the separate interface.
 
 
 ## Context and Orientation
 
 Hanmoto is a Haskell service that stores versioned HTML publications. `hanmoto-api` holds the HTTP route types and generates the OpenAPI document, `hanmoto-core` holds the PostgreSQL queries, `hanmoto-server` holds the handlers, and `hanmoto-client` holds the typed client and the CLI. The interface is a separate project that consumes `docs/openapi.json`.
 
-**Routes.** `hanmoto-api/src/Hanmoto/Collection/Api.hs` declares `CollectionsRoutes`, a Servant record (one field per route) with two fields: `list`, and `collection`, which captures the next path segment as an identifier. `Credentials` adds the authorization headers. `Paged` is a response in the Relay envelope, `{"edges":[{"node":…,"cursor":…}],"pageInfo":{…}}`. `Reply` is a plain JSON success or a *problem document*, an `application/problem+json` error whose `code` comes from `hanmoto-api/src/Hanmoto/Api/Result.hs`. A `Lenient` query parameter reaches the handler even when it fails to parse, so authentication happens before the 400.
+**Routes.** `hanmoto-api/src/Hanmoto/Collection/Api.hs` declares `CollectionsRoutes`, a Servant record (one field per route) with three fields. `list` pages summaries, `suggestions` returns ranked names and `collection` captures the next path segment as an identifier. `Credentials` adds the authorization headers. `Paged` is a response in the Relay envelope, `{"edges":[{"node":…,"cursor":…}],"pageInfo":{…}}`. `Reply` is a plain JSON success or a *problem document*, an `application/problem+json` error whose `code` comes from `hanmoto-api/src/Hanmoto/Api/Result.hs`. A `Lenient` query parameter reaches the handler even when it fails to parse, so authentication happens before the 400.
 
-**Handler.** `collectionServer` in `hanmoto-server/src/Hanmoto/Collection/Handler.hs` implements the listing. It verifies the caller, turns `relation` into a permission (`any` is `View`, `owned` is `Own`, `managed` is `Manage`, `editable` is `Contribute`), and asks `env.authority.lookupCollections` for the identifiers on which the caller holds it. That call goes to En, the authorization service (mori://shinzui/en). `route` wraps a `Reply` handler, `routePage` wraps a `Paged` one, `db` runs a query, and `failed spec detail` builds a problem.
+**Handler.** `collectionServer` in `hanmoto-server/src/Hanmoto/Collection/Handler.hs` implements the listing and suggestions. It verifies the caller, turns `relation` into a permission (`any` is `View`, `owned` is `Own`, `managed` is `Manage`, `editable` is `Contribute`), and asks `env.authority.lookupCollections` for the identifiers on which the caller holds it. That call goes to En, the authorization service (mori://shinzui/en). `route` wraps a `Reply` handler, `routePage` wraps a `Paged` one, `db` runs a query, and `failed spec detail` builds a problem.
 
 **Query.** `listCollections` in `hanmoto-core/src/Hanmoto/Collection/Store.hs` restricts the shared `base` select to those identifiers, applies the title filter, and passes a `SortSpec` to `paginate` from mori://shinzui/relay-pagination. This is *keyset paging*: a cursor stores the last row's sort values and the next page starts after them. `paginate` wraps the select as a subquery, so a sort column must be a named output of `base`, and the row type must expose the same value. Each cursor carries a fingerprint of its sort columns, so a cursor from another sort is already rejected as `invalid_cursor`.
 
-**Tests.** `hanmoto-server/test/PaginationTest.hs` seeds 45 collections, all titled "Board" with one update time, and checks full walks with `testConformance`. `hanmoto-server/test/ManagementTest.hs` runs HTTP scenarios against an in-memory authority; its collection scenario starts where `board` is generated. `hanmoto-api/test/OpenApiTest.hs` checks every operation identifier, served path and schema. `tests/api/collections.hurl` and `tests/api/perimeter.hurl` run against a real server.
+**Tests.** `hanmoto-server/test/PaginationTest.hs` seeds 45 collections across three titles with one update time, and checks full walks with `testConformance`. `hanmoto-server/test/ManagementTest.hs` runs HTTP scenarios against an in-memory authority; its collection scenario starts where `board` is generated. `hanmoto-api/test/OpenApiTest.hs` checks every operation identifier, served path and schema. `tests/api/collections.hurl` and `tests/api/perimeter.hurl` run against a real server.
 
 **Relevant decisions.** [ADR 011](../adr/011-page-listings-over-a-postgresql-catalog-intersected-with-en-lookup.md) requires listings to intersect En's identifiers with PostgreSQL before paging, and states the update-time order that M1 adds to. [ADR 022](../adr/022-share-roles-across-publications-through-an-en-collection-relation.md) requires a visibility check before a collection title is read. [ADR 009](../adr/009-speak-one-problem-dialect-and-opt-in-cors-at-the-management-boundary.md) sets the problem-document format. The ADR directory follows a plain file convention and has no OKF profile.
 
@@ -253,3 +255,5 @@ suggestCollections :: (Store :> es) => Set CollectionId -> Maybe Text -> Int64 -
 ```
 
 The interface (mori://shinzui/hanmoto-ui) and its generated client (mori://shinzui/hanmoto-ts-client) consume `docs/openapi.json`. Updating them is outside this plan.
+
+Revision (2026-12-25). Clarified how to supply the provider binaries and how the generator publishes the validated suggestion limits for interface clients.

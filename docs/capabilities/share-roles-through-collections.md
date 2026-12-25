@@ -22,6 +22,7 @@ interface:
   - "/v1/publications"
   - "/v1/publications/{publication}"
   - "/v1/collections"
+  - "/v1/collections/suggestions"
   - "/v1/collections/{collection}"
   - "/v1/collections/{collection}/activity"
   - "/v1/collections/{collection}/owner"
@@ -51,6 +52,10 @@ and future publications in a collection. Publish into a collection or move
 an existing publication. Each publication keeps its own owner and direct
 roles. Removing it ends inherited access on the next authorization check.
 Deleting the collection releases all its publications.
+
+Browse visible collections by title or latest update. Use ranked name
+suggestions with `relation=editable` to choose a destination when creating
+or moving a publication.
 
 See [Collections](../user/publication-api.md#collections) and
 [Build collection screens](../user/build-a-management-interface.md#build-collection-screens).
