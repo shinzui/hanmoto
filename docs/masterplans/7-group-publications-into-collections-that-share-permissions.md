@@ -96,8 +96,8 @@ The local ADR corpus (`docs/adr/001` to `021`) was scanned, and these records co
 
 | # | Title | Path | Hard Deps | Soft Deps | Status |
 |---|-------|------|-----------|-----------|--------|
-| 35 | Inherit publication roles from an En collection relation | [docs/plans/35-inherit-publication-roles-from-an-en-collection-relation.md](../plans/35-inherit-publication-roles-from-an-en-collection-relation.md) | None | None | In Progress |
-| 36 | Create and govern collections through the management API | [docs/plans/36-create-and-govern-collections-through-the-management-api.md](../plans/36-create-and-govern-collections-through-the-management-api.md) | EP-35 | None | Not Started |
+| 35 | Inherit publication roles from an En collection relation | [docs/plans/35-inherit-publication-roles-from-an-en-collection-relation.md](../plans/35-inherit-publication-roles-from-an-en-collection-relation.md) | None | None | Complete |
+| 36 | Create and govern collections through the management API | [docs/plans/36-create-and-govern-collections-through-the-management-api.md](../plans/36-create-and-govern-collections-through-the-management-api.md) | EP-35 | None | In Progress |
 | 37 | Place publications in collections and list them by collection | [docs/plans/37-place-publications-in-collections-and-list-them-by-collection.md](../plans/37-place-publications-in-collections-and-list-them-by-collection.md) | EP-35, EP-36 | None | Not Started |
 | 38 | Manage collections and roles from the Hanmoto CLI | [docs/plans/38-manage-collections-and-roles-from-the-hanmoto-cli.md](../plans/38-manage-collections-and-roles-from-the-hanmoto-cli.md) | M1: none. M2: EP-36. M3: EP-37 | None | Not Started |
 | 39 | Prove collection journeys against real providers and document them for interface builders | [docs/plans/39-prove-collection-journeys-against-real-providers-and-document-them-for-interface-builders.md](../plans/39-prove-collection-journeys-against-real-providers-and-document-them-for-interface-builders.md) | EP-37, EP-38 | None | Not Started |
@@ -319,7 +319,7 @@ EP-35 owns validation of [ADR 022](../adr/022-share-roles-across-publications-th
 
 ## Progress
 
-2026-12-25 — The review changes are incorporated and ADR 022 is proposed. EP-35 passed the real En gate and is implementing collection writes. EP-38 M1 remains independently available. EP-36, EP-37 and EP-39 wait on the plans named in the registry.
+2026-12-25 — ADR 022 records the accepted authorization model. EP-35 passed the real En gate and both schema checks. EP-36 is implementing collection management. EP-38 M1 remains independently available. The live journey is pending.
 
 - [x] The En gate (EP-35 M1): against a real En with the edited schema, a subject holding only a collection role is allowed on a linked publication by `check` and `batch-check`, the publication appears in `lookup`, an administrator is denied the publication's `direct_manage`, and a lookup across a 1,000-publication collection finishes within En's default deadline. The En commit and the measured time are recorded in EP-35.
 - [ ] The live journey (EP-39 M1): with real Shomei and En, the scenario in Vision & Scope passes through the API and through the CLI.

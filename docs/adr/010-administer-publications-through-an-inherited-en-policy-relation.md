@@ -41,3 +41,6 @@ lifecycle and the existing content-origin restrictions.
 En check and lookup both recognize administrators without a Hanmoto bypass.
 Administrator setup requires provisioning in En. The standalone schema
 rollout precedes the Hanmoto server rollout.
+
+[ADR 022](022-share-roles-across-publications-through-an-en-collection-relation.md)
+extends ordinary authority to collection roles and preserves administrator attribution.

@@ -1,7 +1,11 @@
 # ADR 022. Share roles across publications through an En collection relation
 
-Status proposed, 2026-12-25. Acceptance depends on the real En checks in
-[the authorization plan](../plans/35-inherit-publication-roles-from-an-en-collection-relation.md).
+Authorization accepted, 2026-12-25. The
+[authorization tests](../plans/35-inherit-publication-roles-from-an-en-collection-relation.md)
+ran against mori://shinzui/en at `7ba0a8ef750ac697f145270dfd4a5bef41916fbb`.
+Lookup exhausted 1,000 collected publications in 14 ms on a local instance.
+The adapter returned the same set in 128 ms across ten requests.
+Storage and recovery remain proposed pending the management and membership tests.
 
 ## Context
 

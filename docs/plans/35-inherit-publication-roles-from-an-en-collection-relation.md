@@ -55,7 +55,7 @@ The first milestone is a gate for collection work in [docs/masterplans/7-group-p
 
 - [x] M1 passed on 2026-12-25 with the live matrix, management and association suites. The edited `config/publication.en` passes `en-server check-schema`, and `just management-test` in its real-En mode proves the collection decision matrix on a linked publication through `check`, `batch-check` and `lookup`, that an administrator holds no direct authority through a collection, and that a lookup across a 1,000-publication collection is exhausted inside En's default 3000 ms deadline. The En commit and the measured times are recorded in Surprises & Discoveries.
 - [x] M2 passed on 2026-12-25 with both live schemas and the in-process JSON compatibility checks. Against the same En, every new port function passes its adapter test: collection role writes, joining, leaving and an atomic move, collection lookup, collection role pages, releasing members a page at a time, and clearing a collection. Against an En that still has the previous schema, schema-dependent decisions and writes fail closed, relationship filters return empty results, and publication calls keep working.
-- [ ] M3, the in-process authority and the record. `just management-test` in its in-process mode shows a collection Viewer reading and listing a linked publication, a collection Manager's archive recorded as not administrative, an administrator's restore recorded as administrative, and a collection Owner refused erasure. The ADR for the collection relation exists and ADR 010 points at it.
+- [x] M3 passed on 2026-12-25. `just management-test` in its in-process mode shows a collection Viewer reading and listing a linked publication, a collection Manager's archive recorded as not administrative, an administrator's restore recorded as administrative, and a collection Owner refused erasure. The ADR for the collection relation exists and ADR 010 points at it.
 
 
 ## Surprises & Discoveries
@@ -88,7 +88,7 @@ On 2026-12-25, mori://shinzui/en at `7ba0a8ef750ac697f145270dfd4a5bef41916fbb` a
 
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+The current and previous schema tests, the in-process management test and the association suite passed. The live service and the fixture agree on inherited access and local ownership. ADR 022 records the authorization decision. [FRIC-30](../friction-log/30-management-tests-still-write-the-legacy-thumbnail-size.md) was resolved by using the current thumbnail sample.
 
 
 ## Context and Orientation

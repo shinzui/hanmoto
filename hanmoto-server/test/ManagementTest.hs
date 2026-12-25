@@ -73,9 +73,9 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
     testCase "management authorizes, publishes, and returns authority-filtered history" $
       withFreshResourceStoresSameDatabaseWithConnection fixture $ \connection ((_, StoreRunner runStore), _) ->
         withSystemTempDirectory "hanmoto-http-publications" $ \root -> do
-          let viewer = Auth.PersonSubject "user_example"
-          decode "{\"tag\":\"PutRelation\",\"contents\":[{\"tag\":\"PersonSubject\",\"contents\":\"user_example\"},\"Viewer\"]}" @?= Just (Auth.PutRelation viewer Auth.Viewer)
-          decode "{\"tag\":\"RemoveRelation\",\"contents\":[{\"tag\":\"PersonSubject\",\"contents\":\"user_example\"},\"Viewer\"]}" @?= Just (Auth.RemoveRelation viewer Auth.Viewer)
+          let exampleViewer = Auth.PersonSubject "user_example"
+          decode "{\"tag\":\"PutRelation\",\"contents\":[{\"tag\":\"PersonSubject\",\"contents\":\"user_example\"},\"Viewer\"]}" @?= Just (Auth.PutRelation exampleViewer Auth.Viewer)
+          decode "{\"tag\":\"RemoveRelation\",\"contents\":[{\"tag\":\"PersonSubject\",\"contents\":\"user_example\"},\"Viewer\"]}" @?= Just (Auth.RemoveRelation exampleViewer Auth.Viewer)
           decode "{\"tag\":\"LinkPolicy\"}" @?= Just Auth.LinkPolicy
           example <- KindID.genKindID @"col"
           forM_ [Auth.JoinCollection example, Auth.LeaveCollection example] $ \change -> decode (encode change) @?= Just change
@@ -86,6 +86,8 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
           signer <- requireRight (Grant.newSigner "fixture" (Bytes.replicate 32 1))
           readerToken <- maybe (assertFailure "invalid fixture policy credential") pure (policyReaderToken (Text.replicate 43 "A"))
           roles <- newIORef Map.empty
+          collectionRoles <- newIORef Map.empty
+          memberships <- newIORef Map.empty
           failProvision <- newIORef True
           outage <- newIORef False
           associationOutage <- newIORef False
@@ -99,8 +101,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                 "administrator" -> Right (Auth.Principal (Auth.PersonSubject "administrator") Auth.Person Nothing)
                 "owner" -> Right (Auth.Principal (Auth.PersonSubject "owner") Auth.Person Nothing)
                 _ -> Left Auth.InvalidCredentials
-              hasRole principal permission publication = do
-                allRoles <- readIORef roles
+              granted principal permission assignments =
                 let subjects = principal.subject : [Auth.TeamMembers "team" | principal.subject == Auth.PersonSubject "member"]
                     accepted = case permission of
                       Auth.View -> [Auth.Owner, Auth.Manager, Auth.Editor, Auth.Commenter, Auth.Viewer]
@@ -111,13 +112,33 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                       Auth.Erase -> [Auth.Owner]
                       Auth.ShareInternal -> [Auth.Owner, Auth.Manager]
                       Auth.ShareExternal -> [Auth.Owner, Auth.Manager]
-                      Auth.Contribute -> []
+                      Auth.Contribute -> [Auth.Owner, Auth.Manager, Auth.Editor]
                       Auth.Create -> []
                       Auth.Administer -> []
                       Auth.PublishInto -> []
                       Auth.Index -> []
                       Auth.ReadEvents -> []
-                pure (any (\(subject, role) -> subject `elem` subjects && role `elem` accepted) (Map.findWithDefault [] publication allRoles))
+                 in any (\(subject, role) -> elem subject subjects && elem role accepted) assignments
+              hasRole principal permission target = do
+                local <- Map.findWithDefault [] target <$> readIORef roles
+                parent <- Map.lookup target <$> readIORef memberships
+                collections <- readIORef collectionRoles
+                let inherited = maybe [] (\c -> Map.findWithDefault [] c collections) parent
+                pure (granted principal permission local || (notElem permission [Auth.Own, Auth.Erase] && granted principal permission inherited))
+              collectionRole principal permission target =
+                granted principal permission . Map.findWithDefault [] target <$> readIORef collectionRoles
+              effectiveCollection principal permission target = do
+                direct <- collectionRole principal permission target
+                exists <- Map.member target <$> readIORef collectionRoles
+                pure (direct || (exists && isAdmin principal && elem permission [Auth.View, Auth.Manage, Auth.Erase, Auth.Contribute]))
+              interruptedResult :: a -> IO (Either Auth.AuthorityFailure a)
+              interruptedResult result = do
+                interrupted <- readIORef failProvision
+                pure (if interrupted then Left Auth.AuthorityUnavailable else Right result)
+              updateMembership target current = \case
+                Auth.JoinCollection collection -> Map.insert target collection current
+                Auth.LeaveCollection collection | Map.lookup target current == Just collection -> Map.delete target current
+                _ -> current
               isAdmin principal = principal.subject == Auth.PersonSubject "administrator"
               effectiveRole principal permission target = do
                 direct <- hasRole principal permission target
@@ -140,7 +161,9 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                         else case resource of
                           Auth.NewPublication _ -> pure (Right ())
                           Auth.DeploymentPolicy -> pure (if permission == Auth.Administer && isAdmin principal then Right () else Left Auth.Denied)
-                          Auth.ExistingCollection _ -> pure (Left Auth.Denied)
+                          Auth.ExistingCollection target -> do
+                            allowed <- effectiveCollection principal permission target
+                            pure (if allowed then Right () else Left Auth.Denied)
                           Auth.Project _ -> pure (Left Auth.Denied)
                           Auth.ExistingPublication publication -> do
                             allowed <- effectiveRole principal permission publication
@@ -155,7 +178,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                               ( \(p, r) -> case r of
                                   Auth.NewPublication _ -> pure (p == Auth.Create)
                                   Auth.DeploymentPolicy -> pure (p == Auth.Create || (p == Auth.Administer && isAdmin principal))
-                                  Auth.ExistingCollection _ -> pure False
+                                  Auth.ExistingCollection target -> effectiveCollection principal p target
                                   Auth.Project _ -> pure False
                                   Auth.ExistingPublication target -> effectiveRole principal p target
                               )
@@ -173,22 +196,34 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                       _ -> Left Auth.Denied,
                     changeRelations = \publication _ changes -> do
                       atomicModifyIORef' roles (\current -> (Map.alter (Just . applyChanges changes . maybe [] id) publication current, ()))
-                      interrupted <- readIORef failProvision
-                      pure (if interrupted then Left Auth.AuthorityUnavailable else Right ()),
+                      atomicModifyIORef' memberships (\current -> (foldl (updateMembership publication) current changes, ()))
+                      interruptedResult (),
                     holdsDirectlyOn = \principal permission -> \case
                       Auth.ExistingPublication target -> Right <$> hasRole principal permission target
-                      Auth.ExistingCollection _ -> pure (Right False)
+                      Auth.ExistingCollection target -> Right <$> collectionRole principal permission target
                       _ -> pure (Right True),
                     holdsDirectly = \principal permission target -> Right <$> hasRole principal permission target,
                     readAdministrators = \page -> pure (Right (Right (rolePage page [Auth.PersonSubject "administrator"]))),
                     readRoles = \target relation page -> do
                       available <- Map.findWithDefault [] target <$> readIORef roles
                       pure (Right (Right (rolePage page [subject | (subject, role) <- available, role == relation]))),
-                    lookupCollections = Auth.unavailableAuthority.lookupCollections,
-                    changeCollectionRelations = Auth.unavailableAuthority.changeCollectionRelations,
-                    readCollectionRoles = Auth.unavailableAuthority.readCollectionRoles,
-                    releaseCollectionMembers = Auth.unavailableAuthority.releaseCollectionMembers,
-                    clearCollection = Auth.unavailableAuthority.clearCollection,
+                    lookupCollections = \principal permission -> do
+                      keys <- Map.keys <$> readIORef collectionRoles
+                      Right . Set.fromList <$> filterIO (effectiveCollection principal permission) keys,
+                    changeCollectionRelations = \target _ changes -> do
+                      atomicModifyIORef' collectionRoles (\current -> (Map.alter (Just . applyChanges changes . maybe [] id) target current, ()))
+                      interruptedResult (),
+                    readCollectionRoles = \target relation page -> do
+                      available <- Map.findWithDefault [] target <$> readIORef collectionRoles
+                      pure (Right (Right (rolePage page [subject | (subject, role) <- available, role == relation]))),
+                    releaseCollectionMembers = \target -> do
+                      released <- atomicModifyIORef' memberships $ \current ->
+                        let keys = take 100 (Map.keys (Map.filter (== target) current))
+                         in (foldr Map.delete current keys, keys)
+                      interruptedResult released,
+                    clearCollection = \target -> do
+                      atomicModifyIORef' collectionRoles (\current -> (Map.delete target current, ()))
+                      interruptedResult (),
                     linkPolicies = Auth.unavailableAuthority.linkPolicies,
                     checkShare = Auth.unavailableAuthority.checkShare,
                     changeShare = Auth.unavailableAuthority.changeShare
@@ -520,6 +555,31 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
             fourth <- publishPage (Just "fourth") "<p>No selection</p>" (Just (CurrentPrecondition (Just third.revision)))
             orphaned <- call resolveAsMember >>= success
             orphaned @?= PassageResolution attachment (DiscussionRevision fourth.sequence ("sha256:" <> fourth.digest)) Orphaned Nothing Nothing Quote
+            shelf <- KindID.genKindID @"col"
+            shelved <- KindID.genKindID @"pub"
+            let collected = publicationClient (KindID.toText shelved)
+                assign role = atomicModifyIORef' collectionRoles (\current -> (Map.insert shelf [(Auth.PersonSubject "member", role)] current, ()))
+                detail = call (collected.detail member Nothing)
+            _ <- call (collected.create owner Nothing (Just "shelved") (PublicationDraft "Collected" Nothing)) >>= success
+            detail >>= assertProblem "permission_denied"
+            assign Auth.Viewer
+            writeIORef memberships (Map.singleton shelved shelf)
+            viewed <- detail >>= success
+            viewed.capabilities @?= ["view"]
+            included <- call (serviceClient.management.list member Nothing (forwardPage 100 Nothing) Nothing Nothing Nothing) >>= pageSuccess
+            assertBool "collection viewer sees publication" (elem (KindID.toText shelved) (map (\edge -> edge.node.publication) included.edges))
+            call (collected.retitle member Nothing (Just "denied") (PublicationDraft "Denied" Nothing)) >>= assertProblem "permission_denied"
+            assign Auth.Manager
+            _ <- call (collected.archive member Nothing (Just "archive")) >>= success
+            _ <- call (collected.restore administrator Nothing (Just "restore")) >>= success
+            actions <- call (collected.activity owner Nothing noPageArgs [ActivityKindParam "archived", ActivityKindParam "restored"]) >>= pageSuccess
+            map (\edge -> edge.node.administrative) actions.edges @?= [True, False]
+            assign Auth.Owner
+            managed <- detail >>= success
+            assertBool "collection ownership stops at management" (elem "manage" managed.capabilities && notElem "erase" managed.capabilities)
+            call (collected.erase member Nothing (Just "cannot-erase")) >>= assertProblem "permission_denied"
+            writeIORef memberships Map.empty
+            detail >>= assertProblem "permission_denied"
             exerciseCli port $ \published -> do
               identifier <- requireRight (KindID.parseText @"pub" published.publication)
               atomicModifyIORef' roles (\grants -> (Map.adjust ((Auth.AgentSubject "operator", Auth.Manager) :) identifier grants, ()))
