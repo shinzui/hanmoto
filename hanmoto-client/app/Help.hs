@@ -29,6 +29,7 @@ topics =
   [ Topic "config" "Configure a server and sign in" $(makeRelativeToProject "help/config.md" >>= embedFile),
     Topic "publish" "Publish a file or directory and find existing publications" $(makeRelativeToProject "help/publish.md" >>= embedFile),
     Topic "revisions" "Review, retry and promote revisions safely" $(makeRelativeToProject "help/revisions.md" >>= embedFile),
+    Topic "collections" "Manage roles and group publications into collections" $(makeRelativeToProject "help/collections.md" >>= embedFile),
     Topic "share" "Share member links and manage guest links" $(makeRelativeToProject "help/share.md" >>= embedFile),
     Topic "projects" "Associate publications with Mori projects" $(makeRelativeToProject "help/projects.md" >>= embedFile),
     Topic "agent" "Preview context or launch an interactive publishing assistant" $(makeRelativeToProject "help/agent.md" >>= embedFile)

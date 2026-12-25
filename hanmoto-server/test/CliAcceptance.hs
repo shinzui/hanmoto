@@ -1,11 +1,16 @@
 module CliAcceptance (exerciseCli) where
 
-import Data.Aeson (FromJSON, eitherDecode)
+import Control.Monad (forM_)
+import Data.Aeson (FromJSON, Value (..), eitherDecode)
+import Data.Aeson.KeyMap qualified as KM
 import Data.ByteString qualified as Bytes
 import Data.ByteString.Lazy.Char8 qualified as Lazy
 import Data.Text qualified as Text
 import Hanmoto.Api.Publication (MutationResult (..), PublicationSummary (..), PublishResult (..), RevisionView (..))
+import Hanmoto.Api.Publication qualified as P
 import Hanmoto.Api.Result (Problem (..))
+import Hanmoto.Collection.Activity qualified as CA
+import Hanmoto.Collection.Api qualified as C
 import System.Directory (createDirectory, createFileLink)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..))
@@ -15,8 +20,8 @@ import System.IO.Temp (withSystemTempDirectory)
 import System.Process (CreateProcess (..), proc, readCreateProcessWithExitCode)
 import Test.Tasty.HUnit (assertBool, assertFailure, (@?=))
 
-exerciseCli :: Int -> (PublishResult -> IO ()) -> IO ()
-exerciseCli port grantManager = withSystemTempDirectory "hanmoto-cli-input" $ \root -> do
+exerciseCli :: Int -> (Text.Text -> IO [P.RoleChangeView]) -> (PublishResult -> IO ()) -> IO ()
+exerciseCli port readChanges grantManager = withSystemTempDirectory "hanmoto-cli-input" $ \root -> do
   inherited <- getEnvironment
   let tokenFile = root </> "token"
       endpoint = "http://127.0.0.1:" <> show port
@@ -38,6 +43,23 @@ exerciseCli port grantManager = withSystemTempDirectory "hanmoto-cli-input" $ \r
       success :: (FromJSON a) => [String] -> IO a
       success = successAs tokenFile
       listed = map (\(summary :: PublicationSummary) -> (summary.publication, summary.title))
+      ownerToken = root </> "owner-token"
+      refused who args expected hint = do
+        (status, out, err) <- runAs who args
+        status @?= ExitFailure 1
+        out @?= ""
+        fields <- decode err
+        KM.lookup "code" fields @?= Just (String expected)
+        case KM.lookup "guidance" fields of
+          Just (String guidance) -> assertBool err (Text.isInfixOf hint guidance)
+          _ -> hint @?= ""
+      usage args hint = do
+        (status, out, err) <- run args
+        status @?= ExitFailure 2
+        out @?= ""
+        assertBool err (Text.isInfixOf hint (Text.pack err))
+  Bytes.writeFile memberToken "member\n"
+  Bytes.writeFile ownerToken "owner\n"
   Bytes.writeFile tokenFile "agent\n"
   Bytes.writeFile file "<p>Single file</p>"
   first <- success ["publish", file, "--title", "CLI report", "--expected-current", "none"]
@@ -47,6 +69,96 @@ exerciseCli port grantManager = withSystemTempDirectory "hanmoto-cli-input" $ \r
       firstRevision = Text.unpack first.revision
       existing = ["--publication", publication]
   grantManager first
+  let role action who name = ["roles", action, "--principal", who, "--role", name] ++ existing
+      grant = role "grant" "member" "viewer" ++ ["--operation-key", "cli-role-retry"]
+      roles = ["roles", "list"] ++ existing
+      viewers name = success (roles ++ ["--role", name])
+      viewer = P.RoleAssignment "member" P.PersonKind P.ViewerRole
+      agentEditor = P.RoleAssignment "operator" P.AgentKind P.EditorRole
+      ownerRole name = P.RoleAssignment name P.PersonKind P.OwnerRole
+  forM_ ["viewer", "VIEWER"] $ \name -> do
+    result <- success grant
+    (result :: MutationResult).publication @?= first.publication
+    viewers name >>= (@?= [viewer])
+  readChanges first.publication >>= (@?= [P.RoleChangeView "member" "viewer" True])
+  refused tokenFile (role "grant" "member" "editor" ++ ["--operation-key", "cli-role-retry"]) "operation_key_conflict" ""
+  let expected = [ownerRole "owner", P.RoleAssignment "operator" P.AgentKind P.ManagerRole, agentEditor, viewer]
+  success roles >>= (@?= expected)
+  refused memberToken (role "grant" "owner" "editor") "permission_denied" "manage authority"
+  refused tokenFile (role "grant" "stranger" "viewer") "permission_denied" "member of this deployment"
+  success roles >>= (@?= expected)
+  usage (role "grant" "member" "owner") ""
+  refused tokenFile ["roles", "list", "--publication", "not-an-id"] "cli_error" ""
+  _ <- success @MutationResult (role "revoke" "member" "viewer")
+  viewers "viewer" >>= (@?= ([] :: [P.RoleAssignment]))
+
+  let member = successAs @C.CollectionResult memberToken . ("collection" :)
+      create = ["create", "--title", "Board reviews", "--description", "Quarterly packs", "--operation-key", "create-board"]
+      showGroup who c = successAs @C.CollectionDetail who ["collection", "show", c]
+      groupList who flags = successAs @[C.CollectionSummary] who (["collection", "list"] ++ flags)
+      editGrant c = ["roles", "grant", c, "--principal", "operator", "--role", "editor"]
+  board <- member create
+  let c = Text.unpack board.collection
+      present who flags expectedPresence = do
+        rows <- groupList who flags
+        any (\r -> r.collection == board.collection && r.title == "Board reviews") rows @?= expectedPresence
+      showBoard = showGroup memberToken c
+  assertBool "created collection" (board.changed && Text.isPrefixOf "col_" board.collection)
+  member (create ++ ["--collection", c]) >>= (@?= board)
+  refused memberToken ["collection", "create", "--collection", "bad", "--title", "X"] "cli_error" ""
+  present memberToken [] True
+  present memberToken ["--relation", "owned"] True
+  present tokenFile [] False
+  refused tokenFile ["collection", "show", c] "collection_unavailable" ""
+  initial <- showBoard
+  initial.summary.publicationCount @?= 0
+  assertBool "can manage" (elem "manage" initial.capabilities)
+  let rename = ["rename", c, "--title", "Board packs"]
+  _ <- member rename
+  renamed <- showBoard
+  renamed.summary.title @?= "Board packs"
+  renamed.summary.description @?= Just "Quarterly packs"
+  _ <- member (rename ++ ["--description", ""])
+  cleared <- showBoard
+  cleared.summary.description @?= Nothing
+  _ <- member (editGrant c)
+  successAs memberToken ["collection", "roles", "list", c] >>= (@?= [ownerRole "member", agentEditor])
+  shared <- groupList tokenFile []
+  assertBool "collection shared" (any (\r -> r.collection == board.collection) shared)
+  refused tokenFile ["collection", "roles", "grant", c, "--principal", "owner", "--role", "viewer"] "permission_denied" "manage authority on this collection"
+  refused memberToken ["collection", "roles", "grant", c, "--principal", "stranger", "--role", "viewer"] "permission_denied" "member of this deployment"
+  events <- successAs @[C.CollectionActivityEntry] memberToken ["collection", "activity", c]
+  map (.kind) events @?= map C.CollectionActivityKindWire [CA.CollectionRoleChanged, CA.CollectionRenamed, CA.CollectionRenamed, CA.CollectionCreated]
+  _ <- member ["transfer", c, "--owner", "owner"]
+  transferred <- showGroup ownerToken c
+  transferred.summary.owner @?= "owner"
+  _ <- successAs @C.CollectionResult ownerToken ["collection", "delete", c]
+  refused ownerToken ["collection", "show", c] "collection_unavailable" ""
+
+  secondGroup <- member ["create", "--title", "Shared"]
+  let dest = Text.unpack secondGroup.collection
+      option = ["--collection", dest]
+      contents = successAs @[PublicationSummary] memberToken ("list" : option)
+      add = ["collection", "add", dest] ++ existing
+  _ <- member (editGrant dest)
+  created <- success @PublishResult (["publish", file, "--title", "Collected"] ++ option)
+  rows <- contents
+  map (\r -> (r.publication, r.collection)) rows @?= [(created.publication, Just (P.CollectionRef secondGroup.collection (Just "Shared")))]
+  let via = ["roles", "list", "--publication", Text.unpack created.publication, "--inherited"]
+  successAs memberToken via >>= (@?= [ownerRole "member", agentEditor])
+  successAs @[P.RoleAssignment] memberToken (via ++ ["--role", "viewer"]) >>= (@?= [])
+  usage (["publish", file] ++ existing ++ option) "hanmoto collection add"
+  initialHistory <- success @[RevisionView] ("revisions" : existing)
+  map (.revision) initialHistory @?= [first.revision]
+  refused memberToken add "permission_denied" "manage authority on this publication"
+  success add >>= (@?= P.MembershipResult first.publication (Just secondGroup.collection) True)
+  length <$> contents >>= (@?= 2)
+  success (["collection", "remove"] ++ existing) >>= (@?= P.MembershipResult first.publication Nothing True)
+  contents >>= (@?= rows)
+  refused tokenFile (roles ++ ["--inherited"]) "collection_unavailable" ""
+  third <- member ["create", "--title", "Empty"]
+  refused tokenFile ["publish", file, "--title", "Refused", "--collection", Text.unpack third.collection] "collection_unavailable" "can see"
+  success @[PublicationSummary] ["list", "--query", "Refused"] >>= (@?= [])
   identical <- success (["publish", file] ++ existing)
   (identical :: PublishResult).revision @?= first.revision
   identical.changed @?= False
@@ -75,7 +187,6 @@ exerciseCli port grantManager = withSystemTempDirectory "hanmoto-cli-input" $ \r
 
   -- A person's own page, on which the agent holds no role, must never be listed to the agent.
   let memberFile = root </> "member.html"
-  Bytes.writeFile memberToken "member\n"
   Bytes.writeFile memberFile "<p>Member notes</p>"
   memberPage <- successAs memberToken ["publish", memberFile, "--title", "Member notes", "--expected-current", "none"]
   visible <- listed <$> success ["list"]

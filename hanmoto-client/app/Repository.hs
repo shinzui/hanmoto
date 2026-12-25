@@ -67,7 +67,8 @@ data Intent = Intent
     message :: !(Maybe Text),
     expected :: !(Maybe CurrentPrecondition),
     setCurrent :: !Bool,
-    association :: !(Maybe AssociationRequest)
+    association :: !(Maybe AssociationRequest),
+    collection :: !(Maybe Text)
   }
   deriving stock (Eq, Generic)
   deriving anyclass (FromJSON, ToJSON)

@@ -931,7 +931,10 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
             sql (Roles.readLinkCleanup pub) >>= (@?= Nothing)
             _ <- eraseItem "erase" >>= success
             verify "SELECT count(*)=1 FROM hanmoto.collection_activity WHERE source_key='member:'||$1||':erased' AND kind='publication_removed'" pid
-            exerciseCli port $ \published -> do
+            let readRoleChanges target = do
+                  events <- call ((publicationClient target).activity owner Nothing (forwardPage 100 Nothing) [ActivityKindParam "role_changed"]) >>= pageSuccess
+                  pure [change | e <- events.edges, Just changes <- [e.node.roleChanges], change <- changes]
+            exerciseCli port readRoleChanges $ \published -> do
               identifier <- requireRight (KindID.parseText @"pub" published.publication)
               atomicModifyIORef' roles (\grants -> (Map.adjust ((Auth.AgentSubject "operator", Auth.Manager) :) identifier grants, ()))
               let cliApi = publicationClient published.publication

@@ -7,7 +7,8 @@ generated:
   by: codex-cli/gpt-6
   at: "2026-12-17T17:35:56Z"
 requestId: IR-6
-status: proposed
+status: in-progress
+targetPlan: mori://shinzui/hanmoto/plans/38-manage-collections-and-roles-from-the-hanmoto-cli
 origin: mori://shinzui/hanmoto/packages/hanmoto-client
 acceptanceCriteria:
   - id: AC-1

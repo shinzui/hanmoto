@@ -24,11 +24,12 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
 import Data.Text.IO qualified as TextIO
-import Hanmoto.Api (ServiceApi (management, session))
+import Hanmoto.Api (ServiceApi (collections, management, session))
 import Hanmoto.Api.Page (PageOutcome (..))
 import Hanmoto.Api.Publication hiding (Credentials)
 import Hanmoto.Api.Result (Outcome (..), Problem (..))
-import Hanmoto.Client (publicationClient, serviceClient)
+import Hanmoto.Client (collectionClient, publicationClient, serviceClient)
+import Hanmoto.Collection.Api qualified as C
 import Hanmoto.Publication.Identity (parseRevisionId)
 import Hanmoto.Publication.Manifest qualified as Manifest
 import Hanmoto.Publication.Revision (operationKey)
@@ -54,7 +55,21 @@ import Web.HttpApiData (FromHttpApiData (parseUrlPiece))
 
 data Command
   = Publish PublishOptions
-  | List !(Maybe PublicationStatusFilter) !(Maybe PublicationRelationFilter) !(Maybe Text)
+  | List
+      !(Maybe PublicationStatusFilter)
+      !(Maybe PublicationRelationFilter)
+      !(Maybe Text)
+      !(Maybe Text)
+  | ListRoles RoleTarget (Maybe RoleName) Bool
+  | SetRole RoleTarget RoleRequest (Maybe Text)
+  | CreateCollection (Maybe Text) C.CollectionDraft (Maybe Text)
+  | ListCollections (Maybe PublicationRelationFilter) (Maybe Text)
+  | ShowCollection Text
+  | RenameCollection Text Text (Maybe Text) (Maybe Text)
+  | DeleteCollection Text (Maybe Text)
+  | TransferCollection Text Text (Maybe Text)
+  | CollectionActivity Text
+  | Place Text (Maybe Text) (Maybe Text)
   | Revisions !Text !(Maybe Text)
   | SetCurrent !Text !Text !(Maybe Text)
   | CreateShare !Text !(Maybe Text) !ShareDraft
@@ -62,6 +77,8 @@ data Command
   | Associate !Text !(Maybe Text) !AssociationRequest
   | Dissociate !Text !(Maybe Text)
   | Logout
+
+data RoleTarget = OnPublication Text | OnCollection Text
 
 data Invocation = Management Command | Guides Help.HelpCommand | AgentAssist AgentAssist.AssistCommand
 
@@ -73,6 +90,7 @@ data PublishOptions = PublishOptions
     expected :: !(Maybe Text),
     setCurrent :: !Bool,
     association :: !(Maybe AssociationRequest),
+    collection :: !(Maybe Text),
     operation :: !(Maybe Text)
   }
 
@@ -84,7 +102,7 @@ data ClientConnection = ClientConnection
     selectedTarget :: !Target
   }
 
-data Failure = Local !Text | Remote !Problem | RemotePageError !RelayPageError
+data Failure = Usage !Text | Advised !Problem !Text | Local !Text | Remote !Problem | RemotePageError !RelayPageError
 
 type Run a = ExceptT Failure IO a
 
@@ -214,6 +232,8 @@ authError = \case
 execute :: ClientConnection -> Command -> Run ()
 execute connection = \case
   Publish options -> do
+    forM_ options.collection validateCollection
+    forM_ options.publication (rejectExisting options)
     repository <- liftIO (Repo.findRepository options.path)
     result <- case repository of
       Nothing -> readInput Nothing options.path >>= publishOne connection options
@@ -223,8 +243,69 @@ execute connection = \case
       else printJson (publishOutput result)
     -- The revision is published; a failed association is still a failed command.
     unless (isNothing result.associationFailure) (liftIO exitFailure)
-  List status relation query ->
-    collectPages connection "publication" (\page -> serviceClient.management.list token Nothing page status relation query Nothing) >>= printJson
+  List status relation query selected -> do
+    target <- traverse validateCollection selected
+    collectPages connection "publication" (\page -> serviceClient.management.list token Nothing page status relation query target) >>= printJson
+  ListRoles target role inherited -> do
+    checked <- validateTarget target
+    let fetch name page = case checked of
+          OnCollection c -> (collectionClient c).listRoles name token Nothing page
+          OnPublication p
+            | inherited -> (publicationClient p).inheritedRoles name token Nothing page
+            | otherwise -> (publicationClient p).listRoles name token Nothing page
+    concat <$> traverse (collectPages connection "role" . fetch) (maybe [minBound .. maxBound] pure role) >>= printJson
+  SetRole target request operation -> do
+    checked <- validateTarget target
+    key <- maybe newOperation pure operation
+    let change = case checked of
+          OnPublication p -> call connection ((publicationClient p).setRole token Nothing (Just key) request) >>= printJson
+          OnCollection c -> call connection ((collectionClient c).setRole token Nothing (Just key) request) >>= printJson
+    adviseDenied change (roleAdvice connection checked request)
+  ListCollections relation query ->
+    collectPages connection "collection" (\page -> serviceClient.collections.list token Nothing page relation query) >>= printJson
+  CreateCollection selected draft operation -> do
+    c <- maybe (KindID.toText <$> liftIO (KindID.genKindID @"col")) validateCollection selected
+    key <- maybe newOperation pure operation
+    call connection ((collectionClient c).create token Nothing (Just key) draft) >>= printJson
+  ShowCollection raw -> do
+    api <- collectionClient <$> validateCollection raw
+    call connection (api.detail token Nothing) >>= printJson
+  RenameCollection raw title description operation -> do
+    api <- collectionClient <$> validateCollection raw
+    key <- maybe newOperation pure operation
+    kept <- case description of
+      Nothing -> do
+        found <- call connection (api.detail token Nothing)
+        pure found.summary.description
+      Just "" -> pure Nothing
+      Just value -> pure (Just value)
+    call connection (api.rename token Nothing (Just key) (C.CollectionDraft title kept)) >>= printJson
+  DeleteCollection raw operation -> do
+    api <- collectionClient <$> validateCollection raw
+    key <- maybe newOperation pure operation
+    call connection (api.delete token Nothing (Just key)) >>= printJson
+  TransferCollection raw owner operation -> do
+    api <- collectionClient <$> validateCollection raw
+    key <- maybe newOperation pure operation
+    call connection (api.transfer token Nothing (Just key) (TransferOwnership owner)) >>= printJson
+  CollectionActivity raw -> do
+    api <- collectionClient <$> validateCollection raw
+    collectPages connection "collection activity" (api.activity token Nothing) >>= printJson
+  Place raw target operation -> do
+    p <- validatePublication raw
+    key <- maybe newOperation pure operation
+    let api = publicationClient p
+    case target of
+      Nothing -> call connection (api.leaveCollection token Nothing (Just key)) >>= printJson
+      Just supplied -> do
+        c <- validateCollection supplied
+        adviseDenied (call connection (api.placeInCollection token Nothing (Just key) (CollectionMembership c)) >>= printJson) $ do
+          manage <- capability connection (OnPublication p) "manage"
+          contribute <- capability connection (OnCollection c) "contribute"
+          pure $ case (manage, contribute) of
+            (Just False, _) -> "You need manage authority on this publication to place it in a collection."
+            (_, Just False) -> "You need Editor, Manager or Owner on this collection."
+            _ -> "Check manage authority on this publication and Editor, Manager or Owner on the destination collection."
   Revisions publication label -> do
     api <- publicationClient <$> validatePublication publication
     case label of
@@ -270,7 +351,7 @@ publishIntent :: PublishOptions -> Bundle -> Maybe CurrentPrecondition -> Repo.I
 publishIntent options bundle expected =
   let name = Text.pack (takeBaseName options.path)
       defaultTitle = if Text.null name || name == "." then "Publication" else name
-   in Repo.Intent bundle.digest (fromMaybe defaultTitle options.title) options.message expected options.setCurrent options.association
+   in Repo.Intent bundle.digest (fromMaybe defaultTitle options.title) options.message expected options.setCurrent options.association options.collection
 
 publishOne :: ClientConnection -> PublishOptions -> Bundle -> Run PublishResult
 publishOne connection options bundle = do
@@ -279,7 +360,7 @@ publishOne connection options bundle = do
   (publication, createKey) <- case options.publication of
     Just supplied -> (,Nothing) <$> validatePublication supplied
     Nothing -> (,) <$> publicationId <*> (Just <$> newOperation)
-  publishBundle connection bundle publication createKey key (publishIntent options bundle expected) Nothing (const (pure ()))
+  publishBundle (pure ()) connection bundle publication createKey key (publishIntent options bundle expected) Nothing (const (pure ()))
 
 publishFromRepository :: ClientConnection -> Repo.Repository -> PublishOptions -> Run PublishResult
 publishFromRepository connection repo options = do
@@ -306,17 +387,19 @@ publishFromRepository connection repo options = do
         Nothing -> do
           identity <- sessionIdentity connection
           pure (identity.kind <> ":" <> identity.subject)
-      resume item = do
+      resume firstAttempt item = do
         notify ("Publishing " <> item.publication <> " on " <> endpoint <> " against " <> showExpected item.intent.expected)
         let recordUpload upload = unless (item.upload == Just upload) (liftIO (Repo.savePending repo item {Repo.upload = Just upload}))
         result <-
-          publishBundle connection bundle item.publication item.createKey item.publishKey item.intent item.upload recordUpload
+          publishBundle (if firstAttempt then liftIO (Repo.removePending repo item) else pure ()) connection bundle item.publication item.createKey item.publishKey item.intent item.upload recordUpload
             `catchError` \failure -> case failure of
               Remote problem | problem.code == "current_conflict" -> do
                 liftIO (Repo.removePending repo item)
                 notify ("Current changed on " <> endpoint <> ". Review revisions and deliberately pass --expected-current to retry.")
                 throwError failure
-              _ -> throwError failure
+              _ -> do
+                unless firstAttempt (notify ("Retry " <> item.publication <> " with the original account, input and options."))
+                throwError failure
         unless (result.publication == item.publication) $
           failLocal "Hanmoto returned a different publication for the saved operation."
         liftIO (Repo.finishPending repo item result.current)
@@ -334,10 +417,11 @@ publishFromRepository connection repo options = do
             && maybe True (== item.publishKey) options.operation
         )
         $ failLocal ("A pending publish on " <> endpoint <> " needs its original account, input and options. Review that operation before retrying.")
-      resume item
+      resume False item
     Nothing -> do
       (remember, target) <- case currentBinding of
         Just entry -> do
+          rejectExisting options entry.publication
           ensurePublication entry.publication
           pure (True, Just (entry.publication, entry.current))
         Nothing -> do
@@ -365,7 +449,7 @@ publishFromRepository connection repo options = do
           let intent = publishIntent options bundle (expected <|> Just (CurrentPrecondition (target >>= snd)))
               item = Repo.Pending repo.input endpoint subject publication currentBinding createKey publishKey intent Nothing
           liftIO (Repo.savePending repo item)
-          resume item
+          resume True item
         else do
           unless (null others) (failLocal ("Deliberately create or adopt a separate binding on " <> endpoint <> " in an interactive terminal."))
           publishOne connection options bundle
@@ -375,13 +459,30 @@ publishFromRepository connection repo options = do
       Text.toCaseFold . Text.strip <$> TextIO.getLine >>= \reply -> pure (reply == "y" || reply == "yes")
     showExpected = maybe "any current revision" (\precondition -> fromMaybe "no current revision" precondition.revision)
 
-publishBundle :: ClientConnection -> Bundle -> Text -> Maybe Text -> Text -> Repo.Intent -> Maybe Text -> (Text -> Run ()) -> Run PublishResult
-publishBundle connection bundle publication createKey key intent previousUpload recordUpload = do
+publishBundle :: Run () -> ClientConnection -> Bundle -> Text -> Maybe Text -> Text -> Repo.Intent -> Maybe Text -> (Text -> Run ()) -> Run PublishResult
+publishBundle clearRefused connection bundle publication createKey key intent previousUpload recordUpload = do
   let api = publicationClient publication
       token = connection.bearer
       operation = Just key
   forM_ createKey $ \create -> do
-    _ <- call connection (api.create token Nothing (Just create) (PublicationDraft intent.title Nothing Nothing))
+    let request = api.create token Nothing (Just create) (PublicationDraft intent.title Nothing intent.collection)
+    _ <- case intent.collection of
+      Nothing -> call connection request
+      Just c -> do
+        -- Only the very first response can establish that creation was refused.
+        -- A transport retry may follow a successful commit with a lost response.
+        let refused problem advice = clearRefused >> throwError (Advised problem advice)
+        catchError (callOnce connection request) $ \case
+          Remote problem
+            | (problem.status, problem.code) == (403, "permission_denied") ->
+                refused problem ("Publishing into a collection needs permission to create publications and Editor, Manager or Owner on that collection. Run hanmoto collection show " <> c <> " to check your capabilities.")
+          Remote problem
+            | (problem.status, problem.code) == (404, "collection_unavailable") ->
+                refused problem ("Hanmoto has no collection " <> c <> " that you can see. Run hanmoto collection list to see available collections.")
+          Remote problem
+            | (problem.status, problem.code) == (409, "collection_conflict") ->
+                refused problem "A collection change is in progress. Retry after it settles."
+          other -> throwError other
     pure ()
   prepared <- call connection (api.prepare token Nothing operation bundle.manifest)
   unless (maybe True (== prepared.uploadId) previousUpload) $
@@ -406,6 +507,45 @@ publishOutput result = case toJSON result of
 
 newOperation :: Run Text
 newOperation = KindID.toText <$> liftIO (KindID.genKindID @"op")
+
+validateCollection :: Text -> Run Text
+validateCollection identifier =
+  either (const (throwError (Local "Invalid collection identity"))) (pure . KindID.toText) (KindID.parseText @"col" identifier)
+
+validateTarget :: RoleTarget -> Run RoleTarget
+validateTarget = \case
+  OnPublication p -> OnPublication <$> validatePublication p
+  OnCollection c -> OnCollection <$> validateCollection c
+
+adviseDenied :: Run () -> Run Text -> Run ()
+adviseDenied action advice = catchError action $ \case
+  Remote problem | problem.code == "permission_denied" -> advice >>= throwError . Advised problem
+  other -> throwError other
+
+capability :: ClientConnection -> RoleTarget -> Text -> Run (Maybe Bool)
+capability connection target permission = catchError (Just . elem permission <$> load) $ \case
+  Remote problem | elem problem.status [403, 404] -> pure (Just False)
+  _ -> pure Nothing
+  where
+    load = case target of
+      OnCollection c -> (.capabilities) <$> call connection ((collectionClient c).detail connection.bearer Nothing)
+      OnPublication p -> (.capabilities) <$> call connection ((publicationClient p).detail connection.bearer Nothing)
+
+roleAdvice :: ClientConnection -> RoleTarget -> RoleRequest -> Run Text
+roleAdvice connection target request = do
+  manages <- capability connection target "manage"
+  let (subject, command, extra) = case target of
+        OnPublication _ -> ("publication", "hanmoto ", " or hold Owner or Manager on its collection")
+        OnCollection _ -> ("collection", "hanmoto collection ", "")
+      caller = "You need manage authority on this " <> subject <> " to change its roles. Be its owner, a manager or a deployment administrator" <> extra <> ". Run " <> command <> "list --relation managed to see what you can manage."
+      recipient
+        | request.present = "Hanmoto did not accept " <> request.principal <> " as a recipient. Use the Shomei principal ID user_… for a person, agent:user_… for an agent or team:NAME for a team. A person or agent must already be a member of this deployment. Ask the operator to check enrollment, then retry."
+        | otherwise = "Hanmoto did not recognise " <> request.principal <> ". Give the principal exactly as " <> command <> "roles list prints it."
+  pure (maybe (caller <> " " <> recipient) (\ok -> if ok then recipient else caller) manages)
+
+rejectExisting :: PublishOptions -> Text -> Run ()
+rejectExisting options publication =
+  forM_ options.collection $ \c -> throwError (Usage ("--collection applies only when this publish creates the publication. To place an existing publication, run hanmoto collection add " <> c <> " --publication " <> publication))
 
 validatePublication :: Text -> Run Text
 validatePublication identifier =
@@ -441,21 +581,28 @@ collectPages connection subject request = walk Set.empty Nothing id
       PageUnavailable problem -> Left (Remote problem)
 
 call :: ClientConnection -> ClientM (Outcome a) -> Run a
-call connection = callWith connection decode
-  where
-    decode = \case
-      Success value -> Right value
-      BadRequest problem -> Left (Remote problem)
-      Unauthenticated problem -> Left (Remote problem)
-      Forbidden problem -> Left (Remote problem)
-      NotFound problem -> Left (Remote problem)
-      Conflict problem -> Left (Remote problem)
-      LimitExceeded problem -> Left (Remote problem)
-      InternalFault problem -> Left (Remote problem)
-      Unavailable problem -> Left (Remote problem)
+call connection = callWith connection decodeOutcome
+
+callOnce :: ClientConnection -> ClientM (Outcome a) -> Run a
+callOnce connection = callWithRetries 0 connection decodeOutcome
+
+decodeOutcome :: Outcome a -> Either Failure a
+decodeOutcome = \case
+  Success value -> Right value
+  BadRequest problem -> Left (Remote problem)
+  Unauthenticated problem -> Left (Remote problem)
+  Forbidden problem -> Left (Remote problem)
+  NotFound problem -> Left (Remote problem)
+  Conflict problem -> Left (Remote problem)
+  LimitExceeded problem -> Left (Remote problem)
+  InternalFault problem -> Left (Remote problem)
+  Unavailable problem -> Left (Remote problem)
 
 callWith :: ClientConnection -> (reply -> Either Failure a) -> ClientM reply -> Run a
-callWith connection decode request = attempt (2 :: Int)
+callWith = callWithRetries 2
+
+callWithRetries :: Int -> ClientConnection -> (reply -> Either Failure a) -> ClientM reply -> Run a
+callWithRetries attempts connection decode request = attempt attempts
   where
     attempt remaining = do
       result <- liftIO (runClientM request connection.environment)
@@ -509,6 +656,8 @@ parser =
         ( Options.command "help" (Options.info (Guides <$> Help.helpCommandParser <**> Options.helper) (Options.progDesc "Read offline help topics"))
             <> Options.command "agent" (Options.info (AgentAssist <$> AgentAssist.agentParser <**> Options.helper) (Options.progDesc "Get interactive publishing assistance"))
             <> management "publish" (Publish <$> publishOptions) "Publish a file or directory"
+            <> management "roles" (roles False) "List, grant or revoke publication roles"
+            <> management "collection" collectionsParser "Group publications and manage shared roles"
             <> management "list" list "List publications you can see"
             <> management "revisions" revisions "Read revision history or a label"
             <> management "current" current "Move the current revision"
@@ -525,6 +674,35 @@ parser =
         <$> Options.optional (urlPieceOption "status" "STATUS" "active (the default) or archived")
         <*> Options.optional (urlPieceOption "relation" "RELATION" "any, owned, managed or editable")
         <*> Options.optional (Options.strOption (Options.long "query" <> Options.metavar "TEXT" <> Options.help "Only titles containing TEXT"))
+        <*> Options.optional collectionOption
+    sub name action description = Options.command name (Options.info (action <**> Options.helper) (Options.progDesc description))
+    groupId = Options.strArgument (Options.metavar "COLLECTION")
+    title = textOption "title" "TITLE"
+    descriptionOption = Options.optional (textOption "description" "TEXT")
+    key = Options.optional operationOption
+    roles grouped =
+      let target = if grouped then OnCollection <$> groupId else OnPublication <$> publicationOption
+          inherited = if grouped then pure False else Options.switch (Options.long "inherited" <> Options.help "List roles granted by the collection")
+          change present = SetRole <$> target <*> (RoleRequest <$> textOption "principal" "PRINCIPAL" <*> roleOption [("manager", Manager), ("editor", Editor), ("commenter", Commenter), ("viewer", Viewer)] <*> pure present) <*> key
+          names = [("owner", OwnerRole), ("manager", ManagerRole), ("editor", EditorRole), ("commenter", CommenterRole), ("viewer", ViewerRole)]
+       in Options.hsubparser
+            ( sub "list" (ListRoles <$> target <*> Options.optional (roleOption names) <*> inherited) "List role holders"
+                <> sub "grant" (change True) "Grant a role"
+                <> sub "revoke" (change False) "Revoke a direct role"
+            )
+    collectionsParser =
+      Options.hsubparser
+        ( sub "create" (CreateCollection <$> Options.optional collectionOption <*> (C.CollectionDraft <$> title <*> descriptionOption) <*> key) "Create a collection"
+            <> sub "list" (ListCollections <$> Options.optional (urlPieceOption "relation" "RELATION" "any, owned, managed or editable") <*> Options.optional (textOption "query" "TEXT")) "List visible collections"
+            <> sub "show" (ShowCollection <$> groupId) "Show collection details and capabilities"
+            <> sub "rename" (RenameCollection <$> groupId <*> title <*> descriptionOption <*> key) "Rename a collection. An empty description clears it."
+            <> sub "delete" (DeleteCollection <$> groupId <*> key) "Release publications without erasing them and delete the collection"
+            <> sub "transfer" (TransferCollection <$> groupId <*> textOption "owner" "PRINCIPAL" <*> key) "Transfer ownership to a person"
+            <> sub "activity" (CollectionActivity <$> groupId) "List collection activity"
+            <> sub "roles" (roles True) "Manage shared roles"
+            <> sub "add" (Place <$> publicationOption <*> (Just <$> groupId) <*> key) "Add or move a publication into this collection"
+            <> sub "remove" (Place <$> publicationOption <*> pure Nothing <*> key) "Remove a publication from its collection"
+        )
     revisions = Revisions <$> publicationOption <*> Options.optional (textOption "label" "LABEL")
     current = Options.hsubparser (Options.command "set" (Options.info (setCurrent <**> Options.helper) (Options.progDesc "Set the current revision")))
     setCurrent = SetCurrent <$> publicationOption <*> Options.strArgument (Options.metavar "REVISION") <*> Options.optional expectedOption
@@ -548,6 +726,14 @@ parser =
     associate = Associate <$> publicationOption <*> Options.optional operationOption <*> associationOptions
     dissociate = Dissociate <$> publicationOption <*> Options.optional operationOption
 
+roleOption :: [(Text, a)] -> Options.Parser a
+roleOption names = Options.option (Options.eitherReader readRole) (Options.long "role" <> Options.metavar "ROLE" <> Options.help (Text.unpack (Text.intercalate ", " (map fst names))))
+  where
+    readRole raw = maybe (Left "Invalid role") Right (lookup (Text.toLower (Text.pack raw)) names)
+
+collectionOption :: Options.Parser Text
+collectionOption = textOption "collection" "COLLECTION"
+
 publishOptions :: Options.Parser PublishOptions
 publishOptions =
   PublishOptions
@@ -558,6 +744,7 @@ publishOptions =
     <*> Options.optional expectedOption
     <*> (not <$> Options.switch (Options.long "no-set-current" <> Options.help "Leave the current revision in place"))
     <*> Options.optional associationOptions
+    <*> Options.optional collectionOption
     <*> Options.optional operationOption
 
 -- | Both flags or neither. The project may be an alias; Hanmoto stores the canonical one.
@@ -591,9 +778,13 @@ printJson = liftIO . Lazy.putStrLn . encode
 
 die :: Failure -> IO a
 die failure = do
-  let body = case failure of
-        Local detail -> encode (object ["code" .= ("cli_error" :: Text), "detail" .= detail])
-        Remote problem -> encode problem
-        RemotePageError problem -> encode problem
+  body <- case failure of
+    Usage detail -> configExit 2 detail
+    Advised problem guidance -> pure $ case toJSON problem of
+      Object fields -> encode (Object (KeyMap.insert "guidance" (toJSON guidance) fields))
+      value -> encode value
+    Local detail -> pure $ encode (object ["code" .= ("cli_error" :: Text), "detail" .= detail])
+    Remote problem -> pure (encode problem)
+    RemotePageError problem -> pure (encode problem)
   Lazy.hPutStrLn stderr body
   exitFailure

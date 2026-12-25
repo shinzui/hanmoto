@@ -1,9 +1,12 @@
 SHARE WITH MEMBERS
 
-Grant a deployment member Viewer access in the publication's access
-controls, then send a viewer URL. The pinned viewerUrl opens the same
-revision. The currentViewerUrl returned for a named server follows
-current. The reader uses their own account or access token.
+Grant Viewer to a deployment member, then send them the original link.
+
+  hanmoto roles grant --publication PUB --principal PRINCIPAL --role viewer
+
+The reader signs in with their own account. The pinned viewerUrl opens
+that revision. The currentViewerUrl for a named server follows current.
+See hanmoto help collections to verify or revoke access.
 
 CREATE A GUEST LINK
 

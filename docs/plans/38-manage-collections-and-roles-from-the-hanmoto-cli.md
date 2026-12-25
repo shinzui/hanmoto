@@ -23,6 +23,11 @@ provenance:
       at: 2026-12-25T15:39:23Z
       mode: "update"
       note: "Keep pending state after ambiguous creates and later refusals. Cover initial conflicts and leave IR-6 closure to EP-39."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-25T16:11:26Z
+      mode: "implement"
+      note: "Record CLI role, collection, publishing and help acceptance."
 ---
 
 # Manage collections and roles from the Hanmoto CLI
@@ -56,14 +61,14 @@ This is a child plan of the MasterPlan [docs/masterplans/7-group-publications-in
 
 ## Progress
 
-- [ ] M1. Publication roles (IR-6). `hanmoto roles list|grant|revoke --publication` drive the existing role routes, a refused change says what to check, and `CliAcceptance` proves listing, revocation, refusal and a retry with one operation key. No prerequisite.
-- [ ] M2. Collections. `hanmoto collection create|list|show|rename|delete|roles|transfer|activity` drive the collection routes and are proven in `CliAcceptance`. Starts when [docs/plans/36-create-and-govern-collections-through-the-management-api.md](36-create-and-govern-collections-through-the-management-api.md) is complete.
-- [ ] M3. Membership and guides. `collection add|remove`, `list --collection`, `roles list --inherited` and `publish --collection` work, and the `collections` help topic, the share guide and the publishing skill describe them. Starts when [docs/plans/37-place-publications-in-collections-and-list-them-by-collection.md](37-place-publications-in-collections-and-list-them-by-collection.md) is complete.
+- [x] (2026-12-25) M1. Publication roles (IR-6). `hanmoto roles list|grant|revoke --publication` drive the existing role routes, a refused change says what to check, and `CliAcceptance` proves listing, revocation, refusal and a retry with one operation key. No prerequisite.
+- [x] (2026-12-25) M2. Collections. `hanmoto collection create|list|show|rename|delete|roles|transfer|activity` drive the collection routes and are proven in `CliAcceptance`. Starts when [docs/plans/36-create-and-govern-collections-through-the-management-api.md](36-create-and-govern-collections-through-the-management-api.md) is complete.
+- [x] (2026-12-25) M3. Membership and guides. `collection add|remove`, `list --collection`, `roles list --inherited` and `publish --collection` work, and the `collections` help topic, the share guide and the publishing skill describe them. Starts when [docs/plans/37-place-publications-in-collections-and-list-them-by-collection.md](37-place-publications-in-collections-and-list-them-by-collection.md) is complete.
 
 
 ## Surprises & Discoveries
 
-(None yet.)
+The general client automatically retries connection failures. For a collected create the CLI sends one request per invocation so that a refusal after an uncertain response can never clear the pending item.
 
 
 ## Decision Log
@@ -99,7 +104,7 @@ This is a child plan of the MasterPlan [docs/masterplans/7-group-publications-in
 
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+All three command groups share the same parser, role handling and acceptance fixture. The management suite passed the CLI grant, listing and revocation steps of AC-1 and AC-2, both refusal diagnostics and unchanged assignments for AC-3, and the single audit entry on replay for AC-4. It also passed the collection lifecycle and publishing assertions. Offline help, assist and the existing two-deployment repository test passed. IR-6 remains in progress for EP-39 to verify the original link under the recipient’s real session and a real enrollment refusal.
 
 
 ## Context and Orientation

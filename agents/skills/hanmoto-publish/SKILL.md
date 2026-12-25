@@ -53,3 +53,12 @@ dissociating an associated publication needs a manager.
 Give authorized viewers the returned pinned `viewerUrl` or the named server’s `currentViewerUrl`. The member shell obtains a
 grant for that specific revision. Use an approved guest sharing command when the
 service exposes it and the user authorizes external sharing.
+
+With authorization, grant named access using `hanmoto roles grant --publication PUB
+--principal PRINCIPAL --role viewer`. Verify with `hanmoto roles list --publication PUB`
+and remove a direct grant with `hanmoto roles revoke` using the same principal
+and role. A deployment operator handles enrollment. For a new publication use
+`hanmoto publish PATH --collection COLLECTION` when the agent has Editor or higher
+on the collection. An agent can move an existing publication with `hanmoto collection
+add COLLECTION --publication PUB` only if it also manages the publication.
+Check `hanmoto roles list --publication PUB --inherited` for collection access.
