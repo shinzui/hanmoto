@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-12-25
+* **Update**: Document shared collection roles, membership changes, interface flows and the En rollout order.
+
 ## 2026-12-18
 
 * **Update**: Describe the thumbnail renderer workload and runtime isolation check.

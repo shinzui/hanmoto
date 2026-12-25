@@ -100,7 +100,7 @@ The local ADR corpus (`docs/adr/001` to `021`) was scanned, and these records co
 | 36 | Create and govern collections through the management API | [docs/plans/36-create-and-govern-collections-through-the-management-api.md](../plans/36-create-and-govern-collections-through-the-management-api.md) | EP-35 | None | Complete |
 | 37 | Place publications in collections and list them by collection | [docs/plans/37-place-publications-in-collections-and-list-them-by-collection.md](../plans/37-place-publications-in-collections-and-list-them-by-collection.md) | EP-35, EP-36 | None | Complete |
 | 38 | Manage collections and roles from the Hanmoto CLI | [docs/plans/38-manage-collections-and-roles-from-the-hanmoto-cli.md](../plans/38-manage-collections-and-roles-from-the-hanmoto-cli.md) | M1: none. M2: EP-36. M3: EP-37 | None | Complete |
-| 39 | Prove collection journeys against real providers and document them for interface builders | [docs/plans/39-prove-collection-journeys-against-real-providers-and-document-them-for-interface-builders.md](../plans/39-prove-collection-journeys-against-real-providers-and-document-them-for-interface-builders.md) | EP-37, EP-38 | None | In Progress |
+| 39 | Prove collection journeys against real providers and document them for interface builders | [docs/plans/39-prove-collection-journeys-against-real-providers-and-document-them-for-interface-builders.md](../plans/39-prove-collection-journeys-against-real-providers-and-document-them-for-interface-builders.md) | EP-37, EP-38 | None | Complete |
 
 Status values: Not Started, In Progress, Complete, Cancelled.
 Hard Deps and Soft Deps reference other rows by their # prefix (e.g., EP-1, EP-3).
@@ -319,7 +319,7 @@ EP-35 owns validation of [ADR 022](../adr/022-share-roles-across-publications-th
 
 ## Progress
 
-2026-12-25 — EP-35 through EP-38 are complete. EP-39 passed the live journey twice and closed IR-6. Documentation and the consumer handoff remain.
+2026-12-25 — All five child plans and both gates passed. EP-39 closed IR-6 and recorded the schema handoff.
 
 - [x] The En gate (EP-35 M1): against a real En with the edited schema, a subject holding only a collection role is allowed on a linked publication by `check` and `batch-check`, the publication appears in `lookup`, an administrator is denied the publication's `direct_manage`, and a lookup across a 1,000-publication collection finishes within En's default deadline. The En commit and the measured time are recorded in EP-35.
 - [x] The live journey (EP-39 M1): with real Shomei and En, the scenario in Vision & Scope passes through the API and through the CLI.
@@ -411,11 +411,12 @@ interfaces, acceptance, or the path future contributors should follow.
 
 ## Outcomes & Retrospective
 
-Summarize outcomes, gaps, and lessons learned at major milestones or at completion.
-Compare the result against the original vision. Before marking the MasterPlan complete,
-distill durable project context from this MasterPlan and its child ExecPlans into
-docs/adr/. Keep task-local execution and coordination details here.
+Completed on 2026-12-25. A publisher can grant roles once and share existing and future publications through one collection. The API and CLI both support creation, roles, transfer, membership, listing and deletion. The live journeys verified team and individual access, agent publishing, revocation, direct grants surviving deletion and the boundary on publication ownership. Issued content grants retain their normal expiry.
 
-(To be filled during and after implementation.)
+Both gates passed, including the 1,000-publication En lookup and two consecutive runs with Shomei, En, PostgreSQL and Chromium. Omitting the Viewer grant failed at the first holder assertion. All 20 Cabal suites passed. Lost-response tests confirmed that the same publication ID and keys survive a retry, including when access changes. [ADR 022](../adr/022-share-roles-across-publications-through-an-en-collection-relation.md) records the authority, locking and recovery decisions. [ADR 019](../adr/019-bind-cli-state-to-the-selected-deployment.md) records the private worktree intent rule.
+
+Two tests still tried to store legacy thumbnails. [FRIC-30](../friction-log/30-management-tests-still-write-the-legacy-thumbnail-size.md) and [FRIC-31](../friction-log/31-publish-recovery-test-still-stores-legacy-thumbnails.md) were resolved with the current WebP sample. No logged friction remains under the five plans.
+
+Load the [En schema](../../config/publication.en) before the server and apply migrations through 0021. Use the management API for membership because En alone cannot enforce one collection per publication. The [consumer handoff](../plans/39-prove-collection-journeys-against-real-providers-and-document-them-for-interface-builders.md#consumer-handoff) lists the twelve operations and pin. Downstream changes and the Labs rollout remain outside this initiative.
 
 Revision 2026-12-25 — Clarified the En gate and EP-34 integration, aligned authorization and recovery across EP-35 through EP-39, and added failure cases for the review findings.

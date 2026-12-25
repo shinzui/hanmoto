@@ -4,7 +4,7 @@ title: "Deploy Hanmoto on Nagare"
 description: "Provision the bucket, key set and database, publish the image, and deploy the API, content gateway and migration hook on a Nagare cloud context."
 docId: DOC-6
 tags: ["operations", "deployment", "nagare"]
-timestamp: 2026-12-18T04:11:27Z
+timestamp: 2026-12-25T16:16:30Z
 generated:
   by: claude-code/claude-fable-5-2
   at: "2026-11-26T14:50:00Z"
@@ -70,7 +70,7 @@ Kansoku query token in the operator's environment.
 Roll out the updated Hanmoto workloads with all three variables unset while
 the release hook applies the database migration. Once all active gateways
 support publication preferences and Kansoku serves v2, apply a review with
-the variables set. To disable collection or prepare for a rollback, unset
+the variables set. To disable analytics export or prepare for a rollback, unset
 all three and apply a new review.
 
 ## Enable revision thumbnails
@@ -151,6 +151,21 @@ For a browser interface hosted separately, export `HANMOTO_NAGARE_UI_ORIGINS` be
 The hook applies migrations before the Service and the Worker are promoted. An application's service cannot bind an app database, so the API reads `DATABASE_URL` from the runtime Secret `hanmoto-pg-runtime`, which the review names as an external dependency.
 
 The image reference is the bare name `hanmoto` on a context with its own registry. When Shomei and En are the platform's own, set their in-cluster service URLs, set `HANMOTO_NAGARE_SHOMEI_ISSUER` to the public issuer, and bind the En tenant key with `nagarectl en-tenant bind hanmoto --app hanmoto --config nagare/Config.hs --read-write-as HANMOTO_EN_KEY --version TOKEN`.
+
+## Update the En tenant schema
+
+When the platform provides En, its operator declares the tenant schema in
+the context. Planning the platform applies schema changes and restarts the
+En service that gates every sign-in. The context operator must review and
+apply this platform change before the application review that deploys a
+collection build. See [En tenants](mori://shinzui/nagare/okf/user-documentation/concepts/DOC-10).
+
+For Labs, synchronize [config/publication.en](../../config/publication.en)
+with the deployed copy in `mori://tan/tan-ng-labs` at the project-relative
+path `contexts/en/hanmoto.en` in that review (artifact URI pending).
+Record the review identifier and confirm the live `tenant-hanmoto.en` and
+source have the same hash, following the
+[2026-11-28 release record](../acceptance/2026-11-28-labs-events-release.md).
 
 ## What the workloads read
 

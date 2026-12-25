@@ -29,6 +29,13 @@ after selection. Keep the operation keys, actor, manifest digest and upload
 identifier in private worktree state. Recover interrupted operations through
 the server's existing operation receipts. [Revision receipts](003-commit-revision-facts-and-receipts-together.md)
 
+When creating a publication, include the optional [collection](022-share-roles-across-publications-through-an-en-collection-relation.md)
+in the private intent. A missing field means no collection in older records.
+Only a definitive refusal of the initial collection create request can clear
+that pending item on collection grounds. A lost response can follow a commit.
+Keep both keys and the publication ID on an uncertain retry. Replay the
+creation receipt without restoring a link removed since creation.
+
 ## Consequences
 
 An alias can be shared or renamed without migrating its state. A different

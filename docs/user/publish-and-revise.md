@@ -60,6 +60,13 @@ jq -r .viewerUrl <<<"$result"
 
 The publish result includes `viewerUrl` for the pinned revision. When you publish through a named profile, the CLI also reports `currentViewerUrl`, which follows the publication's current revision. Grant a member Viewer access through the publication's access controls before sharing the link. A browser-enabled viewer opens the authored HTML after that member signs in. A bearer-only viewer asks them for their own access token. For browser uploads, open `/manage/new` at your deployment's viewer origin.
 
+To publish a **new** page into a shared collection, add `--collection col_…`
+to `hanmoto publish`. You need creator rights and Editor, Manager or Owner
+on the collection. For an existing publication use
+`hanmoto collection add COLLECTION --publication PUB` with management
+authority. If a worktree publish is interrupted, retry with the same
+account, input and options, including the collection.
+
 ## Remember publications in Git
 
 On the first interactive publish, accept the prompt to remember the input on the selected deployment. Commit `hanmoto.publications.json`, then a colleague can publish the next revision from a fresh checkout using their own account and local alias for that deployment. The same input can have another binding on a second deployment after you confirm it.

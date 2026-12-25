@@ -4,7 +4,7 @@ title: "Build a publication management interface"
 description: "Use the Hanmoto API to list, publish, share, and administer publications from a browser."
 docId: DOC-7
 tags: ["api", "browser", "administration"]
-timestamp: 2026-11-30T21:23:02Z
+timestamp: 2026-12-25T16:16:30Z
 generated:
   by: codex-cli/gpt-6.2-sol
   at: "2026-11-27T15:00:00Z"
@@ -41,7 +41,7 @@ request. Agents use Shomei machine or delegated tokens.
 
 Start with `GET /v1/session`. Use its `capabilities` to show the actions
 available across the deployment. For example, show **New publication** for
-`create_publication` and the administration area for `administer`. Ignore
+`create_publication`, **New collection** for `create_collection` and the administration area for `administer`. Ignore
 capability names your client does not recognize.
 
 Use `GET /v1/publications/{publication}` to enable actions on an individual
@@ -60,8 +60,8 @@ backward, use `last=20` and pass the current page's `startCursor` as
 from the first page when filters change.
 
 The general catalog accepts `status=active|archived`, `relation=any|owned|managed|editable`,
-and `q` for a title substring. The default status is `active`. Revision history,
-role holders, share links, labels, activity and administrator lists use the
+`collection=col_…` and `q` for a title substring. The default status is `active`. Revision history,
+collections, role holders, share links, labels, activity and administrator lists use the
 same page envelope.
 
 A list's 400 response uses `application/json` with a `RelayPageError` body.
@@ -86,12 +86,12 @@ with the original idempotency key.
 
 | HTTP status | Codes | UI behavior |
 | --- | --- | --- |
-| 400 | `idempotency_key`, `operation_key`, `body_parse_error`, `bad_request`, `title`, `owner`, `metadata`, `publication_id`, `revision_id`, `share_id`, `share_expiry`, `share_note`, `share_scope` | Correct the indicated input and submit a new intent. |
+| 400 | `idempotency_key`, `operation_key`, `body_parse_error`, `bad_request`, `title`, `owner`, `metadata`, `publication_id`, `collection_id`, `revision_id`, `share_id`, `share_expiry`, `share_note`, `share_scope` | Correct the indicated input and submit a new intent. |
 | 400 | `manifest`, `entry_path`, `path`, `digest`, `file_size`, `media_type`, `upload_id`, `upload_missing`, `file_not_declared`, `entry_text` | Check the manifest and upload state before continuing. |
 | 401 | `invalid_credentials` | Renew the session through Shomei. |
 | 403 | `permission_denied`, `owner_required`, `cors_origin_denied` | Refresh capabilities and check the caller's access. A browser blocks responses when its origin is disallowed. |
-| 404 | `publication_unavailable`, `not_found` | Refresh the publication or revision selection. A draft without a current revision also returns `publication_unavailable` from `/current`. |
-| 409 | `current_conflict`, `operation_key_conflict`, `publication_exists`, `publication_conflict`, `generation_changed`, `upload_expired`, `revision_withdrawn` | Reload state. Use a fresh key for a revised intent, or prepare a fresh upload after expiry. |
+| 404 | `publication_unavailable`, `collection_unavailable`, `not_found` | Refresh the publication or revision selection. A draft without a current revision also returns `publication_unavailable` from `/current`. |
+| 409 | `current_conflict`, `operation_key_conflict`, `publication_exists`, `publication_conflict`, `collection_exists`, `collection_conflict`, `generation_changed`, `upload_expired`, `revision_withdrawn` | Reload state. Use a fresh key for a revised intent, or prepare a fresh upload after expiry. |
 | 405, 406, 415 | `method_not_allowed`, `not_acceptable`, `unsupported_media_type` | Check the route's method, `Accept` and request content type. |
 | 413 | `max_files`, `max_file_bytes`, `max_total_bytes`, `max_manifest_bytes` | Reduce the bundle and rebuild the manifest. |
 | 500 | `internal_error` | Report the failure. |
@@ -153,7 +153,51 @@ routes default to 20 results and accept up to 100 per page.
 Hanmoto evaluates expiry at request time. A revoked link keeps that status
 after its expiry passes.
 
+## Build collection screens
+
+1. Page `GET /v1/collections` with `relation=any|owned|managed|editable` and a
+   title substring `q`. Load `GET /v1/collections/{collection}` for the summary,
+   `publicationCount` and capabilities. Use `view`, `contribute`, `manage` and
+   `delete` as hints. The server checks each action again. An invisible
+   collection gives 404, while lack of access to a publication gives 403.
+2. Create with `PUT /v1/collections/{collection}`, a client-generated `col_…`
+   TypeID, `Idempotency-Key` and `{"title":"Board reviews"}`. Save both the ID
+   and key for retries. Rename with PATCH on that path and send the full
+   title and description. Transfer with PUT on `/owner` and an `owner` field
+   naming a person or team. Transfer needs the same authority as deletion.
+3. Reuse the publication role editor. Page `GET /v1/collections/{collection}/roles/{role}`
+   separately for `owner`, `manager`, `editor`, `commenter` and `viewer`.
+   Grant with `PUT /v1/collections/{collection}/roles`, a fresh key and
+   `{"principal":"user_…","role":"Viewer","present":true}`. Use capitalized
+   roles in changes and lowercase roles in paths and responses. Set `present`
+   to false to revoke. Use transfer for the owner.
+4. On a publication, render `summary.collection` only when present. Show
+   “Unnamed collection” if its `title` is null. Use its `collection` ID to
+   page `GET /v1/publications?collection=col_…`. To create directly in the
+   collection, include this ID in the publication draft’s `collection` field.
+5. For publication managers show a separate “From collection” section using
+   `GET /v1/publications/{publication}/collection/roles/{role}`. Retry a
+   503 `database_unavailable` after recovery, including on a later page.
+   Discard stale results when the collection changes.
+6. Show move and remove only with `manage` on the publication. Use
+   `PUT /v1/publications/{publication}/collection` with `{"collection":"col_…"}`
+   to add or move. A visible destination without contribution rights returns
+   403 `permission_denied`. DELETE on that path removes membership. Replay
+   the exact request and key after a lost response, even after losing
+   management access. On 409 `collection_conflict` refresh membership and
+   allow a competing move or deletion to finish.
+7. Before `DELETE /v1/collections/{collection}`, warn that every publication
+   stays but loses shared access. Direct grants survive and already issued
+   content grants can last until expiry. Show the newest changes from
+   `GET /v1/collections/{collection}/activity`. An `administrative` value of
+   true marks an action that needed deployment administrator authority.
+
+See the [collection contract](publication-api.md#collections) for examples.
+
 ## Build the administrator area
+
+Administrators can see every active collection through the ordinary
+`GET /v1/collections` listing.
 
 Operators grant the administrator relationship in En. An administrator can
 page the full catalog at `GET /v1/admin/publications`, including archived

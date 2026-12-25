@@ -16,3 +16,4 @@ okf_version: "0.2"
 - [Serve revision thumbnails](revision-thumbnails.md) - Render and serve an authorized WebP preview of a revision's entry page.
 - [Serve isolated publication revisions](serve-isolated-revisions.md) - Serve a concrete authorized revision on a separate origin using a short-lived signed grant and a read-only gateway.
 - [Share revisions with guests](share-revisions-with-guests.md) - Issue expiring pinned or follow-current links that guests can redeem and authorized managers can revoke.
+- [Share roles through collections](share-roles-through-collections.md) - Group publications under shared roles while preserving individual ownership and direct access.

@@ -4,7 +4,7 @@ title: "Operate standalone Hanmoto"
 description: "Configure and verify the standalone API, viewer, and content gateway with Shomei and En."
 docId: DOC-2
 tags: ["operations", "deployment", "configuration"]
-timestamp: 2026-12-18T04:11:27Z
+timestamp: 2026-12-25T16:16:30Z
 generated:
   by: codex-cli/gpt-6.2-sol
   at: "2026-11-25T18:25:08Z"
@@ -14,7 +14,7 @@ generated:
 
 ## Prepare identity and storage
 
-Use a Shomei build with session-kind introspection from `mori://shinzui/shomei/okf/improvement-requests/concepts/IR-1` and load the [publication schema](../../config/publication.en) in a private En instance. Give the API a confidential Shomei introspection credential and an En credential that can read and write relationships. Provision each person as a `person` with their Shomei `user_…` ID. Provision each agent as an `agent` with ID `agent:user_…`, using the verified backing user ID. Set `member` on `publication_policy:hanmoto` and grant `creator` to principals who may start new publications. Give a publishing agent one `responsible_person` relationship to an active person. To let a principal associate publications with a Mori project, grant `publisher` on the `project` object whose ID is the canonical namespace and name, such as `project:shinzui/kikan` for `mori://shinzui/kikan`. Grant Mori's service principal `indexer` on `publication_policy:hanmoto` so it can read the association feed; give it no other relation. Load the updated schema before deploying a build that checks `can_publish_into` or `can_index`.
+Use a Shomei build with session-kind introspection from `mori://shinzui/shomei/okf/improvement-requests/concepts/IR-1` and load the [publication schema](../../config/publication.en) in a private En instance. Give the API a confidential Shomei introspection credential and an En credential that can read and write relationships. Provision each person as a `person` with their Shomei `user_…` ID. Provision each agent as an `agent` with ID `agent:user_…`, using the verified backing user ID. Set `member` on `publication_policy:hanmoto` and grant `creator` to principals who may start new publications. Give a publishing agent one `responsible_person` relationship to an active person. To let a principal associate publications with a Mori project, grant `publisher` on the `project` object whose ID is the canonical namespace and name, such as `project:shinzui/kikan` for `mori://shinzui/kikan`. Grant Mori's service principal `indexer` on `publication_policy:hanmoto` so it can read the association feed; give it no other relation. Load the updated schema before deploying a build that checks `can_publish_into`, checks `can_index` or serves collections.
 
 Set `DATABASE_URL` and apply migrations before enabling management traffic.
 
@@ -69,7 +69,7 @@ erasure. See the [thumbnail response contract](publication-api.md#revision-thumb
 
 ## Count artifact deliveries in Kansoku
 
-Collection is disabled by default. Issue an ingest-only write key (`ksk_w_…`)
+Analytics export is disabled by default. Issue an ingest-only write key (`ksk_w_…`)
 for the gateway and a service token (`ksk_s_…`) for metrics queries in the
 same Kansoku account. Keep the service token in the operator's environment.
 Provision a separate policy reader token for the API and the gateway using
@@ -96,12 +96,12 @@ Apply the Hanmoto database migration and deploy the Kansoku catalog with
 `page_view` v2 first. Verify both versions at the collector's `GET /v1/schemas`.
 Keep export disabled while rolling out the API and gateway. Configure the
 policy reader on the API and deploy all gateways with publication policy
-enforcement before enabling collection or presenting the toggle to managers.
+enforcement before enabling analytics export or presenting the toggle to managers.
 
 Supply all five gateway settings together. Use HTTPS origins without user
 information, paths, trailing slashes, queries or fragments. The gateway must
 trust both services' TLS certificates. Run `hanmoto-gateway --check-config`
-to validate the settings. To disable collection, clear all five gateway
+to validate the settings. To disable analytics export, clear all five gateway
 settings and restart the gateway. Do this before rolling back to a gateway
 that predates the policy check. Revoke the dedicated credentials when retiring
 the integration.
@@ -234,6 +234,33 @@ members in En. Load the updated standalone En schema before deploying a Hanmoto
 build that writes policy links. On startup the standalone service fills in
 missing links for existing publications.
 
+## Roll out the collection schema
+
+1. Set `EN_DATABASE_URL` for the deployment and run
+   `en-server check-schema config/publication.en`. Expect exit status 0.
+   The schema adds the collection object, a publication relation and six
+   permission extensions. Resolve any incompatibilities before continuing.
+2. Install the checked schema and reload En with `SIGHUP` or restart it.
+   Drain old writers, apply migrations through 0021 and deploy Hanmoto.
+3. Verify collection creation, listing and inherited access. With the
+   previous En schema the local rollout probe observed 200 for publication
+   creation, listing and detail. Collection creation and listing returned
+   503 `authorization_unavailable`. Detail for the uncommitted collection
+   returned 404 `collection_unavailable`.
+
+Use Hanmoto to change membership. PostgreSQL enforces one collection per
+publication. En accepts additional relationships. A second link written
+directly into En can grant access that Hanmoto’s membership view cannot show.
+
+After an outage, restore En and database access. The server scans every
+30 seconds for unfinished membership changes, interrupted collection
+deletions and pending unlinks after committed publication erasures. A
+pending move blocks deletion at either end. A reserved deletion blocks new
+moves and erasures. Retry the original operation with its original key.
+Before rolling back, stop writes, let pending changes and unlink jobs drain
+and keep a reader that understands the new journal results and activity.
+Retain the additive migrations.
+
 ## Set up personal CLI publishing
 
 Register a dedicated public OAuth client on the deployment's Shomei issuer using its documented administration procedure. Choose a fixed loopback callback with an explicit port and path. The registered URI must match the distributed profile exactly.
@@ -253,6 +280,6 @@ Run each role's `--check-config` with its intended environment, then confirm the
 
 For a disposable filesystem test from the repository root, set `SHOMEI_SERVER`, `SHOMEI_ADMIN`, `EN_SERVER`, and `EN_MIGRATE` to the provider binary paths and run `just share-test`. Set `HANMOTO_PLAYWRIGHT_MODULE` to the local Playwright `index.mjs` to include the guest browser flow. The runner uses temporary databases and service credentials.
 
-With the same provider binaries set, run `just interface-test` to verify the person and administrator Hurl journeys and the Chromium management upload and CORS checks. The recipe installs the pinned Playwright package and its Chromium shell.
+With the same provider binaries set, run `just interface-test` to verify the person, administrator and collection Hurl journeys, the collection CLI and schema-order checks and the Chromium management upload and CORS checks. The recipe installs the pinned Playwright package and its Chromium shell.
 
 The disposable run verifies the packaged flows with real Shomei and En. The GCS adapter and IAM signing request have fixture evidence. Live keyless upload and workload permissions remain deployment gates. [Standalone acceptance runner](../../tests/acceptance/standalone-management.py) · [Deployment plan](../plans/7-deploy-hanmoto-and-prove-the-publication-use-cases.md)

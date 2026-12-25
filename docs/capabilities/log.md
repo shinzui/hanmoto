@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-12-25
+* **Add**: Catalog shared collection roles and the API, CLI and live provider evidence for CAP-9.
+
 ## 2026-12-18
 * **Add**: Document authorized revision thumbnail delivery.
 

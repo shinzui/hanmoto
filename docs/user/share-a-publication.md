@@ -13,6 +13,12 @@ generated:
 
 Use the [publishing guide](publish-and-revise.md) to get the publication and revision IDs. The deployment must have a guest share origin configured. Your account needs external-sharing permission for an external link.
 
+For signed-in members, grant a role on one publication with
+`hanmoto roles grant --publication PUB --principal PRINCIPAL --role viewer`
+or grant a role on its [collection](publication-api.md#collections) to
+share all its publications. Send the original viewer URL. The recipient
+uses their own account.
+
 ## Share a fixed revision
 
 ```bash

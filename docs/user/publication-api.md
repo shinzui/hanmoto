@@ -4,7 +4,7 @@ title: "Publication API and discussion sources"
 description: "Find the typed management contract and the status of revision-bound discussion operations."
 docId: DOC-3
 tags: ["api", "revisions", "discussion"]
-timestamp: 2026-12-18T04:11:27Z
+timestamp: 2026-12-25T16:16:30Z
 generated:
   by: codex-cli/gpt-6.2-sol
   at: "2026-11-25T18:25:08Z"
@@ -23,7 +23,10 @@ also use `GET /v1/admin/publications` and `GET /v1/admin/administrators`.
 The per-publication routes offer uploads and publishing, revision history and
 view grants, lifecycle and ownership changes, role holders at `/roles/{role}`,
 guest link lifecycles at `/shares`, revision labels at `/labels`, audit
-entries at `/activity`, and the Mori project association at `/association`. The publication ID identifies the collection. The
+entries at `/activity`, and the Mori project association at `/association`. The publication ID
+identifies a publication and its entire revision history. Manage shared roles
+at `/v1/collections` and membership at `/v1/publications/{publication}/collection`.
+The
 revision ID and its sequence identify an immutable revision. The manifest
 digest identifies the authored entry and assets.
 
@@ -51,7 +54,7 @@ publication to receive its thumbnail. Accessing a thumbnail records no
 
 `GET /v1/publications/{publication}` includes `analyticsEnabled`. It defaults
 to `true` for new publications and publications created before this setting.
-The value is the publication's preference. Collection also requires the
+The value is the publication's preference. Counting views also requires the
 deployment to enable the Kansoku exporter.
 
 To change the preference, authenticate with fresh `can_manage` authority
@@ -93,6 +96,69 @@ for delivery timing and metrics queries.
 | `reference_unavailable` | Mori could not be reached. The problem is retryable. |
 
 Publication details and catalog entries include `association` with the project, slug and unpinned `moriUri`. `PublishResult.moriUri` pins the published revision. Association and dissociation appear in `/activity` as `associated` and `dissociated`.
+
+## Collections
+
+A collection groups publications under one set of shared roles. A publication
+can belong to at most one collection. Direct publication roles stay in effect.
+A collection owner can manage the publications it contains. Publication ownership,
+transfer, erasure and the `owned` filter never pass through the collection.
+
+| Collection role | Access to member publications |
+| --- | --- |
+| Viewer or Commenter | View |
+| Editor | View, read history and publish revisions |
+| Manager or Owner | Editor access plus management and internal and external sharing |
+
+Use `GET /v1/session` to check `create_collection`. Choose a fresh `col_…`
+TypeID and a separate operation key for each change. Retry with the same
+identifier, key and body if a response is lost.
+
+```bash
+curl --fail-with-body -X PUT "$HANMOTO_URL/v1/collections/$COLLECTION_ID" \
+  -H "Authorization: Bearer $HANMOTO_TOKEN" \
+  -H "Idempotency-Key: $CREATE_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"Board reviews"}'
+
+curl --fail-with-body -X PUT "$HANMOTO_URL/v1/publications/$PUBLICATION_ID/collection" \
+  -H "Authorization: Bearer $HANMOTO_TOKEN" \
+  -H "Idempotency-Key: $PLACE_KEY" \
+  -H 'Content-Type: application/json' \
+  -d "{\"collection\":\"$COLLECTION_ID\"}"
+```
+
+- To create a publication in a collection, include `collection` in the
+  initial `PUT /v1/publications/{publication}` body. The caller needs
+  publication creation and collection contribution rights. An agent’s
+  accountable person owns its new publication.
+- To add or move a publication, use the second request above. It needs
+  `manage` on the publication and `contribute` on the destination.
+- To remove it, `DELETE /v1/publications/{publication}/collection` needs
+  `manage` on the publication. Repeat the same key to recover the result
+  even if removing the link ended your access. The result contains
+  `publication`, the resulting `collection` or null, and `changed`.
+
+Filter visible publications with `GET /v1/publications?collection=col_…`.
+Each summary has a nullable `collection`. When present it contains the ID
+in `collection` and a `title` that is null without collection visibility.
+A manager can list direct assignments at `/v1/publications/{publication}/roles/{role}`
+and inherited holders at `/v1/publications/{publication}/collection/roles/{role}`.
+The latter lists the collection’s assignments, so revoke those at the collection.
+A collection owner or administrator can delete a collection. This releases its
+publications, preserving their revisions and direct roles.
+
+Publication activity records `collection_changed` with `previousCollection`
+and `collection`. Collection activity records `created`, `renamed`,
+`role_changed`, `owner_transferred`, `publication_added`, `publication_removed`
+and `deleted`. These changes produce no `hanmoto.v1` facts.
+
+| Problem | Meaning |
+| --- | --- |
+| 400 `collection_id` | Supply a valid `col_…` ID. A malformed listing filter uses `invalid_filter` with parameter `collection`. |
+| 404 `collection_unavailable` | The collection is hidden, deleted or absent, or the publication has no collection for an inherited read. |
+| 409 `collection_exists` | This collection ID is reserved. A deleted ID cannot be reused. |
+| 409 `collection_conflict` | Membership changed concurrently or deletion and a membership change overlap. Refresh and retry after the pending change finishes. |
 
 ## Association feed for project indexes
 

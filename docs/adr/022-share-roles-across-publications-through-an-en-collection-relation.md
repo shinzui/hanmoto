@@ -1,12 +1,14 @@
 # ADR 022. Share roles across publications through an En collection relation
 
-Authorization accepted, 2026-12-25. The
+Status accepted, 2026-12-25. The
 [authorization tests](../plans/35-inherit-publication-roles-from-an-en-collection-relation.md)
 ran against mori://shinzui/en at `7ba0a8ef750ac697f145270dfd4a5bef41916fbb`.
 Lookup exhausted 1,000 collected publications in 14 ms on a local instance.
 The adapter returned the same set in 128 ms across ten requests.
-Collection storage and deletion recovery were verified on 2026-12-25.
-Publication membership recovery remains proposed.
+Storage, membership recovery and the [live provider journeys](../../tests/acceptance/interface-workflows.py)
+were verified on 2026-12-25. Install the collection schema before deploying
+the server. With the previous schema, collection creation and listing fail
+closed while publication operations continue to work.
 
 ## Context
 

@@ -52,7 +52,7 @@ To see it working, set the provider binary paths and run `just interface-test`. 
 ## Progress
 
 - [x] (2026-12-25) M1: `just interface-test` passes the new `collection-journey` Hurl recipe, the collection CLI leg and the schema-order probe against a disposable stack with real Shomei, En and PostgreSQL, and still passes the person journey, the administrator journey and the Chromium check. `just repository-publish-test` passes with the worktree recovery and refusal cases for `publish --collection`. IR-6 is marked completed with its evidence. The En and Shomei commits used are recorded in Outcomes & Retrospective.
-- [ ] M2: The API reference, the interface guide, both operator runbooks and a new capability entry describe collections and pass `just docs-check`. The hand-off note in Outcomes & Retrospective names the Hanmoto commit, the twelve operation identifiers and the routes the console's fake Hanmoto needs.
+- [x] (2026-12-25) M2: The API reference, the interface guide, both operator runbooks and a new capability entry describe collections and pass `just docs-check`. The hand-off note in Outcomes & Retrospective names the Hanmoto commit, the twelve operation identifiers and the routes the console's fake Hanmoto needs.
 
 
 ## Surprises & Discoveries
@@ -91,6 +91,31 @@ The earlier collection smoke recipe used an invalid assertion and lower-case req
 
 On 2026-12-25 two consecutive interface runs passed against mori://shinzui/en at `7ba0a8ef750ac697f145270dfd4a5bef41916fbb` and mori://shinzui/shomei at `a7936639d4972a9065af186ecb44019dd185bad6`. The negative control failed on the missing collaborator in the first Viewer list, with no bearer value in the diagnostic. Restoring the grant passed the team, curator, administrator, agent, recipient, gateway and Chromium checks. The previous schema returned 200 for publication create/list/detail, 503 authorization_unavailable for collection create/list and 404 collection_unavailable for detail. Share, repository-publish, API validation and the literal bearer scan passed. The worktree checks confirm that a first refusal clears the item and an uncertain retry retains both keys, even after authority changes. IR-6 is complete. The full Cabal run exposed an outdated thumbnail fixture in publish recovery, [FRIC-31](../friction-log/31-publish-recovery-test-still-stores-legacy-thumbnails.md). All suites passed after updating the sample.
 
+
+### Consumer handoff
+
+The generated `docs/openapi.json` at `c7bd821ea0b94ab385dfc7b962b48226ab876dd7` is byte-identical to the document verified by `just openapi-check`. After that Hanmoto commit is pushed, `mori://shinzui/hanmoto-ts-client` can copy the document, update the provider pin and regenerate. Its current pin `0952d1a700316377b0cb47d9c808acd320964754` also lacks `setPublicationAnalytics` and `getRevisionThumbnail`, both included by regeneration.
+
+Then `mori://shinzui/hanmoto-ui` can vendor the regenerated client and implement these operations in its fake Hanmoto.
+
+| Method | Route | Operation |
+| --- | --- | --- |
+| GET | `/v1/collections` | `listCollections` |
+| DELETE | `/v1/collections/{collection}` | `deleteCollection` |
+| GET | `/v1/collections/{collection}` | `getCollection` |
+| PATCH | `/v1/collections/{collection}` | `renameCollection` |
+| PUT | `/v1/collections/{collection}` | `createCollection` |
+| GET | `/v1/collections/{collection}/activity` | `listCollectionActivity` |
+| PUT | `/v1/collections/{collection}/owner` | `transferCollectionOwner` |
+| PUT | `/v1/collections/{collection}/roles` | `setCollectionRole` |
+| GET | `/v1/collections/{collection}/roles/{role}` | `listCollectionRoles` |
+| DELETE | `/v1/publications/{publication}/collection` | `clearPublicationCollection` |
+| PUT | `/v1/publications/{publication}/collection` | `setPublicationCollection` |
+| GET | `/v1/publications/{publication}/collection/roles/{role}` | `listInheritedPublicationRoles` |
+
+In the fake, accept an optional `collection` ID in the `createPublication` draft and as a `listPublications` query parameter. Summaries and details include a nullable `collection` with an ID and a visibility-filtered title. Account for `create_collection` in session capabilities, `collection_changed` on publication activity and the collection problems described in the [API reference](../user/publication-api.md#collections).
+
+A deployment using `mori://shinzui/kikan-en` needs a separate improvement request there. Its `hanmoto_publication` model lacks collection inheritance. The consumer repositories and the deployed Labs context are unchanged.
 
 ## Context and Orientation
 
