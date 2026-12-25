@@ -1,6 +1,9 @@
 # Bundle Update Log
 
 ## 2026-12-25
+
+* **Add**: Propose IR-8 from `mori://shinzui/kawa/plans/36-consume-authorized-hanmoto-share-creation-and-revocation-activity`: publish share creation, share revocation and current-revision changes as activity envelopes on a topic Hanmoto owns, so Kawa binds the topic and holds no mapping of the `hanmoto.v1` facts.
+
 * **Update**: Completed IR-6 after a recipient opened the original revision and lost access on revocation against real providers.
 * **Update**: IR-6 now has CLI role commands and in-process acceptance coverage. Verification with the recipient’s own session is pending.
 
