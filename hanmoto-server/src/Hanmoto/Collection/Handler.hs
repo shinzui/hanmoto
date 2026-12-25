@@ -31,23 +31,27 @@ import System.IO (hPutStrLn, stderr)
 collectionServer :: Maybe Management -> CollectionsRoutes (AsServerT Handler)
 collectionServer settings =
   CollectionsRoutes
-    { list = \bearer proof page relation query -> routePage settings bearer proof $ \env caller -> do
+    { list = \bearer proof page relation query sort -> routePage settings bearer proof $ \env caller -> do
         provider (Auth.verifyCallerProof env.authority caller)
         let filters = do
               selected <- fromMaybe AnyRelation <$> parseFilter "relation" relation
               search <- parseFilter "q" query
+              ordering <- fromMaybe SortUpdated <$> parseFilter "sort" sort
               when (maybe False (Text.any (== '\NUL')) search) (Left (invalidFilter "q" "A title query cannot contain a null character"))
-              pure (selected, search)
+              pure (selected, search, ordering)
         case filters of
           Left problem -> pure (Left problem)
-          Right (selected, search) -> do
-            let permission = case selected of
+          Right (selected, search, ordering) -> do
+            let order = case ordering of
+                  SortUpdated -> Store.ByUpdated
+                  SortTitle -> Store.ByTitle
+                permission = case selected of
                   AnyRelation -> Auth.View
                   Owned -> Auth.Own
                   Managed -> Auth.Manage
                   Editable -> Auth.Contribute
             visible <- provider (env.authority.lookupCollections (Auth.callerPrincipal caller) permission)
-            readPage env page summary (Store.listCollections (Store.CollectionFilter visible search) page),
+            readPage env page summary (Store.listCollections order (Store.CollectionFilter visible search) page),
       collection = routes settings
     }
 

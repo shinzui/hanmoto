@@ -10,6 +10,12 @@ provenance:
     model: "claude-opus-5-6"
     harness: "claude-code"
     at: 2026-12-25T20:10:22Z
+  revisions:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-25T20:25:01Z
+      mode: "implement"
+      note: "Implement and verify collection title paging, ranked suggestions and interface guidance."
 ---
 
 # Sort the collection listing by title and suggest collection names for the interface
@@ -46,7 +52,7 @@ The second request answers with titles that start with the text first, then titl
 
 ## Progress
 
-- [ ] M1: `GET /v1/collections?sort=title` walks all visible collections in title order, forward and backward, including tied titles. Requests without `sort` behave as before, and the pagination, management and OpenAPI suites pass.
+- [x] (2026-12-25) M1 — Both collection orders passed forward and backward walks over 45 rows. The management and pagination suites confirmed `invalid_filter` for an unknown sort and `invalid_cursor` for a title cursor in update order. The full build, OpenAPI suite and regenerated schema check passed.
 - [ ] M2: `GET /v1/collections/suggestions` returns ranked, visibility-checked names with validated `q`, `relation` and `limit`, and the management and OpenAPI suites pass.
 - [ ] M3: The Hurl checks pass against a running server, the interface guide and API reference describe both requests, and ADR 011 records the two orderings.
 

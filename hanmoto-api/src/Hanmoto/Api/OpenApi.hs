@@ -15,6 +15,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Hanmoto.Api (ServiceApi)
 import Hanmoto.Api.Publication (PublicationRelationFilter, PublicationStatusFilter)
+import Hanmoto.Collection.Api (CollectionSort)
 import Relay.Pagination.Servant.OpenApi ()
 import Servant.API (NamedRoutes)
 import Servant.OpenApi (toOpenApi)
@@ -158,6 +159,9 @@ operationIds =
   ]
 
 instance ToParamSchema PublicationStatusFilter where
+  toParamSchema = filterSchema
+
+instance ToParamSchema CollectionSort where
   toParamSchema = filterSchema
 
 instance ToParamSchema PublicationRelationFilter where

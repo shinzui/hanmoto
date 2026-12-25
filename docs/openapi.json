@@ -3671,6 +3671,18 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "enum": [
+                "updated",
+                "title"
+              ],
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -3702,7 +3714,7 @@
                 }
               }
             },
-            "description": "Invalid pagination or filter or `q` or `relation` or `X-En-Biscuit` or `Authorization`"
+            "description": "Invalid pagination or filter or `sort` or `q` or `relation` or `X-En-Biscuit` or `Authorization`"
           },
           "401": {
             "content": {

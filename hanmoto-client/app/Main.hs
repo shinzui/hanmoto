@@ -262,7 +262,7 @@ execute connection = \case
           OnCollection c -> call connection ((collectionClient c).setRole token Nothing (Just key) request) >>= printJson
     adviseDenied change (roleAdvice connection checked request)
   ListCollections relation query ->
-    collectPages connection "collection" (\page -> serviceClient.collections.list token Nothing page relation query) >>= printJson
+    collectPages connection "collection" (\page -> serviceClient.collections.list token Nothing page relation query Nothing) >>= printJson
   CreateCollection selected draft operation -> do
     c <- maybe (KindID.toText <$> liftIO (KindID.genKindID @"col")) validateCollection selected
     key <- maybe newOperation pure operation

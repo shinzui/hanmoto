@@ -14,6 +14,19 @@ import Hanmoto.Api.Publication
 import Hanmoto.Collection.Activity (CollectionActivityKind, collectionKindText)
 import Relay.Pagination.Servant (RelayPage)
 import Servant.API (Capture, Capture', JSON, Lenient, NamedRoutes, Optional, QueryParam', ReqBody, StdMethod (..), (:-), (:>))
+import Web.HttpApiData (FromHttpApiData (..), ToHttpApiData (..))
+
+data CollectionSort = SortUpdated | SortTitle
+  deriving stock (Eq, Show, Bounded, Enum)
+
+instance ToHttpApiData CollectionSort where
+  toUrlPiece SortUpdated = "updated"
+  toUrlPiece SortTitle = "title"
+
+instance FromHttpApiData CollectionSort where
+  parseUrlPiece "updated" = Right SortUpdated
+  parseUrlPiece "title" = Right SortTitle
+  parseUrlPiece _ = Left "Expected updated or title"
 
 data CollectionDraft = CollectionDraft {title :: !Text, description :: !(Maybe Text)}
   deriving stock (Eq, Show, Generic)
@@ -52,7 +65,7 @@ data CollectionActivityEntry = CollectionActivityEntry
   deriving anyclass (FromJSON, ToJSON, ToSchema)
 
 data CollectionsRoutes mode = CollectionsRoutes
-  { list :: mode :- Credentials (RelayPage 20 100 :> QueryParam' '[Optional, Lenient] "relation" PublicationRelationFilter :> QueryParam' '[Optional, Lenient] "q" Text :> Paged 'GET "Collections visible to the caller" CollectionSummary),
+  { list :: mode :- Credentials (RelayPage 20 100 :> QueryParam' '[Optional, Lenient] "relation" PublicationRelationFilter :> QueryParam' '[Optional, Lenient] "q" Text :> QueryParam' '[Optional, Lenient] "sort" CollectionSort :> Paged 'GET "Collections visible to the caller" CollectionSummary),
     collection :: mode :- Capture "collection" Text :> NamedRoutes CollectionRoutes
   }
   deriving stock (Generic)

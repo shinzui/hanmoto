@@ -45,7 +45,7 @@ import Network.HTTP.Client (defaultManagerSettings, newManager)
 import Network.HTTP.Client qualified as HTTP
 import Network.HTTP.Types (status400)
 import Network.Wai.Handler.Warp (testWithApplication)
-import Relay.Pagination (Connection (..), Direction (..), Edge (..), PageRequest (..))
+import Relay.Pagination (Connection (..), Direction (..), Edge (..), PageInfo (..), PageRequest (..))
 import Relay.Pagination.Conformance (defaultConformanceConfig)
 import Relay.Pagination.Conformance.Tasty (testConformance)
 import Relay.Pagination.Servant (ClientPage, RelayPageError (..), backwardPage, forwardPage)
@@ -89,9 +89,10 @@ main =
         must (runStore (submitPublication history (CommandActor "fixture" Nothing) key (CreatePublication "fixture" (PublicationMetadata "History" Nothing)))) >>= either (assertFailure . show) (const (pure ()))
         must (runStore (runTransaction (Tx.statement (toJSON catalogValues) seedCatalog)))
         firstCollection <- maybe (assertFailure "missing collection") pure (Set.lookupMin (Set.fromList collections))
-        let activityKeys = map (Text.pack . show) [1 :: Int .. 45]
+        let collectionRows = zip collections (cycle ["Board", "archive", "Cabinet"])
+            activityKeys = map (Text.pack . show) [1 :: Int .. 45]
         must $ runStore $ runTransaction $ do
-          mapM_ (\c -> Collections.insertCollection c "Board" Nothing "fixture" "fixture" time) collections
+          mapM_ (\(c, name) -> Collections.insertCollection c name Nothing "fixture" "fixture" time) collectionRows
           mapM_ (\source -> CA.recordCollectionActivity (CA.CollectionActivityRecord firstCollection source time CA.CollectionCreated "fixture" Nothing False (object ["title" .= source]))) activityKeys
         revisions <- replicateM 105 (KindID.genKindID @"rev")
         let historyRows =
@@ -144,7 +145,7 @@ main =
           manager <- newManager defaultManagerSettings
           let client = mkClientEnv manager (BaseUrl Http "127.0.0.1" port "")
               token = Just "Bearer fixture"
-              collectionList request = must (runClientM (serviceClient.collections.list token Nothing (clientPage request) Nothing Nothing) client) >>= pageSuccess
+              collectionList ordering page = must (runClientM (serviceClient.collections.list token Nothing page Nothing Nothing ordering) client)
               collectionActivity request = must (runClientM ((collectionClient (KindID.toText firstCollection)).activity token Nothing (clientPage request)) client) >>= pageSuccess
               list page query = must (runClientM (serviceClient.management.list token Nothing page Nothing Nothing query Nothing) client) >>= pageSuccess
               historyClient include request =
@@ -165,7 +166,18 @@ main =
           defaultMain $
             testGroup
               "management Relay pagination"
-              [ testConformance "collections with tied update times" (defaultConformanceConfig 20) id (\request -> fmap (.collection) <$> collectionList request) (pure (sort (map KindID.toText collections))),
+              [ testConformance "collections with tied update times" (defaultConformanceConfig 20) id (\request -> fmap (.collection) <$> (collectionList Nothing (clientPage request) >>= pageSuccess)) (pure (sort (map KindID.toText collections))),
+                testConformance
+                  "collections with mixed case and tied titles"
+                  (defaultConformanceConfig 20)
+                  id
+                  (\request -> fmap (\row -> (Text.toLower row.title, row.collection)) <$> (collectionList (Just C.SortTitle) (clientPage request) >>= pageSuccess))
+                  (pure (sort [(Text.toLower name, KindID.toText c) | (c, name) <- collectionRows])),
+                testCase "a title cursor cannot resume the default collection order" $ do
+                  titles <- collectionList (Just C.SortTitle) (forwardPage 20 Nothing) >>= pageSuccess
+                  collectionList Nothing (forwardPage 20 titles.pageInfo.endCursor) >>= \case
+                    PageInvalid problem -> problem.code @?= "invalid_cursor"
+                    _ -> assertFailure "expected a rejected title cursor",
                 testConformance "collection activity with tied times" (defaultConformanceConfig 20) id (\request -> fmap (.title) <$> collectionActivity request) (pure (map Just activityKeys)),
                 testConformance
                   "publication list walks tied update times"

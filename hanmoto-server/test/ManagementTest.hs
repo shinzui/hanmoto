@@ -57,7 +57,7 @@ import Network.Wai.Handler.Warp (testWithApplication)
 import Relay.Pagination (Connection (..), Direction (..), Edge (..), PageInfo (..), PageRequest (..))
 import Relay.Pagination.Conformance (checkConformance, conformancePassed, defaultConformanceConfig, renderConformanceReport)
 import Relay.Pagination.Hasql (KeyColumn (..), SortDirection (..), SortSpec (..), mintCursor, mkConnection, textKey)
-import Relay.Pagination.Servant (backwardPage, forwardPage, noPageArgs)
+import Relay.Pagination.Servant (RelayPageError (..), backwardPage, forwardPage, noPageArgs)
 import Servant.Client (BaseUrl (..), ClientM, Scheme (..), mkClientEnv, runClientM)
 import Servant.Health (ProbeVerdict (..))
 import Servant.Types.SourceT (source)
@@ -603,7 +603,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                 createBoard = boardApi.create owner Nothing (Just "k1") draft
                 freshCollection = KindID.genKindID @"col"
                 listBoards token relation query = do
-                  listed <- call (serviceClient.collections.list token Nothing (forwardPage 100 Nothing) relation query) >>= pageSuccess
+                  listed <- call (serviceClient.collections.list token Nothing (forwardPage 100 Nothing) relation query Nothing) >>= pageSuccess
                   pure (map (\edge -> edge.node.collection) listed.edges)
                 boardDetail token = call (boardApi.detail token Nothing)
             createdBoard <- call createBoard >>= success
@@ -638,6 +638,9 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
             listBoards administrator (Just Owned) Nothing >>= (@?= [])
             invalid <- getApi "/v1/collections?relation=bogus" owner []
             thumbnailProblem "invalid_filter" status400 invalid
+            invalidSort <- getApi "/v1/collections?sort=bogus" owner []
+            thumbnailProblem "invalid_filter" status400 invalidSort
+            (.parameter) <$> decode @RelayPageError (Http.responseBody invalidSort) @?= Just (Just "sort")
             let renameBoard who key = call (boardApi.rename who Nothing (Just key) (C.CollectionDraft "Reports" (Just "Team")))
             renameBoard owner "rename" >>= (@?= Success createdBoard)
             renameBoard owner "noop" >>= (@?= Success (C.CollectionResult boardId False))

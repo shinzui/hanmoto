@@ -1,6 +1,6 @@
 {-# LANGUAGE MultilineStrings #-}
 
-module Hanmoto.Collection.Store (CollectionRow (..), CollectionFilter (..), CollectionState (..), listCollections, readCollection, collectionState, insertCollection, renameCollectionRow, setCollectionOwner, entombCollection, readMembership, putMembership, deleteMembership, releaseMembers) where
+module Hanmoto.Collection.Store (CollectionRow (..), CollectionOrder (..), CollectionFilter (..), CollectionState (..), listCollections, readCollection, collectionState, insertCollection, renameCollectionRow, setCollectionOwner, entombCollection, readMembership, putMembership, deleteMembership, releaseMembers) where
 
 import Data.Aeson (object, (.=))
 import Data.Int (Int64)
@@ -31,8 +31,11 @@ data CollectionRow = CollectionRow
     owner :: !Text,
     createdAt :: !UTCTime,
     updatedAt :: !UTCTime,
-    publicationCount :: !Int64
+    publicationCount :: !Int64,
+    titleKey :: !Text
   }
+
+data CollectionOrder = ByUpdated | ByTitle
 
 data CollectionFilter = CollectionFilter {visible :: !(Set CollectionId), search :: !(Maybe Text)}
 
@@ -43,7 +46,8 @@ base :: Snippet
 base =
   """
   SELECT c.collection_id,c.title,c.description,c.owner,c.created_at,c.updated_at,
-  (SELECT count(*) FROM hanmoto.collection_members m WHERE m.collection_id=c.collection_id)
+  (SELECT count(*) FROM hanmoto.collection_members m WHERE m.collection_id=c.collection_id),
+  left(lower(btrim(c.title)),100) AS title_key
   FROM hanmoto.collections c WHERE c.status='active'
   """
 
@@ -57,14 +61,18 @@ decoder =
     <*> column Dec.timestamptz
     <*> column Dec.timestamptz
     <*> column Dec.int8
+    <*> column Dec.text
 
 column :: Dec.Value a -> Dec.Row a
 column = Dec.column . Dec.nonNullable
 
-listCollections :: (Store :> es) => CollectionFilter -> PageRequest -> Either CursorError (Eff es (Connection CollectionRow))
-listCollections filters page = runTransaction . Tx.statement () <$> paginate sortSpec page query decoder
+listCollections :: (Store :> es) => CollectionOrder -> CollectionFilter -> PageRequest -> Either CursorError (Eff es (Connection CollectionRow))
+listCollections order filters page = runTransaction . Tx.statement () <$> paginate sortSpec page query decoder
   where
-    sortSpec = SortSpec (KeyColumn "updated_at" Desc (.updatedAt) timestamptzKey :| [KeyColumn "collection_id" Asc (.collection) textKey])
+    sortSpec = SortSpec (primary :| [KeyColumn "collection_id" Asc (.collection) textKey])
+    primary = case order of
+      ByUpdated -> KeyColumn "updated_at" Desc (.updatedAt) timestamptzKey
+      ByTitle -> KeyColumn "title_key" Asc (.titleKey) textKey
     query = base <> visibleIds (Set.toList filters.visible) <> foldMap titleContains filters.search
     visibleIds publications =
       " AND c.collection_id = ANY ("
