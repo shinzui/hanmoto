@@ -7,6 +7,13 @@ in Schema.Workspace::{
       [ Schema.Parameter::{ name = "base_url", defaultValue = Some "http://127.0.0.1:8080" }
       , Schema.Parameter::{ name = "ui_origin", defaultValue = Some "https://ui.hanmoto.test" }
       , Schema.Parameter::{ name = "collection_id" }
+      , Schema.Parameter::{ name = "collection_a" }
+      , Schema.Parameter::{ name = "collection_b" }
+      , Schema.Parameter::{ name = "collection_page" }
+      , Schema.Parameter::{ name = "curator_subject" }
+      , Schema.Parameter::{ name = "team_principal" }
+      , Schema.Parameter::{ name = "curator_token" , kind = Schema.ParameterKind.Secret }
+      , Schema.Parameter::{ name = "teammate_token" , kind = Schema.ParameterKind.Secret }
       , Schema.Parameter::{ name = "publication_id" }
       , Schema.Parameter::{ name = "publication" }
       , Schema.Parameter::{ name = "admin_guest_path" , kind = Schema.ParameterKind.Secret }
@@ -61,6 +68,7 @@ in Schema.Workspace::{
       , Schema.Fragment::{ name = "activity", path = "tests/api/activity.hurl" }
       , Schema.Fragment::{ name = "collections", path = "tests/api/collections.hurl" }
       , Schema.Fragment::{ name = "collection-membership", path = "tests/api/collection-membership.hurl" }
+      , Schema.Fragment::{ name = "collection-journey", path = "tests/api/journeys/collections.hurl" }
       , Schema.Fragment::{ name = "publications", path = "tests/api/publications.hurl" }
       ]
   , workflows =
@@ -75,6 +83,7 @@ in Schema.Workspace::{
       , Schema.Workflow::{ name = "activity", fragments = [ "activity" ], parameters = [ "base_url", "manager_token", "publication" ] }
       , Schema.Workflow::{ name = "collections", fragments = [ "collections" ], parameters = [ "base_url", "person_token", "collection_id" ] }
       , Schema.Workflow::{ name = "collection-membership", fragments = [ "collection-membership" ], parameters = [ "base_url", "person_token", "publication_id", "collection_id" ] }
+      , Schema.Workflow::{ name = "collection-journey", fragments = [ "collection-journey" ], parameters = [ "collection_a", "collection_b", "collection_page", "curator_subject", "team_principal", "curator_token", "teammate_token", "base_url", "journey_key", "owner_subject", "collaborator_subject", "owner_token", "collaborator_token", "administrator_token", "html_digest", "html_size", "css_digest", "css_size" ] }
       , Schema.Workflow::{ name = "publications", fragments = [ "publications" ], parameters = [ "base_url", "person_token", "publication_id" ] }
       ]
   , recipes =
@@ -89,6 +98,7 @@ in Schema.Workspace::{
       , Schema.Recipe::{ name = "activity", workflow = "activity", safety = Schema.Safety.ReadOnly }
       , Schema.Recipe::{ name = "collections", workflow = "collections", safety = Schema.Safety.Mutating }
       , Schema.Recipe::{ name = "collection-membership", workflow = "collection-membership", safety = Schema.Safety.Mutating }
+      , Schema.Recipe::{ name = "collection-journey", workflow = "collection-journey", safety = Schema.Safety.Mutating }
       , Schema.Recipe::{ name = "publications", workflow = "publications", safety = Schema.Safety.Mutating }
       ]
   , suites =

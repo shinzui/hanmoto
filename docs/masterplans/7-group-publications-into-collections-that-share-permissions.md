@@ -319,10 +319,10 @@ EP-35 owns validation of [ADR 022](../adr/022-share-roles-across-publications-th
 
 ## Progress
 
-2026-12-25 — ADR 022 records the accepted authorization model. EP-35 passed the real En gate and both schema checks. EP-36 passed lifecycle, recovery, pagination and HTTP checks. EP-37 is connecting publications to collections. EP-38 M1 remains independently available. The live journey is pending.
+2026-12-25 — EP-35 through EP-38 are complete. EP-39 passed the live journey twice and closed IR-6. Documentation and the consumer handoff remain.
 
 - [x] The En gate (EP-35 M1): against a real En with the edited schema, a subject holding only a collection role is allowed on a linked publication by `check` and `batch-check`, the publication appears in `lookup`, an administrator is denied the publication's `direct_manage`, and a lookup across a 1,000-publication collection finishes within En's default deadline. The En commit and the measured time are recorded in EP-35.
-- [ ] The live journey (EP-39 M1): with real Shomei and En, the scenario in Vision & Scope passes through the API and through the CLI.
+- [x] The live journey (EP-39 M1): with real Shomei and En, the scenario in Vision & Scope passes through the API and through the CLI.
 
 
 ## Surprises & Discoveries

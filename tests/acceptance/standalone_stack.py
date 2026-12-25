@@ -164,6 +164,7 @@ class StandaloneStack:
 
 def start_stack(
     stack, directory, *, extra_server_env=None, guest_browser_port=None, browser_fixture=None, previous=False,
+    schema_path=ROOT / "config/publication.en",
 ):
     database = directory / "pg"
     run(["initdb", "-D", str(database), "-U", "hanmoto_test", "-A", "trust", "--no-locale", "-E", "UTF8"])
@@ -211,7 +212,7 @@ def start_stack(
     en_key = secrets.token_hex(24)
     en = boot(stack, "EN_SERVER", en_port, {
         "EN_DATABASE_URL": connection["en"], "EN_PORT": str(en_port),
-        "EN_SCHEMA_PATH": str(ROOT / "config/publication.en"), "EN_API_KEYS_READ_WRITE": "hanmoto:" + en_key,
+        "EN_SCHEMA_PATH": str(schema_path), "EN_API_KEYS_READ_WRITE": "hanmoto:" + en_key,
     })
     server_env = {
         "DATABASE_URL": connection["hanmoto"], "HTTP_HOST": "127.0.0.1", "HTTP_PORT": str(server_port),

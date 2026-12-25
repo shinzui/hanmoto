@@ -29,3 +29,7 @@ The read-only `collaborators`, `shares` and `labels` recipes take an active
 publication ID as `publication` and a management bearer token through
 `HANMOTO_TEST_MANAGER_TOKEN`. To run them locally, pass the standalone server
 origin as `base_url`.
+
+Run the mutating `collection-journey` recipe through `just interface-test`.
+The runner creates the people, team, agent and credentials on its temporary
+stack and runs the person upload first so the fixture files are available.

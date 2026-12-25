@@ -44,12 +44,12 @@ GET {{base_url}}/v1/session
 Authorization: Bearer {{person_token}}
 HTTP 200
 [Asserts]
-jsonpath "$.capabilities" includes "create_collection"
+jsonpath "$.capabilities" contains "create_collection"
 
 PUT {{base_url}}/v1/collections/{{collection_id}}/roles
 Authorization: Bearer {{person_token}}
 Idempotency-Key: hurl-non-member
-{"principal":"user_00000000000000000000000000","role":"viewer","present":true}
+{"principal":"user_00000000000000000000000000","role":"Viewer","present":true}
 HTTP 403
 [Asserts]
 jsonpath "$.code" == "permission_denied"

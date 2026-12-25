@@ -2,12 +2,14 @@
 type: Improvement Request
 title: Manage publication roles with the Hanmoto CLI
 description: Let publication managers grant, verify, and revoke named access from the CLI using Hanmoto's existing publication role API.
-timestamp: "2026-12-17T17:35:56Z"
+timestamp: "2026-12-25T16:15:28Z"
 generated:
   by: codex-cli/gpt-6
   at: "2026-12-17T17:35:56Z"
 requestId: IR-6
-status: in-progress
+status: completed
+completedAt: "2026-12-25T16:15:28Z"
+resolution: "EP-38 added role commands. The CLI acceptance suite checks both refused grants, unchanged assignments and one audit entry on replay (AC-3 and AC-4). EP-39 verified with real Shomei and En that the recipient could load the publisher’s original revision after a grant, disappeared from the Viewer listing on revocation and received 403 on the next grant request (AC-1 and AC-2). An unenrolled Shomei person was refused with enrollment guidance (AC-3). See tests/acceptance/interface-workflows.py and hanmoto-server/test/CliAcceptance.hs."
 targetPlan: mori://shinzui/hanmoto/plans/38-manage-collections-and-roles-from-the-hanmoto-cli
 origin: mori://shinzui/hanmoto/packages/hanmoto-client
 acceptanceCriteria:

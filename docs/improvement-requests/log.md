@@ -1,6 +1,7 @@
 # Bundle Update Log
 
 ## 2026-12-25
+* **Update**: Completed IR-6 after a recipient opened the original revision and lost access on revocation against real providers.
 * **Update**: IR-6 now has CLI role commands and in-process acceptance coverage. Verification with the recipient’s own session is pending.
 
 ## 2026-12-18

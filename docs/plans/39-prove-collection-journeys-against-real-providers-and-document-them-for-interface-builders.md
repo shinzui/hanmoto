@@ -23,6 +23,11 @@ provenance:
       at: 2026-12-25T15:39:23Z
       mode: "update"
       note: "Reuse staged files, capture sanitized CLI failures, test lost replies and narrow the bearer fixture exception."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-25T16:15:28Z
+      mode: "implement"
+      note: "Record two live journeys, the negative control, worktree recovery, rollout behavior and the consumer handoff."
 ---
 
 # Prove collection journeys against real providers and document them for interface builders
@@ -46,13 +51,13 @@ To see it working, set the provider binary paths and run `just interface-test`. 
 
 ## Progress
 
-- [ ] M1: `just interface-test` passes the new `collection-journey` Hurl recipe, the collection CLI leg and the schema-order probe against a disposable stack with real Shomei, En and PostgreSQL, and still passes the person journey, the administrator journey and the Chromium check. `just repository-publish-test` passes with the worktree recovery and refusal cases for `publish --collection`. IR-6 is marked completed with its evidence. The En and Shomei commits used are recorded in Outcomes & Retrospective.
+- [x] (2026-12-25) M1: `just interface-test` passes the new `collection-journey` Hurl recipe, the collection CLI leg and the schema-order probe against a disposable stack with real Shomei, En and PostgreSQL, and still passes the person journey, the administrator journey and the Chromium check. `just repository-publish-test` passes with the worktree recovery and refusal cases for `publish --collection`. IR-6 is marked completed with its evidence. The En and Shomei commits used are recorded in Outcomes & Retrospective.
 - [ ] M2: The API reference, the interface guide, both operator runbooks and a new capability entry describe collections and pass `just docs-check`. The hand-off note in Outcomes & Retrospective names the Hanmoto commit, the twelve operation identifiers and the routes the console's fake Hanmoto needs.
 
 
 ## Surprises & Discoveries
 
-(None yet.)
+The earlier collection smoke recipe used an invalid assertion and lower-case request role. The runner now also exercises both standalone collection recipes, including the fixed Viewer request.
 
 
 ## Decision Log
@@ -84,7 +89,7 @@ To see it working, set the provider binary paths and run `just interface-test`. 
 
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+On 2026-12-25 two consecutive interface runs passed against mori://shinzui/en at `7ba0a8ef750ac697f145270dfd4a5bef41916fbb` and mori://shinzui/shomei at `a7936639d4972a9065af186ecb44019dd185bad6`. The negative control failed on the missing collaborator in the first Viewer list, with no bearer value in the diagnostic. Restoring the grant passed the team, curator, administrator, agent, recipient, gateway and Chromium checks. The previous schema returned 200 for publication create/list/detail, 503 authorization_unavailable for collection create/list and 404 collection_unavailable for detail. Share, repository-publish, API validation and the literal bearer scan passed. The worktree checks confirm that a first refusal clears the item and an uncertain retry retains both keys, even after authority changes. IR-6 is complete.
 
 
 ## Context and Orientation

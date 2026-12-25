@@ -19,6 +19,7 @@ from standalone_stack import en_object, en_tuple, origin, request, run, start_st
 class ManagementProxy:
     def __init__(self, stack, backend):
         self.drop = None
+        self.refusal = None
         self.after_publish = None
         fixture = self
 
@@ -41,6 +42,19 @@ class ManagementProxy:
                     body = b"".join(chunks)
                 else:
                     body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                if (fixture.refusal and self.command == "PUT" and
+                        self.path.startswith("/v1/publications/pub_") and self.path.count("/") == 3):
+                    status, code = fixture.refusal
+                    fixture.refusal = None
+                    payload = json.dumps({"type": "about:blank", "title": code, "status": status,
+                                          "code": code, "detail": "Test refusal", "retryable": False,
+                                          "actualCurrent": None}).encode()
+                    self.send_response(status)
+                    self.send_header("Content-Type", "application/problem+json")
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    return
                 headers = {key: value for key, value in self.headers.items()
                            if key.lower() not in ("transfer-encoding", "content-length", "connection")}
                 with_socket = HTTPConnection("127.0.0.1", backend, timeout=10)
@@ -212,6 +226,77 @@ def exercise(stack, root):
     assert adopted["publication"] == second["publication"]
     assert any(entry["path"] == adopted_file.name and entry["publication"] == second["publication"]
                for entry in json.loads(clone_map.read_text())["publications"])
+    def collection(*args):
+        return json.loads(run([os.environ["HANMOTO_CLI"], "collection", *args],
+                              {"HANMOTO_TOKEN": tokens["colleague"][1].token,
+                               "HANMOTO_ENDPOINT": origin(a.server_port)}))
+
+    def assign(group, action="grant", role="editor"):
+        collection("roles", action, group, "--principal", tokens["author"][1].subject, "--role", role)
+
+    def pending(path):
+        return [entry for entry in json.loads(private.read_text())["publications"]
+                if entry["path"] == path and entry["endpoint"] == proxy.endpoint]
+
+    def new_input(name):
+        path = name + ".html"
+        (original / path).write_text(f"<p>{name}</p>")
+        group = collection("create", "--title", name)["collection"]
+        return path, group
+
+    refusals = [(403, "permission_denied"), (404, "collection_unavailable"), (409, "collection_conflict")]
+    for mode in ["same", "revoked", "deleted", "interrupted"]:
+        path, group = new_input(mode)
+        assign(group)
+        args = (original, "author", "a", path)
+        options = ("--collection", group)
+        proxy.drop = lambda stage: stage[0] == "PUT" and stage[1].startswith("pub_")
+        invoke(*args, *options, remember=True, code=1)
+        proxy.drop = None
+        [item] = pending(path)
+        assert item["createKey"] and item["publishKey"] and item["intent"]["collection"] == group
+        target = item["publication"]
+        if mode == "same":
+            other = collection("create", "--title", "Alternate")["collection"]
+            for flags in [(), ("--collection", other)]:
+                assert "original account" in invoke(*args, *flags, code=1)
+                assert pending(path) == [item]
+        elif mode == "revoked":
+            assign(group, "revoke")
+        elif mode == "deleted":
+            collection("delete", group)
+        else:
+            for status, reason in refusals:
+                proxy.refusal = status, reason
+                error = invoke(*args, *options, code=1)
+                assert reason in error and target in error and "original account" in error
+                assert proxy.refusal is None and pending(path) == [item]
+        published = invoke(*args, *options)
+        assert published["publication"] == target and published["sequence"] == 1 and not pending(path)
+        route = "/v1/publications/" + target
+        token = tokens["author"][1].token
+        ref = request(a.server_port, "GET", route, token=token)["summary"]["collection"]
+        if mode == "deleted":
+            assert ref is None
+        else:
+            assert ref["collection"] == group
+            feed = request(a.server_port, "GET", route + "/activity?kind=collection_changed", token=token)
+            assert len(feed["edges"]) == 1
+        assert "hanmoto collection add" in invoke(*args, *options, code=2)
+        assert not pending(path)
+
+    for status, reason in refusals:
+        path, group = new_input(reason)
+        if status == 403:
+            assign(group, role="viewer")
+        elif status == 409:
+            assign(group)
+            proxy.refusal = status, reason
+        args = (original, "author", "a", path)
+        assert reason in invoke(*args, "--collection", group, remember=True, code=1)
+        assert proxy.refusal is None and not pending(path)
+        assert invoke(*args, remember=True)["sequence"] == 1
+    print("Verified collected create replay, changed access, first refusals and unchanged pending keys.")
     print("Verified two endpoints, clone adoption, stable retry keys, conflicts and mapping recovery.")
 
 
