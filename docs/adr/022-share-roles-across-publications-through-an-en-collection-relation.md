@@ -1,0 +1,56 @@
+# ADR 022. Share roles across publications through an En collection relation
+
+Status proposed, 2026-12-25. Acceptance depends on the real En checks in
+[the authorization plan](../plans/35-inherit-publication-roles-from-an-en-collection-relation.md).
+
+## Context
+
+A team needs access to a group of publications, including future additions.
+The [initial specification](../initial-spec.md) left the parent object open
+in §7.1 and §12.
+[ADR 005](005-gate-management-on-publication-authority.md) assigns decisions
+to En. PostgreSQL records intent and completion. An interrupted move can
+therefore leave the two systems describing different collections.
+
+## Decision
+
+A publication may link to one collection. En adds the collection's ordinary
+permissions to local grants inside the publication's direct permissions,
+including publishing through the collection's `can_publish`. This preserves
+[administrative attribution](010-administer-publications-through-an-inherited-en-policy-relation.md).
+A collection owner manages member publications. Publication ownership,
+transfer, erasure and the owned filter remain local. Creation in a collection
+requires creation and contribution authority. A move requires management
+of the publication and contribution to the target. Removal requires management.
+
+Use a unique publication membership row. Hold the affected collection locks
+shared in identifier order before the publication role lock. Deletion takes
+the collection lock exclusively. If a pending join, move or removal names
+that collection, return 409 `collection_conflict` and release the lock
+without reserving deletion. The worker can then finish the pending change.
+Once reserved, deletion excludes new membership changes.
+It releases publications and removes collection metadata and prior activity.
+It never erases publications.
+
+Authorize each inherited role page freshly against the same stable membership
+used to query En. Withhold results while membership is unresolved. Otherwise
+a new manager could read the previous collection's principals. Recheck
+management after applying any pending role change. Match a caller's exact
+journaled request before requiring authority that the change itself removed.
+A replay returns only that caller's recorded result. Bind the operation kind
+and payload to the key so another action cannot count as a replay.
+
+Erasure commits the removal of membership and a durable En unlink job with
+the publication tombstone. Attempt the unlink immediately and retry unfinished
+jobs in the background. This avoids revoking access to a live publication on
+a failed erase. Retain the [erasure boundary](013-project-erasable-publication-activity-with-source-facts.md)
+while cleanup runs. Never restore links from a stale snapshot.
+
+## Consequences
+
+Load the schema before the server and migrate storage before enabling writes.
+En does not enforce cardinality. Operators must use the management API to
+change membership. Listings pay for the expanded visible set. An interrupted
+operation can delay deletion until recovery succeeds. A previously issued
+[content grant](006-bind-view-grants-to-isolated-origins.md) retains its
+normal expiry. Removing membership affects fresh authorization decisions.

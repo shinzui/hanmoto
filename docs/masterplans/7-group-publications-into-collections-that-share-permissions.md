@@ -10,6 +10,18 @@ provenance:
     model: "claude-fable-5-2"
     harness: "claude-code"
     at: 2026-12-23T21:21:05Z
+  reviews:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-25T15:14:26Z
+      verdict: "changes-requested"
+      note: "Define how inherited reads, deletion and recovery agree across En and PostgreSQL. Reconcile the EP-35 gate with EP-38 M1 and coordinate schema and test changes with EP-34."
+  revisions:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-25T15:39:23Z
+      mode: "update"
+      note: "Align the authorization gate, EP-34 coordination, stable inherited reads and recovery across all five plans. Link proposed ADR 022."
 ---
 
 # Group publications into collections that share permissions
@@ -37,7 +49,7 @@ The request was to "support the concept of a collection which contains multiple 
 - **"Share the same permission" was ambiguous in three ways.** Whether a publication may be in several collections, whether collection roles add to or replace per-publication roles, and whether ownership is shared. The first two were put to the initiative's owner, who chose at most one collection and additive roles. The third is decided here: ownership is not inherited. The Decision Log records all three.
 - **The audit distinction is easy to break.** Hanmoto marks an act `administrative` when the caller passes `can_<name>` but not `direct_<name>` ([ADR 010](../adr/010-administer-publications-through-an-inherited-en-policy-relation.md)). If collection terms were added only to `can_*`, every act by an ordinary collection manager would be recorded as an administrator's. If they pointed at the collection's `can_*`, an administrator would count as holding direct authority on every collected publication. The collection terms must sit inside the publication's `direct_*` permissions and point at the collection's `direct_*` permissions.
 - **En cannot limit a publication to one collection.** A relation has no cardinality. Hanmoto enforces the rule with a primary key in PostgreSQL and by serializing membership changes per publication. A second link written straight into En by an operator would widen access, and Hanmoto would not show it.
-- **Listings get more expensive.** Every listing asks En for the caller's full visible set before the first page ([ADR 011](../adr/011-page-listings-over-a-postgresql-catalog-intersected-with-en-lookup.md)). One Viewer grant on a large collection now adds its whole membership to that set. En's own guidance warns against live lookup at thousands of objects, its default deadline is 3 seconds, and Hanmoto treats a repeated truncated page as an outage. EP-35 measures a 1,000-publication collection against a real En before anything else is built.
+- **Listings get more expensive.** Every listing asks En for the caller's full visible set before the first page ([ADR 011](../adr/011-page-listings-over-a-postgresql-catalog-intersected-with-en-lookup.md)). One Viewer grant on a large collection now adds its whole membership to that set. En's own guidance warns against live lookup at thousands of objects, its default deadline is 3 seconds, and Hanmoto treats a repeated truncated page as an outage. EP-35 measures a 1,000-publication collection against a real En before any collection feature depends on it. EP-38 M1 can proceed independently.
 - **The CLI cannot manage roles at all today.** [IR-6](../improvement-requests/manage-publication-roles-with-the-cli.md) asked for publication role commands on 2026-12-17 and is still proposed. Parity for collections therefore needs role plumbing the CLI lacks. The owner chose to deliver IR-6 here.
 - **Reaching the console takes three manual steps.** `docs/openapi.json` is copied into mori://shinzui/hanmoto-ts-client at a pinned Hanmoto commit, the client is regenerated, and a built copy is vendored into mori://shinzui/hanmoto-ui. The pin is already behind: it lacks `setPublicationAnalytics` and `getRevisionThumbnail`. The console also runs its tests against a fake Hanmoto that will need the new routes. This initiative delivers the contract and the guide. The console's screens are planned in its own repository.
 - **Two schemas describe publications.** Kikan-En (mori://shinzui/kikan-en) has its own `hanmoto_publication` object with different relations and no inheritance, delivered by mori://shinzui/kikan-en/okf/improvement-requests/concepts/IR-6. No Hanmoto deployment uses it. Labs runs this repository's `config/publication.en` as the En tenant `hanmoto`. Collections therefore need no Kikan-En change to ship, and a Kikan deployment would need its own request there.
@@ -54,7 +66,7 @@ Excluded: nested collections; a publication in more than one collection; inherit
 
 The work is split by functional concern into five child plans. Each leaves behind a behavior that can be observed on its own.
 
-EP-35 changes who is allowed to do what. It adds the `collection` object to the En schema, extends the authorization port and its En adapter, and proves against a real En that a role on a collection reaches the publications linked to it. It comes first because every other plan depends on that behavior, and because it is the only part that could fail for reasons outside this repository. EP-36 makes collections exist as a resource: their storage, their routes, their roles and their audit. EP-37 connects publications to collections and changes the publication routes that must show the connection. EP-38 gives the CLI a command for each route. EP-39 proves the whole feature with real providers and writes the documents interface builders and operators need. This is the split [MasterPlan 2](2-serve-a-publication-management-api-for-user-and-administrator-interfaces.md) used: an early authorization gate, resource plans, and a closing plan for the guide and the live proof.
+EP-35 changes who is allowed to do what. It adds the `collection` object to the En schema, extends the authorization port and its En adapter, and proves against a real En that a role on a collection reaches the publications linked to it. It comes first because every collection operation depends on that behavior, and because it is the only part that could fail for reasons outside this repository. EP-36 makes collections exist as a resource: their storage, their routes, their roles and their audit. EP-37 connects publications to collections and changes the publication routes that must show the connection. EP-38 gives the CLI a command for each route. EP-39 proves the whole feature with real providers and writes the documents interface builders and operators need. This is the split [MasterPlan 2](2-serve-a-publication-management-api-for-user-and-administrator-interfaces.md) used: an early authorization gate, resource plans, and a closing plan for the guide and the live proof.
 
 Three alternatives were rejected. A single ExecPlan would hide the En gate inside a long plan and would let nobody start the CLI's publication role commands, which depend on nothing here. Splitting by package (API, server, core, client) would leave no plan with an observable behavior until the last one. Folding membership (EP-37) into the collection resource (EP-36) was considered, since a collection with no publications is of little use. They stay separate because EP-36 is already the largest plan, and because EP-37 changes existing publication routes, the catalog and erasure, which carry a different risk from adding new routes.
 
@@ -72,7 +84,7 @@ The local ADR corpus (`docs/adr/001` to `021`) was scanned, and these records co
 - [ADR 017](../adr/017-publish-hanmoto-v1-facts-through-the-outbox-to-kafka.md): ownership transfers and role changes stay out of the public `hanmoto.v1` facts.
 - [ADR 019](../adr/019-bind-cli-state-to-the-selected-deployment.md) and [ADR 020](../adr/020-keep-cli-discovery-and-assist-outside-management.md): CLI commands resolve their deployment before authenticating, and help topics are embedded and work offline.
 
-No ADR decides which containing object a publication inherits roles from. EP-35 writes that record, as the next free number in `docs/adr/` (022 on 2026-12-23). No cross-repository ADR applies. En's behavior is cited from its source and user documentation, which have no artifact-level Mori handle yet, so child plans name them as a path inside mori://shinzui/en.
+[ADR 022](../adr/022-share-roles-across-publications-through-an-en-collection-relation.md) proposes the collection policy and recovery rules. EP-35 tests that proposal against a real En and records the outcome. No cross-repository ADR applies. En source paths are relative to mori://shinzui/en pending artifact-level handles.
 
 
 ## Exec-Plan Registry
@@ -93,7 +105,7 @@ accepted output is needed, name it explicitly (e.g., EP-1 M1) and explain it bel
 
 ## Dependency Graph
 
-EP-35 has no prerequisite. Its first milestone is a gate. If a real En does not carry a collection role through `check`, `batch-check` and `lookup` to a linked publication, or cannot return a 1,000-publication collection within its default deadline, the design changes and nothing else should start. The rest of EP-35 extends the authorization port and the in-process test authority that every later plan uses.
+EP-35 has no prerequisite. Its first milestone is a gate. If a real En does not carry a collection role through `check`, `batch-check` and `lookup` to a linked publication, or cannot return a 1,000-publication collection within its default deadline, pause collection work and revisit the design. EP-38 M1 may start or continue independently because publication roles already exist. The rest of EP-35 extends the authorization port and the in-process test authority that every later plan uses.
 
 EP-36 needs all of EP-35. Its handlers call the new port functions to write a collection's ownership tuples, to check and list by collection permission, to read role holders, and to release a deleted collection's members. Its tests use the extended fake authority in `hanmoto-server/test/ManagementTest.hs`.
 
@@ -105,7 +117,7 @@ EP-39 needs EP-37 and EP-38. Its live journey exercises membership through the A
 
 The simple order is EP-35, EP-36, EP-37, EP-38, EP-39. Two things can run beside it: EP-38 M1 at any time, and EP-38 M2 as soon as EP-36 is complete, while EP-37 is in progress. No other interleaving is needed.
 
-One piece of work outside this MasterPlan touches the same file as EP-38. [docs/plans/34-manage-deployment-membership-with-the-hanmoto-cli.md](../plans/34-manage-deployment-membership-with-the-hanmoto-cli.md) plans the `hanmoto members` commands of [IR-7](../improvement-requests/manage-deployment-membership-with-the-hanmoto-cli.md) in `hanmoto-client/app/Main.hs`. Neither blocks the other. Whichever lands second rebases its parser additions. EP-38's guidance for a grant refused because the recipient is not a deployment member should point at whatever that plan ships.
+[EP-34](../plans/34-manage-deployment-membership-with-the-hanmoto-cli.md) owns deployment enrollment. It may land in either order. EP-35 owns the collection edits to `config/publication.en`, `Authority.hs`, `En.hs`, `EnAcceptance.hs` and the management fixture. Preserve EP-34's policy terms, port fields and tests. EP-36 owns the first collection entries in the OpenAPI generator, tests and Hurl workspace, and EP-37 extends them. Keep the member routes and regenerate the combined document. EP-38 merges the CLI parser, help and acceptance cases and points guidance at `hanmoto members check` when available. Whoever integrates second reruns both En scenarios on the combined schema, the in-process management suite, OpenAPI checks and CLI help and assist tests. Neither initiative depends on the other's unshipped routes.
 
 
 ## Integration Points
@@ -196,17 +208,21 @@ hanmoto.collection_activity activity_id, collection_id, source_key (unique per c
 
 `collection_members.publication_id` being the primary key is what limits a publication to one collection. A deleted collection keeps its row as a tombstone with a null title and description, so its identifier is never reused. Collection activity kinds are `created`, `renamed`, `role_changed`, `owner_transferred`, `publication_added`, `publication_removed` and `deleted`. Every recorded activity moves the collection's `updated_at`.
 
-EP-36 owns the modules that read and write these tables: `Hanmoto.Collection.Store` and `Hanmoto.Collection.Activity` in `hanmoto-core`, and `Hanmoto.Server.CollectionJournal` in `hanmoto-server`. For EP-37 it exposes, as `Hasql.Transaction` values that the erasure path in `hanmoto-core` can call, `readMembership`, `putMembership`, `deleteMembership`, `releaseMembers` and `recordCollectionActivity`. EP-37 may add readers to `Hanmoto.Collection.Store` and does not change these. EP-37 adds one migration that widens the `kind` check on `hanmoto.publication_activity` to admit `collection_changed`, and adds that kind to `Hanmoto.Publication.Activity`.
+EP-36 owns the modules that read and write these tables: `Hanmoto.Collection.Store` and `Hanmoto.Collection.Activity` in `hanmoto-core`, and `Hanmoto.Server.CollectionJournal` in `hanmoto-server`. For EP-37 it exposes, as `Hasql.Transaction` values that the erasure path in `hanmoto-core` can call, `readMembership`, `putMembership`, `deleteMembership`, `releaseMembers` and `recordCollectionActivity`. EP-37 may add readers to `Hanmoto.Collection.Store` and does not change these. EP-37 adds one migration that widens the `kind` check on `hanmoto.publication_activity` to admit `collection_changed`, creates `hanmoto.collection_link_cleanup` for durable post-erasure unlinks, and adds that kind to `Hanmoto.Publication.Activity`.
 
 ### Journals and locks, split between EP-36 and EP-37
 
-EP-36 defines the collection journal and the collection fence. Every collection mutation reserves a row in `hanmoto.collection_intents` before it writes to En, replays a repeated request by its fingerprint, and finishes an unfinished intent before starting another on the same collection. The fence is a PostgreSQL advisory lock keyed `hanmoto:collection:<id>`, taken exclusively by collection mutations and in shared mode by membership changes.
+EP-36 defines the collection journal and the collection fence. Every collection mutation reserves a row in `hanmoto.collection_intents` before it writes to En, matches replays by collection, actor, key and a fingerprint covering the operation kind and payload, and finishes an unfinished intent before starting another on the same collection. The fence is a PostgreSQL advisory lock keyed `hanmoto:collection:<id>`, taken exclusively by collection mutations and in shared mode by membership changes.
 
 EP-37 journals membership changes in the existing `hanmoto.publication_role_intents` through `hanmoto-server/src/Hanmoto/Server/RoleJournal.hs`, because a membership change is a relationship change on the publication. The transaction that finishes such an intent also writes the membership row, a `collection_changed` entry in the publication's activity, and a `publication_added` or `publication_removed` entry in each affected collection's activity. It must not record `role_changed` for these intents, and `backfillRelatedActivity` in `hanmoto-core/src/Hanmoto/Publication/Activity.hs` must skip them.
 
-The lock order is fixed: collection fences first, in ascending identifier order when a move involves two, then the publication's role fence. Erasing a publication takes only the publication's role fence.
+Take shared collection fences in ascending identifier order before the publication role fence. EP-37 uses this order for changes, erasure and each inherited role page. Revalidate membership under the locks. Refuse an unresolved read with 503 before listing principals. Recheck management after settling earlier role changes. An authenticated retry of an exact membership operation can recover its own receipt even after removing its own authority.
 
-A delete that was interrupted leaves its collection's row `active` until it finishes. EP-37 therefore asks EP-36's `pendingCollectionIntent` under the shared fence and refuses to place a publication in a collection with an unfinished delete, with `collection_conflict`. Leaving such a collection is allowed. Two background loops in `hanmoto-server/app/Standalone.hs` finish what a caller never retried, each every 30 seconds: EP-36's for unfinished deletes and EP-37's for unfinished membership changes. A membership change does not move the publication's `updatedAt`, which the catalog rewrites from event state. It moves the `updatedAt` of each collection involved.
+EP-36 checks both ends of unfinished membership intents under the exclusive collection fence. A conflict returns 409 `collection_conflict` before reserving deletion. Release the lock so EP-37 can settle the intent. Once deletion is reserved, EP-37 blocks new changes involving that collection, including departures, until deletion releases its members. A move can never finish against a tombstone.
+
+EP-37 commits membership removal, collection activity and a durable unlink job with publication erasure. Only after commit does it remove the En link. Each 30-second pass in `hanmoto-server/app/Standalone.hs` retries unfinished deletes (EP-36), or settles membership intents and drains unlink jobs (EP-37). Membership changes advance collection update times only.
+
+EP-37 compares the original creation receipt and collection fingerprint before testing current target access. EP-38 discards private state only for a definitive initial collection refusal. A resumed or uncertain publish retains its original identity and keys. EP-39 proves recovery with lost responses and changed access.
 
 ### The wire contract
 
@@ -225,11 +241,11 @@ The routes, their owners and the authority each requires. "Fresh" means a check 
 | `GET /v1/collections/{collection}/activity` | `listCollectionActivity` | EP-36 | `can_manage` |
 | `PUT /v1/publications/{publication}/collection` | `setPublicationCollection` | EP-37 | fresh `can_manage` on the publication and fresh `can_contribute` on the target collection |
 | `DELETE /v1/publications/{publication}/collection` | `clearPublicationCollection` | EP-37 | fresh `can_manage` on the publication |
-| `GET /v1/publications/{publication}/collection/roles/{role}` | `listInheritedPublicationRoles` | EP-37 | `can_manage` on the publication |
+| `GET /v1/publications/{publication}/collection/roles/{role}` | `listInheritedPublicationRoles` | EP-37 | fresh `can_manage` on the publication under stable membership |
 | `GET /v1/publications?collection=…` | `listPublications` | EP-37 | unchanged; the filter narrows the caller's visible set |
 | `PUT /v1/publications/{publication}` with `collection` | `createPublication` | EP-37 | `can_create` and fresh `can_contribute` on the collection |
 
-Collections are created the way publications are: the client chooses a fresh `col_` TypeID and sends an `Idempotency-Key`. Every mutating route above takes `Idempotency-Key`. List routes use the Relay page envelope with a default of 20 and a maximum of 100. The collection listing accepts `relation=any|owned|managed|editable` and `q`, and sorts by `updatedAt` descending then identifier ascending.
+Collections are created the way publications are: the client chooses a fresh `col_` TypeID and sends an `Idempotency-Key`. Every mutating route above takes `Idempotency-Key`. Fresh checks govern new work. Exact replays return only the authenticated actor's matching result. List routes use the Relay page envelope with a default of 20 and a maximum of 100. The collection listing accepts `relation=any|owned|managed|editable` and `q`, and sorts by `updatedAt` descending then identifier ascending.
 
 The JSON shapes, by example:
 
@@ -262,7 +278,7 @@ Each plan that adds a route adds its entry to `operationIds` in `hanmoto-api/src
 
 ### Publication-side code, owned by EP-37
 
-EP-37 alone changes `hanmoto-core/src/Hanmoto/Publication/Catalog.hs` (the collection filter and the joined collection identifier), the erasure path in `hanmoto-core/src/Hanmoto/Publication/Store.hs` (erasure deletes the membership row), `createPublication`, the listing and the erase handler in `hanmoto-server/src/Hanmoto/Server/Management.hs`, and the role journal in `hanmoto-server/src/Hanmoto/Server/RoleJournal.hs`, whose stored result becomes untyped JSON so it can hold a `MembershipResult` as well as a `MutationResult`. EP-36 touches `Management.hs` only to export `Operation`, `actor` and `roleAssignment`, and `Hanmoto.Api.Publication` only to export `Retriable`. EP-37 also updates every existing construction of `PublicationDraft` and `PublicationSummary`, including the one in `hanmoto-client/app/Main.hs`, so the build stays green before EP-38 adds its flags.
+EP-37 alone changes `hanmoto-core/src/Hanmoto/Publication/Catalog.hs` (the collection filter and the joined collection identifier), the erasure path in `hanmoto-core/src/Hanmoto/Publication/Store.hs` (erasure atomically removes membership and queues the En unlink), `createPublication`, the listing and the erase handler in `hanmoto-server/src/Hanmoto/Server/Management.hs`, and the role journal in `hanmoto-server/src/Hanmoto/Server/RoleJournal.hs`, whose stored result becomes untyped JSON so it can hold a `MembershipResult` as well as a `MutationResult`. EP-36 touches `Management.hs` only to export `Operation`, `actor` and `roleAssignment`, and `Hanmoto.Api.Publication` only to export `Retriable`. EP-37 also updates every existing construction of `PublicationDraft` and `PublicationSummary`, including the one in `hanmoto-client/app/Main.hs`, so the build stays green before EP-38 adds its flags.
 
 ### The CLI, owned by EP-38
 
@@ -286,7 +302,7 @@ IR-6 is closed in two steps. EP-38 sets it to `in-progress` and proves in-proces
 
 ### Documents and the ADR
 
-EP-35 writes the ADR that records the collection relation, the `direct_*` rule, the one-collection rule, the exclusion of ownership, and the authority needed to change membership. EP-36 and EP-37 amend it in the same change if what they build differs. EP-39 owns `docs/user/publication-api.md`, `docs/user/build-a-management-interface.md`, `docs/user/operate-standalone.md`, `docs/user/deploy-on-nagare.md` and the new entry in `docs/capabilities/`.
+EP-35 owns validation of [ADR 022](../adr/022-share-roles-across-publications-through-an-en-collection-relation.md) and its acceptance after the En gate. EP-36 and EP-37 amend it in the same change if what they build differs. EP-39 owns `docs/user/publication-api.md`, `docs/user/build-a-management-interface.md`, `docs/user/operate-standalone.md`, `docs/user/deploy-on-nagare.md` and the new entry in `docs/capabilities/`.
 
 ### Early checks between producers and consumers
 
@@ -298,7 +314,7 @@ EP-35 writes the ADR that records the collection relation, the `direct_*` rule, 
 
 ## Progress
 
-2026-12-23: the MasterPlan and its five child plans are written. No child plan has started. EP-35 and EP-38 M1 are ready to begin. EP-36, EP-37 and EP-39 wait on the plans named in the registry.
+2026-12-25 — The review changes are incorporated and ADR 022 is proposed. No child plan has started. EP-35 and EP-38 M1 are ready to begin. EP-36, EP-37 and EP-39 wait on the plans named in the registry.
 
 - [ ] The En gate (EP-35 M1): against a real En with the edited schema, a subject holding only a collection role is allowed on a linked publication by `check` and `batch-check`, the publication appears in `lookup`, an administrator is denied the publication's `direct_manage`, and a lookup across a 1,000-publication collection finishes within En's default deadline. The En commit and the measured time are recorded in EP-35.
 - [ ] The live journey (EP-39 M1): with real Shomei and En, the scenario in Vision & Scope passes through the API and through the CLI.
@@ -308,13 +324,13 @@ EP-35 writes the ADR that records the collection relation, the `direct_*` rule, 
 
 Found while drafting the child plans on 2026-12-23, before any implementation.
 
-- The En adapter reports every non-200 reply as an outage. `postProvider` in `hanmoto-server/src/Hanmoto/Server/ProviderHttp.hs` maps them all to `AuthorityUnavailable`, so a tuple En rejects on schema grounds surfaces as 503 and not as a validation error. Two consequences: EP-36 must refuse an agent as a collection's owner itself before calling En, and a server deployed ahead of the schema answers 503 on collection writes. EP-35 M2 and EP-39 both observe that failure.
+- `postProvider` in `hanmoto-server/src/Hanmoto/Server/ProviderHttp.hs` maps non-200 replies to `AuthorityUnavailable`. EP-36 rejects agent owners before calling En. With the previous schema, collection creation and listing answer 503, while a detail request without an active row answers 404. EP-35 tests schema checks separately from relationship filters, which can return empty results. EP-39 verifies the handler responses.
 - A batch check hides the same failure. En reports a pair it cannot evaluate as denied, so a capability computed with `checkMany` reads as absent when the schema is missing, where a single check reads as an outage.
 - Collections and publications differ in how they refuse. Existing publication handlers answer 403 `permission_denied` even for a publication that does not exist. The collection routes answer 404 `collection_unavailable` to anyone who cannot view the collection. Both are kept, and the interface guide in EP-39 states the difference.
 - Once a delete has cleared a collection's tuples, nobody passes an En check on it, administrators included, because the policy link is gone too. An interrupted delete could therefore never be resumed by an authorized request. EP-36 replays a caller's own journaled delete before any check and adds a background pass, and EP-37 refuses to place a publication in a collection with an unfinished delete.
 - A refused role change looks the same on the wire whether the caller lacks `manage`, the principal is malformed, or the recipient is not a deployment member. IR-6 wants the CLI to tell these apart. EP-38 reads the caller's capabilities after a refusal and adds guidance to its error output, with no server change.
 - The role journal's stored result is typed as a `MutationResult`. EP-37 loosens it to JSON so a membership change can store a `MembershipResult`, which touches `changeRole` and `applyRole`.
-- `publish --collection` could strand a worktree, because the CLI saves its pending operation before the create request and clears it only on `current_conflict`. EP-38 clears it when a create is refused for its collection, and EP-39 proves that in `tests/acceptance/repository-publish.py`.
+- `publish --collection` could strand a worktree, because the CLI saves its pending operation before the create request and clears it only on `current_conflict`. EP-38 clears it for a definitive first-attempt refusal and preserves uncertain retries. EP-39 proves both in `tests/acceptance/repository-publish.py`.
 
 
 ## Decision Log
@@ -370,13 +386,22 @@ interfaces, acceptance, or the path future contributors should follow.
   Rationale: IR-6's first two criteria are verified by the recipient opening and then being refused the original link while signed in as themselves, which needs real Shomei and En. Only EP-39's live journey has that, and EP-39 depends on EP-38, so EP-38 cannot wait for it. EP-38 sets the request to `in-progress` and records the in-process evidence.
   Date: 2026-12-23.
 
-- Decision: Work a caller abandons is finished in the background. Unfinished collection deletes (EP-36) and unfinished membership changes (EP-37) are each completed by a loop that runs every 30 seconds. Other collection intents wait for a retry or the next mutation, as publication role intents do.
+- Decision: Background passes run every 30 seconds for interrupted collection deletes (EP-36), membership changes and post-erasure unlink jobs (EP-37). Other collection intents wait for a retry or the next mutation, as publication role intents do.
   Rationale: An unfinished role grant harms nobody while it waits. An unfinished delete leaves a collection no one can open or list, with its title still stored and its publications still naming it. An unfinished membership change leaves En and the membership table disagreeing about who can open a page. Neither should depend on someone knowing to retry.
   Date: 2026-12-23.
 
 - Decision: The standalone schema is the only schema changed. Kikan-En, the TypeScript client and the web console are not changed by this initiative, and the Labs rollout is documented and not carried out.
   Rationale: No Hanmoto deployment runs against Kikan-En, whose `hanmoto_publication` object is a separate model. The client and the console live in their own repositories with their own plans. The Labs En is a shared platform service whose tenant schema changes through a reviewed platform change by its operator, and under [ADR 010](../adr/010-administer-publications-through-an-inherited-en-policy-relation.md) the schema must be live before the server that writes collection tuples.
   Date: 2026-12-23.
+
+
+- Decision: Admit only EP-38 M1 outside the En gate. Coordinate EP-34 through shared tests and keep the five work streams.
+  Rationale: The existing publication role API is independently usable. The two schema edits must still work together.
+  Date: 2026-12-25.
+
+- Decision: Serialize inherited reads and deletion against membership changes and defer erasure unlinking until commit, as proposed in [ADR 022](../adr/022-share-roles-across-publications-through-an-en-collection-relation.md).
+  Rationale: En can acknowledge a move before PostgreSQL records it. Blocking conflicting work avoids exposing unrelated principals or recreating deleted activity. A failed erase leaves the live link intact.
+  Date: 2026-12-25.
 
 
 ## Outcomes & Retrospective
@@ -387,3 +412,5 @@ distill durable project context from this MasterPlan and its child ExecPlans int
 docs/adr/. Keep task-local execution and coordination details here.
 
 (To be filled during and after implementation.)
+
+Revision 2026-12-25 — Clarified the En gate and EP-34 integration, aligned authorization and recovery across EP-35 through EP-39, and added failure cases for the review findings.
