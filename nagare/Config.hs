@@ -47,6 +47,9 @@
 --   HANMOTO_NAGARE_MEIBO_AGENTS       "all", or comma-separated Shomei user IDs of agents
 --   (HANMOTO_NAGARE_MEIBO_PILOT_AGENTS is the deprecated spelling of a list)
 --
+--   Optional: let callers associate publications with Mori projects:
+--   HANMOTO_NAGARE_MORI_URL           Mori registry API origin
+--
 -- Application credentials are set once per context:
 --
 --   nagarectl secret set hanmoto HANMOTO_SHOMEI_CLIENT_SECRET
@@ -54,6 +57,7 @@
 --   nagarectl secret set hanmoto HANMOTO_BROWSER_CLIENT_SECRET
 --   nagarectl secret set hanmoto HANMOTO_BROWSER_SESSION_KEY
 --   nagarectl secret set hanmoto HANMOTO_MEIBO_CLIENT_SECRET   (Meibo owners only)
+--   nagarectl secret set hanmoto HANMOTO_MORI_TOKEN   (Mori associations only; a read principal)
 --
 -- Review it with:
 --   nagarectl app deploy --file nagare/Config.hs --tag TAG --image-resource RESOURCE \
@@ -127,7 +131,8 @@ data Settings = Settings
     rendererSecret :: Maybe Text,
     meiboOwners :: [Maybe Text],
     meiboAgents :: Maybe Text,
-    meiboPilotAgents :: Maybe Text
+    meiboPilotAgents :: Maybe Text,
+    moriUrl :: Maybe Text
   }
 
 -- | The optional Meibo owner directory's settings, in 'meiboNames' order; the
@@ -251,6 +256,7 @@ applicationConfig settings = do
         <> maybe [] (\client -> [("HANMOTO_BROWSER_ENABLED", "true"), ("HANMOTO_BROWSER_CLIENT_ID", client)]) (browserClientId settings)
         <> [("HANMOTO_MANAGEMENT_ALLOWED_ORIGINS", uiOrigins settings) | not (Text.null (uiOrigins settings))]
         <> meibo
+        <> maybe [] (\url -> [("HANMOTO_MORI_URL", url)]) (moriUrl settings)
   -- An application's service cannot bind an app database, so it reads the
   -- runtime user's URL from the Secret the app database review created.
   databaseUrl <- mkEnvName "DATABASE_URL"
@@ -382,4 +388,5 @@ main = do
       <*> traverse (\name -> fmap Text.pack . nonempty <$> lookupEnv ("HANMOTO_NAGARE_" <> Text.unpack name)) meiboNames
       <*> (fmap Text.pack . nonempty <$> lookupEnv "HANMOTO_NAGARE_MEIBO_AGENTS")
       <*> (fmap Text.pack . nonempty <$> lookupEnv "HANMOTO_NAGARE_MEIBO_PILOT_AGENTS")
+      <*> (fmap Text.pack . nonempty <$> lookupEnv "HANMOTO_NAGARE_MORI_URL")
   either (ioError . userError . Text.unpack) emitApplication (applicationConfig settings)

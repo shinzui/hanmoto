@@ -4,7 +4,7 @@ title: "Deploy Hanmoto on Nagare"
 description: "Provision the bucket, key set and database, publish the image, and deploy the API, content gateway and migration hook on a Nagare cloud context."
 docId: DOC-6
 tags: ["operations", "deployment", "nagare"]
-timestamp: 2026-12-25T16:16:30Z
+timestamp: 2026-12-26T00:40:00Z
 generated:
   by: claude-code/claude-fable-5-2
   at: "2026-11-26T14:50:00Z"
@@ -92,6 +92,25 @@ Set `HANMOTO_NAGARE_RENDERER_SECRET` to the Secret name before rendering both
 renderer identity with read access. The application plan adds the private
 `hanmoto-renderer:8082` Service and binds the token to the API and renderer.
 An unset variable omits the workload and leaves pending thumbnails queued.
+
+## Connect a Mori registry
+
+Hanmoto asks a Mori registry for a project's canonical name before it records an association.
+Without a registry, publishing works and association requests fail with `reference_unavailable`.
+
+Create a Mori principal with `read` on the namespaces whose projects people may publish into, and
+mint a personal token for it. The registry must run mori://shinzui/mori commit `c9b2125f` or later,
+which answers reference resolution for read principals. Store the token in the application's managed
+secret and set the registry's HTTPS origin before rendering the app:
+
+```bash
+nagarectl secret set hanmoto HANMOTO_MORI_TOKEN --config nagare/Config.hs --version TOKEN
+export HANMOTO_NAGARE_MORI_URL=https://mori.example.org
+```
+
+Only the API service receives the URL and the token. Grant each publisher or team `publisher` on
+`project:<namespace>/<name>` in the En tenant. To disconnect the registry, unset the variable and
+apply a new review. Recorded associations stay in place.
 
 ## Provision the resources
 

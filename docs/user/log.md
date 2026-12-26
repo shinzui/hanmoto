@@ -2,6 +2,8 @@
 
 ## 2026-12-25
 
+* **Update**: Describe how to connect a Mori registry for project associations on Nagare.
+
 * **Update**: Describe collection title sorting and ranked suggestions for the destination picker.
 
 * **Update**: Document shared collection roles, membership changes, interface flows and the En rollout order.

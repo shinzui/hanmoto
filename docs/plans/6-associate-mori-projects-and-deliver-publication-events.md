@@ -27,6 +27,11 @@ provenance:
       at: 2026-12-13T06:56:39Z
       mode: "update"
       note: "Record Mori's delivery of IR-74 under its plan 353 and leave IR-75 as the Labs binding gate"
+    - model: "claude-opus-5-6"
+      harness: "claude-code"
+      at: 2026-12-26T00:59:02Z
+      mode: "update"
+      note: "Record IR-75 delivery and the Labs binding to Mori"
 ---
 
 # Associate Mori projects and deliver publication events
@@ -148,6 +153,11 @@ M3, consumers receive the versioned `hanmoto.v1` event family.
   mori://shinzui/mori/okf/improvement-requests/concepts/IR-75 (proposed) asks for a
   visibility-scoped resolver for read principals. The registry also lacks several projects
   callers would associate, including mori://shinzui/hanmoto and mori://shinzui/kikan.
+- 2026-12-25. The entry above no longer holds. IR-75 was completed in mori://shinzui/mori commit
+  `c9b2125f`, and Labs now runs `1c30b700`, where a principal with only `read` resolves projects.
+  `nagare/Config.hs` accepts `HANMOTO_NAGARE_MORI_URL`, and Labs sets it with a bearer of the
+  read-only principal `hanmoto-labs`. The binding is
+  mori://tan/tan-ng-labs/plans/49-deploy-the-latest-mori-registry-and-mori-ui-to-labs-with-hanmoto-publications.
 - 2026-12-12. Mori delivered IR-74 on 2026-11-30 under
   mori://shinzui/mori/plans/353-resolve-hanmoto-publications-and-pinned-revisions-through-mori
   (Mori commit `498f4b2a`). Mori now parses `publications` URIs, consumes this plan's M2 feed
@@ -430,3 +440,6 @@ stub.
 Revision note, 2026-12-12: Recorded that Mori delivered IR-74 under its plan 353 on 2026-11-30.
 Mori's resolution of `publications` URIs no longer gates this plan. Binding the Labs deployment
 to Mori still waits on IR-75.
+
+Revision note, 2026-12-25: Recorded that IR-75 is delivered and that Labs binds Hanmoto to its Mori
+registry, which supersedes the 2026-11-29 discovery.

@@ -67,11 +67,12 @@ MEIBO_PLANNING = {
 }
 RENDERER_SECRET = "HANMOTO_NAGARE_RENDERER_SECRET"
 LEGACY_MEIBO_AGENTS = "HANMOTO_NAGARE_MEIBO_PILOT_AGENTS"
+MORI_URL = "HANMOTO_NAGARE_MORI_URL"
 
 
 def nagarectl(*arguments, options=None, expect_ok=True):
     ambient = {name: value for name, value in os.environ.items()
-               if name not in KANSOKU_PLANNING and name not in MEIBO_PLANNING and name not in (LEGACY_MEIBO_AGENTS, RENDERER_SECRET)}
+               if name not in KANSOKU_PLANNING and name not in MEIBO_PLANNING and name not in (LEGACY_MEIBO_AGENTS, RENDERER_SECRET, MORI_URL)}
     environment = {**ambient, **PLANNING, "HANMOTO_NAGARE_BROWSER_CLIENT_ID": "", **(options or {})}
     result = subprocess.run([NAGARECTL, *arguments], cwd=ROOT, env=environment, capture_output=True, text=True)
     if (result.returncode == 0) != expect_ok:
@@ -162,6 +163,22 @@ def check_meibo(disabled, api_environment):
     check_config("HANMOTO_SERVER", {**pinned, "HANMOTO_MEIBO_PILOT_AGENTS": "user_01agent"})
     check_config("HANMOTO_SERVER", pinned, expect_ok=False)
     check_config("HANMOTO_SERVER", {**pinned, "HANMOTO_MEIBO_AGENTS": "all", "HANMOTO_MEIBO_PILOT_AGENTS": "user_01agent"}, expect_ok=False)
+
+
+def check_mori(disabled, api_environment):
+    """The Mori registry is optional: unset, nothing renders. Set, only the API service gains
+    its URL. The bearer comes from the managed secret store and is never declared."""
+    for workload in [disabled["service"], *disabled["workers"], *disabled["tasks"]]:
+        assert all(not entry["varName"].startswith("HANMOTO_MORI_") for entry in workload["env"])
+    rendered = nagarectl("app", "render", "--file", "nagare/Config.hs", options={MORI_URL: "https://mori.example.org"})
+    enabled = json.loads(rendered["config"])
+    assert {**enabled, "service": None} == {**disabled, "service": None}
+    without_env = lambda service: {key: value for key, value in service.items() if key != "env"}
+    assert without_env(enabled["service"]) == without_env(disabled["service"])
+    settings = literals(enabled["service"])
+    assert settings == {**literals(disabled["service"]), "HANMOTO_MORI_URL": "https://mori.example.org"}
+    assert "HANMOTO_MORI_TOKEN" not in rendered["config"]
+    check_config("HANMOTO_SERVER", {**api_environment, **settings, "HANMOTO_MORI_TOKEN": "fixture"})
 
 
 def check_analytics(disabled, gateway_environment, api_environment):
@@ -317,6 +334,7 @@ def main():
     check_analytics(application, gateway_environment, api_environment)
     check_meibo(application, api_environment)
     check_renderer(application, api_environment)
+    check_mori(application, api_environment)
 
     print(f"deployment render: ok (nagare {rendered['nagareVersion']}, config {rendered['configDigest'][:12]})")
 
