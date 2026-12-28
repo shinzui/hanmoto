@@ -19,12 +19,12 @@ maintainer: nadeem@gmail.com
 copyright: 2026 Nadeem Bitar
 build-type: Simple
 extra-doc-files: CHANGELOG.md
+-- The bundle payloads under test/fixtures/manifest-bundle/files/ stay out of
+-- the sdist: their names (café.css, quote".txt) exercise path canonicalization
+-- and are not portable tar entries, which Hackage rejects.
 extra-source-files:
   test/fixtures/manifest-bundle/canonical.json
   test/fixtures/manifest-bundle/canonical.sha256
-  test/fixtures/manifest-bundle/files/assets/*.css
-  test/fixtures/manifest-bundle/files/assets/*.txt
-  test/fixtures/manifest-bundle/files/index.html
 
 source-repository head
   type: git
