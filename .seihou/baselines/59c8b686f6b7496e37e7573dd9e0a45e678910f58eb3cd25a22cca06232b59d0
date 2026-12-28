@@ -24,3 +24,4 @@ db/
 
 /hanmoto-core/src/keiro-dsl-cabal-fragment.workspace.*.txt
 /hanmoto-core/src/keiro-dsl-migration-report.workspace.*.txt
+.mina/
