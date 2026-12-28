@@ -1,21 +1,35 @@
 cabal-version: 3.4
 name: hanmoto-core
 version: 0.1.0.0
-synopsis: Versioned publication of agent- and human-authored HTML
-description: Initial core package for hanmoto; see docs/bootstrap-keiro.md.
+synopsis: Domain model for Hanmoto
+description:
+  Domain model of Hanmoto, the service that publishes agent- and human-authored
+  HTML with stable identities and immutable revisions: canonical publication
+  manifests, the revision lifecycle, collections, access authority and the
+  Keiro event-sourced runtime. The public @publication-storage@ sublibrary
+  stores revisions on the local filesystem or in Google Cloud Storage.
+
 license: BSD-3-Clause
 license-file: LICENSE
 category: Web
+homepage: https://github.com/shinzui/hanmoto
+bug-reports: https://github.com/shinzui/hanmoto/issues
 author: Nadeem Bitar
 maintainer: nadeem@gmail.com
 copyright: 2026 Nadeem Bitar
 build-type: Simple
+extra-doc-files: CHANGELOG.md
 extra-source-files:
   test/fixtures/manifest-bundle/canonical.json
   test/fixtures/manifest-bundle/canonical.sha256
   test/fixtures/manifest-bundle/files/assets/*.css
   test/fixtures/manifest-bundle/files/assets/*.txt
   test/fixtures/manifest-bundle/files/index.html
+
+source-repository head
+  type: git
+  location: https://github.com/shinzui/hanmoto.git
+  subdir: hanmoto-core
 
 common warnings
   ghc-options:

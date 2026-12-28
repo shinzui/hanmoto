@@ -1,15 +1,27 @@
 cabal-version: 3.4
 name: hanmoto-api
 version: 0.1.0.0
-synopsis: Versioned publication of agent- and human-authored HTML
-description: Initial api package for hanmoto; see docs/bootstrap-keiro.md.
+synopsis: Servant API and OpenAPI schema for Hanmoto
+description:
+  Servant API types for Hanmoto's publication, collection, session,
+  administration, event and indexing endpoints, and the OpenAPI schema
+  derived from them. The @hanmoto-openapi@ executable prints the schema.
+
 license: BSD-3-Clause
 license-file: LICENSE
 category: Web
+homepage: https://github.com/shinzui/hanmoto
+bug-reports: https://github.com/shinzui/hanmoto/issues
 author: Nadeem Bitar
 maintainer: nadeem@gmail.com
 copyright: 2026 Nadeem Bitar
 build-type: Simple
+extra-doc-files: CHANGELOG.md
+
+source-repository head
+  type: git
+  location: https://github.com/shinzui/hanmoto.git
+  subdir: hanmoto-api
 
 common warnings
   ghc-options:

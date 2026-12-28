@@ -1,16 +1,28 @@
 cabal-version: 3.4
 name: hanmoto-client
 version: 0.1.0.0
-synopsis: Versioned publication of agent- and human-authored HTML
-description: Initial client package for hanmoto; see docs/bootstrap-keiro.md.
+synopsis: Servant client and CLI for Hanmoto
+description:
+  Servant client for the Hanmoto API, and the @hanmoto@ command-line tool for
+  publishing HTML files and bundles, moving revisions, managing collections,
+  roles and share links, and signing in to named Hanmoto deployments.
+
 license: BSD-3-Clause
 license-file: LICENSE
 category: Web
+homepage: https://github.com/shinzui/hanmoto
+bug-reports: https://github.com/shinzui/hanmoto/issues
 author: Nadeem Bitar
 maintainer: nadeem@gmail.com
 copyright: 2026 Nadeem Bitar
 build-type: Simple
+extra-doc-files: CHANGELOG.md
 extra-source-files: help/*.md
+
+source-repository head
+  type: git
+  location: https://github.com/shinzui/hanmoto.git
+  subdir: hanmoto-client
 
 common warnings
   ghc-options:
