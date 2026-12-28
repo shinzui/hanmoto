@@ -220,6 +220,22 @@ database.
 6. `nix flake check` for the treefmt and pre-commit checks. `nix` reads the git
    tree, so `git add` any new files (such as a new `CHANGELOG.md`) first.
 
+7. Check that the Hackage tarballs are acceptable, **before tagging**. Fixing a
+   Hackage rejection after the tag means moving a pushed tag.
+   - Run `cabal sdist hanmoto-core hanmoto-api hanmoto-client`. Every entry
+     name must be ASCII with no Windows-unsafe characters. For each tarball,
+     `tar tzf dist-newstyle/sdist/<pkg>-<version>.tar.gz | LC_ALL=C grep '[^ -~]\|["<>:|?*\\]'`
+     must print nothing. Hackage rejects non-ASCII names, and the
+     `hanmoto-core` manifest fixtures (`café.css`, `quote".txt`) are kept out
+     of `extra-source-files` for this reason. Keep any new fixture with an
+     unusual name out of the sdist too.
+   - Unpack the three tarballs into a scratch directory with a `cabal.project`
+     that lists only them, plus `with-compiler: ghc-9.12.4` and the
+     workspace's `index-state`. Then run `cabal build all` there. It must
+     succeed without the workspace's `constraints` and `allow-newer`, which
+     proves the tarballs are complete and solve the way Hackage users will
+     solve them.
+
 If any gate fails, stop, report it, and fix it before continuing. Never skip a
 gate.
 
@@ -243,11 +259,17 @@ For EACH package, in order **hanmoto-core → hanmoto-api → hanmoto-client**:
 2. `cabal check` must report no errors.
 3. `cabal sdist`, then
    `cabal upload --publish ../dist-newstyle/sdist/<pkg>-<version>.tar.gz`.
-4. `cabal haddock --haddock-for-hackage --haddock-hyperlink-source --haddock-quickjump`,
-   then
-   `cabal upload --publish --documentation ../dist-newstyle/<pkg>-<version>-docs.tar.gz`.
-   Use the path that `cabal haddock` prints.
-5. `cd ..` and report `https://hackage.haskell.org/package/<pkg>-<version>`.
+4. `cd ..`, then build the docs for the **main library only**:
+   `cabal haddock <pkg>:lib:<pkg> --haddock-for-hackage --haddock-hyperlink-source --haddock-quickjump`.
+   Run on the whole package, `hanmoto-core`'s docs tarball holds only the
+   `publication-storage` sublibrary, because cabal writes one tarball per
+   library to the same path. Confirm that the tarball has the main modules
+   (for example,
+   `tar tzf dist-newstyle/<pkg>-<version>-docs.tar.gz | grep -E 'docs/Hanmoto-'`),
+   then run
+   `cabal upload --publish --documentation dist-newstyle/<pkg>-<version>-docs.tar.gz`.
+5. Report `https://hackage.haskell.org/package/<pkg>-<version>` and confirm
+   that `/docs/` returns 200.
 
 Hackage has to resolve the newly uploaded upstream package before a dependent
 builds there. The upload itself does not wait, but check each package page
@@ -319,7 +341,8 @@ permanently, and the first recorded time of a version can never change.
   hanmoto-client.
 - Never skip `nix fmt`, `cabal build all`, `cabal test all`,
   `just openapi-check`, `just keiro-check`, `nix flake check` or the
-  per-package `cabal check`.
+  per-package `cabal check`, or the tarball portability and standalone-build
+  check.
 - If any step fails, stop and report the error rather than continuing.
 - If a Hackage upload fails, do NOT upload the packages that depend on it.
   Hackage uploads are irreversible: a bad version can only be deprecated, not
