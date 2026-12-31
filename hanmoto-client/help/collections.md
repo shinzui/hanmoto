@@ -14,7 +14,8 @@ subject and role in the listing. Omit --role to see all direct holders.
 
 If a grant fails, check hanmoto list --relation managed or the manage
 capability in publication details. Ask an operator to check whether the
-recipient belongs to this deployment. Only operators can enroll them.
+recipient belongs to this deployment and to enroll them if not. See
+hanmoto help members.
 
 SHARE A COLLECTION
 

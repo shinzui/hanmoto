@@ -24,7 +24,8 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
 import Data.Text.IO qualified as TextIO
-import Hanmoto.Api (ServiceApi (collections, management, session))
+import Hanmoto.Administration.Api qualified as Admin
+import Hanmoto.Api (ServiceApi (administration, collections, management, session))
 import Hanmoto.Api.Page (PageOutcome (..))
 import Hanmoto.Api.Publication hiding (Credentials)
 import Hanmoto.Api.Result (Outcome (..), Problem (..))
@@ -74,6 +75,8 @@ data Command
   | SetCurrent !Text !Text !(Maybe Text)
   | CreateShare !Text !(Maybe Text) !ShareDraft
   | RevokeShare !Text !Text
+  | MembersAdd ![Text]
+  | MembersCheck !Text
   | Associate !Text !(Maybe Text) !AssociationRequest
   | Dissociate !Text !(Maybe Text)
   | Logout
@@ -326,6 +329,14 @@ execute connection = \case
     api <- publicationClient <$> validatePublication publication
     _ <- either (const (throwError (Local "Invalid share identity"))) pure (KindID.parseText @"share" share)
     call connection (api.revokeShare share token Nothing) >>= printJson
+  MembersAdd people -> do
+    when (length people > 100) $ throwError (Usage "Enroll at most 100 people in one command.")
+    enrollment <- call connection (serviceClient.administration.enroll token Nothing (Admin.EnrollmentRequest people))
+    printJson enrollment
+    -- The valid people are enrolled; an ID that was not one is still a failed command.
+    when (any ((== Admin.InvalidSubject) . (.outcome)) enrollment.results) (liftIO exitFailure)
+  MembersCheck person ->
+    call connection (serviceClient.administration.memberAccess person token Nothing) >>= printJson
   Associate publication operation request -> do
     api <- publicationClient <$> validatePublication publication
     key <- maybe newOperation pure operation
@@ -539,7 +550,7 @@ roleAdvice connection target request = do
         OnCollection _ -> ("collection", "hanmoto collection ", "")
       caller = "You need manage authority on this " <> subject <> " to change its roles. Be its owner, a manager or a deployment administrator" <> extra <> ". Run " <> command <> "list --relation managed to see what you can manage."
       recipient
-        | request.present = "Hanmoto did not accept " <> request.principal <> " as a recipient. Use the Shomei principal ID user_… for a person, agent:user_… for an agent or team:NAME for a team. A person or agent must already be a member of this deployment. Ask the operator to check enrollment, then retry."
+        | request.present = "Hanmoto did not accept " <> request.principal <> " as a recipient. Use the Shomei principal ID user_… for a person, agent:user_… for an agent or team:NAME for a team. A person or agent must already be a member of this deployment. An operator can check with hanmoto members check and enroll a person with hanmoto members add."
         | otherwise = "Hanmoto did not recognise " <> request.principal <> ". Give the principal exactly as " <> command <> "roles list prints it."
   pure (maybe (caller <> " " <> recipient) (\ok -> if ok then recipient else caller) manages)
 
@@ -662,6 +673,7 @@ parser =
             <> management "revisions" revisions "Read revision history or a label"
             <> management "current" current "Move the current revision"
             <> management "share" sharing "Create or revoke a guest link"
+            <> management "members" members "Enroll people in a deployment and check their access"
             <> management "associate" associate "Associate a publication with a Mori project and slug"
             <> management "dissociate" dissociate "Remove a publication's Mori project association"
             <> management "auth" auth "Manage personal sign-in"
@@ -723,6 +735,12 @@ parser =
                 <*> Options.optional (Options.option Options.auto (Options.long "expires-in" <> Options.metavar "SECONDS"))
             )
     revokeShare = RevokeShare <$> publicationOption <*> Options.strArgument (Options.metavar "SHARE")
+    members =
+      Options.hsubparser
+        ( sub "add" (MembersAdd <$> Options.some userId) "Enroll one or more people"
+            <> sub "check" (MembersCheck <$> userId) "Show whether a person can use this deployment and how"
+        )
+    userId = Options.strArgument (Options.metavar "USER_ID")
     associate = Associate <$> publicationOption <*> Options.optional operationOption <*> associationOptions
     dissociate = Dissociate <$> publicationOption <*> Options.optional operationOption
 

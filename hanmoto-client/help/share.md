@@ -1,6 +1,7 @@
 SHARE WITH MEMBERS
 
 Grant Viewer to a deployment member, then send them the original link.
+See hanmoto help members if the person is not enrolled yet.
 
   hanmoto roles grant --publication PUB --principal PRINCIPAL --role viewer
 

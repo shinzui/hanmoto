@@ -31,6 +31,7 @@ topics =
     Topic "revisions" "Review, retry and promote revisions safely" $(makeRelativeToProject "help/revisions.md" >>= embedFile),
     Topic "collections" "Manage roles and group publications into collections" $(makeRelativeToProject "help/collections.md" >>= embedFile),
     Topic "share" "Share member links and manage guest links" $(makeRelativeToProject "help/share.md" >>= embedFile),
+    Topic "members" "Enroll people in a deployment and check their access" $(makeRelativeToProject "help/members.md" >>= embedFile),
     Topic "projects" "Associate publications with Mori projects" $(makeRelativeToProject "help/projects.md" >>= embedFile),
     Topic "agent" "Preview context or launch an interactive publishing assistant" $(makeRelativeToProject "help/agent.md" >>= embedFile)
   ]

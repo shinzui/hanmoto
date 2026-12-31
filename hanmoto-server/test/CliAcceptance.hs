@@ -5,7 +5,9 @@ import Data.Aeson (FromJSON, Value (..), eitherDecode)
 import Data.Aeson.KeyMap qualified as KM
 import Data.ByteString qualified as Bytes
 import Data.ByteString.Lazy.Char8 qualified as Lazy
+import Data.KindID qualified as KindID
 import Data.Text qualified as Text
+import Hanmoto.Administration.Api qualified as Admin
 import Hanmoto.Api.Publication (MutationResult (..), PublicationSummary (..), PublishResult (..), RevisionView (..))
 import Hanmoto.Api.Publication qualified as P
 import Hanmoto.Api.Result (Problem (..))
@@ -85,12 +87,30 @@ exerciseCli port readChanges grantManager = withSystemTempDirectory "hanmoto-cli
   let expected = [ownerRole "owner", P.RoleAssignment "operator" P.AgentKind P.ManagerRole, agentEditor, viewer]
   success roles >>= (@?= expected)
   refused memberToken (role "grant" "owner" "editor") "permission_denied" "manage authority"
-  refused tokenFile (role "grant" "stranger" "viewer") "permission_denied" "member of this deployment"
+  refused tokenFile (role "grant" "stranger" "viewer") "permission_denied" "member of this deployment. An operator can check with hanmoto members check"
   success roles >>= (@?= expected)
   usage (role "grant" "member" "owner") ""
   refused tokenFile ["roles", "list", "--publication", "not-an-id"] "cli_error" ""
   _ <- success @MutationResult (role "revoke" "member" "viewer")
   viewers "viewer" >>= (@?= ([] :: [P.RoleAssignment]))
+
+  let administratorToken = root </> "administrator-token"
+  Bytes.writeFile administratorToken "administrator\n"
+  person <- KindID.toText <$> KindID.genKindID @"user"
+  let enroll ids = ["members", "add"] ++ ids
+      newcomer = Text.unpack person
+      outcomes (enrollment :: Admin.EnrollmentResult) = [(entry.subject, entry.outcome) | entry <- enrollment.results]
+  refused memberToken (enroll [newcomer]) "permission_denied" ""
+  refused memberToken ["members", "check", newcomer] "permission_denied" ""
+  successAs administratorToken ["members", "check", newcomer] >>= (@?= Admin.MemberAccessView person False False False)
+  (partial, enrolledOut, enrolledErr) <- runAs administratorToken (enroll [newcomer, "not-a-user"])
+  partial @?= ExitFailure 1
+  enrolledErr @?= ""
+  outcomes <$> decode enrolledOut >>= (@?= [(person, Admin.Enrolled), ("not-a-user", Admin.InvalidSubject)])
+  outcomes <$> successAs administratorToken (enroll [newcomer]) >>= (@?= [(person, Admin.AlreadyMember)])
+  successAs administratorToken ["members", "check", newcomer] >>= (@?= Admin.MemberAccessView person True True False)
+  refused administratorToken ["members", "check", "not-a-user"] "member" ""
+  usage (enroll (replicate 101 newcomer)) "at most 100"
 
   let member = successAs @C.CollectionResult memberToken . ("collection" :)
       create = ["create", "--title", "Board reviews", "--description", "Quarterly packs", "--operation-key", "create-board"]
