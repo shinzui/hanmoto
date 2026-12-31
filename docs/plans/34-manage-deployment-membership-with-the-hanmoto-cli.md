@@ -22,6 +22,11 @@ provenance:
       at: 2026-12-31T01:15:30Z
       mode: "update"
       note: "Applied the review: renamed interfaces, made the can_enroll check a precondition, added an old-schema probe, fixed commands, aligned with the delivered collections and role commands"
+    - model: "claude-opus-5-6"
+      harness: "claude-code"
+      at: 2026-12-31T01:42:23Z
+      mode: "implement"
+      note: "Implemented all four milestones"
 ---
 
 # Manage deployment membership with the Hanmoto CLI
@@ -65,19 +70,20 @@ publication.
 
 ## Progress
 
-- [ ] Milestone 1: the authorization schema grants access through linked teams and names enrollment
-  authority, and the En adapter can read and write deployment membership. Accepted when the En
-  acceptance mode of `just management-test` passes against a disposable En loaded with the edited
-  `config/publication.en`.
-- [ ] Milestone 2: `PUT /v1/admin/members` and `GET /v1/admin/members/{member}` enforce enrollment
-  authority and report per-person results. Accepted when `just management-test`,
-  `cabal test hanmoto-api` and `just openapi-check` pass with the new cases.
-- [ ] Milestone 3: `hanmoto members add` and `hanmoto members check` work against a selected
-  server, with an offline `hanmoto help members` topic. Accepted when the CLI cases in
-  `just management-test`, `just cli-help-test` and `just cli-assist-test` pass.
-- [ ] Milestone 4: all four IR-7 acceptance criteria pass on two disposable standalone deployments
-  with real Shomei and En (`just membership-test`), the operator documentation describes the
-  workflow, and IR-7 is reconciled.
+- [x] Milestone 1 (2026-12-30): the schema grants access through linked teams and names enrollment
+  authority, and the En adapter reads and writes deployment membership. The En acceptance mode of
+  the management suite passed against a scratch En at `ac85e1c`, including the collection scenarios
+  on the combined schema, and `en-server check-schema` accepted the edited file.
+- [x] Milestone 2 (2026-12-30): `PUT /v1/admin/members` and `GET /v1/admin/members/{member}` enforce
+  enrollment authority and report per-person results. `just management-test` and the `hanmoto-api`
+  suite passed with the new cases, and `docs/openapi.json` was regenerated.
+- [x] Milestone 3 (2026-12-30): `hanmoto members add`, `hanmoto members check` and
+  `hanmoto help members` work. The CLI cases in the management suite, the help check and the assist
+  check passed.
+- [ ] Milestone 4: `just membership-test` passed all four IR-7 criteria and the previous-schema probe
+  (2026-12-30), the documentation, ADR 023 and CAP-10 are written, IR-7 is reconciled, and
+  `repository-publish.py` passed. Remaining: the `just interface-test` rerun, which is waiting for
+  Nix to build `hurl-workbench` (FRIC-32 in `docs/friction-log/`).
 
 
 ## Surprises & Discoveries
