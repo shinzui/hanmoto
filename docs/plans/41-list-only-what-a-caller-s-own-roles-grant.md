@@ -10,6 +10,23 @@ provenance:
     model: "claude-opus-5-6"
     harness: "claude-code"
     at: 2026-12-31T16:24:32Z
+  reviews:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-31T16:32:33Z
+      verdict: "changes-requested"
+      note: "Publication lookup in the fixture omits admin inheritance. Correct suggestion errors and specify reproducible En, paging and CLI checks."
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-31T16:36:18Z
+      verdict: "approved"
+      note: "Rechecked the revised plan against the schema, handlers and fixtures. Verified both management modes, standalone tests, CLI help, OpenAPI and docs on the baseline."
+  revisions:
+    - model: "gpt-6.3-astra"
+      harness: "codex-cli"
+      at: 2026-12-31T16:32:33Z
+      mode: "update"
+      note: "Align fixture and route contracts, cover grants and revocation, and give repeatable validation steps for both management modes."
 ---
 
 # List only what a caller's own roles grant
@@ -22,22 +39,24 @@ Record friction met while implementing in the friction-log bundle as it occurs (
 
 ## Purpose / Big Picture
 
-A deployment administrator who asks Hanmoto for their publications gets every publication in the deployment, because administrators inherit view access to all of them. Nothing in the API separates "someone gave me this" from "I could open this because I administer the deployment". The web console needs that difference: its reader page should show an administrator the same kind of personal list everyone else gets.
+By default, a deployment administrator sees every active publication in Hanmoto. The reader page needs to distinguish publications someone shared with that person from those they can open solely because they administer the deployment.
 
-After this change a caller can pass `relation=granted` to the publication and collection listings. It returns what they can view through their own roles: roles on the publication, roles on its collection, and either kind held through a team. It leaves out anything visible only through deployment administration. For everyone who is not an administrator it returns the same rows as `relation=any`.
+With `relation=granted`, the publication list, collection list and collection suggestions include only items the caller can view through ordinary roles. A role can belong to the caller or to a team they belong to. A collection role also covers its member publications. Share links and deployment administration alone do not qualify. For a caller without administrator access, `granted` and `any` return the same results.
 
-To see it, sign in as an administrator with no roles. `GET /v1/publications` returns the deployment's publications and `GET /v1/publications?relation=granted` returns an empty page. Give that administrator Viewer on one publication, and the second request returns exactly that publication.
+Try it as an administrator with no ordinary roles. `GET /v1/publications` lists active publications and `GET /v1/publications?relation=granted` returns an empty page. Give that administrator Viewer on one active publication and the second request returns exactly that publication.
 
 
 ## Progress
 
-- [ ] M1. `relation=granted` works on `GET /v1/publications`, `GET /v1/collections` and `GET /v1/collections/suggestions`, is in `docs/openapi.json`, and passes the management suite.
-- [ ] M2. The filter gives the right rows against a real En, and the guides, CLI help and ADR 010 describe it.
+- [ ] M1. All three routes distinguish ordinary roles from administrator access. The management, CLI listing, pagination, association and OpenAPI checks pass and the generated contract includes `granted`.
+- [ ] M2. The real En adapter and standalone service confirm the result. Guides, CLI help and ADR 010 describe the filter and the documentation checks pass.
 
 
 ## Surprises & Discoveries
 
-(None yet.)
+- 2026-12-31. In `hanmoto-server/test/ManagementTest.hs`, publication `lookup` currently calls `hasRole`, bypassing administrator inheritance even for `View` and `Manage`. Collection lookup already uses `effectiveCollection`. Without fixing this difference, an empty administrator page could pass for the wrong reason.
+- 2026-12-31. In `hanmoto-server/src/Hanmoto/Collection/Handler.hs`, the paged list uses `parseFilter` and suggestions use `suggestionParam`. They return different errors for the same invalid relation.
+- 2026-12-31. The disposable stack reads `HANMOTO_SERVER` as a binary path. The CLI reads the same variable as a deployment name. Exporting the path across test runs caused `CliAcceptance.hs` to fail with “invariant selected-target failed”. Scope that path to the stack command.
 
 
 ## Decision Log
@@ -66,80 +85,123 @@ To see it, sign in as an administrator with no roles. `GET /v1/publications` ret
 
 ## Context and Orientation
 
-Hanmoto is a Haskell service that stores and serves versioned HTML publications. En is the separate authorization service it asks who may do what. En answers a "lookup": given a person and a permission, it returns the IDs of every object on which that person holds it. Hanmoto intersects those IDs with its PostgreSQL catalog and pages the result.
+Hanmoto is a Haskell service that stores and serves versioned HTML publications. Hanmoto asks the authorization service En which objects a caller can access. An En lookup returns the IDs of all objects on which a caller has a given permission. Hanmoto intersects those IDs with its PostgreSQL catalog and pages the result.
 
-The schema is `config/publication.en`. For both `publication` and `collection` it defines `can_view = direct_view | policy->can_administer`. `direct_view` covers the owner, manager, editor, commenter and viewer relations, each of which may name a team's members, and for a publication also `collection->direct_view`. So `direct_view` is already the permission this plan needs. The schema does not change, and any deployment that runs collections already has it.
+The schema is `config/publication.en`. For both `publication` and `collection` it defines `can_view = direct_view | policy->can_administer`. `direct_view` covers the owner, manager, editor, commenter and viewer relations, each of which may name a team's members, and for a publication also `collection->direct_view`. Both lookups work with the existing schema.
 
-The filter type is `PublicationRelationFilter` in `hanmoto-api/src/Hanmoto/Api/Publication.hs`, with constructors `AnyRelation | Owned | Managed | Editable` and hand-written `ToHttpApiData` and `FromHttpApiData` instances. `hanmoto-api/src/Hanmoto/Api/OpenApi.hs` builds the schema's enum from `[minBound .. maxBound]`, so a new constructor appears there by itself. `hanmoto-api/src/Hanmoto/Collection/Api.hs` uses the same type for the collection listing and suggestions.
+The filter type is `PublicationRelationFilter` in `hanmoto-api/src/Hanmoto/Api/Publication.hs`, with constructors `AnyRelation | Owned | Managed | Editable`. Its `ToHttpApiData` and `FromHttpApiData` instances convert filter values to and from URL text. `hanmoto-api/src/Hanmoto/Api/OpenApi.hs` builds the schema's enum from `[minBound .. maxBound]`, so a new constructor appears there by itself. `hanmoto-api/src/Hanmoto/Collection/Api.hs` uses the same type for the collection listing and suggestions.
 
-Two functions turn the filter into a permission. `listPublications` in `hanmoto-server/src/Hanmoto/Server/Management.hs` uses `Auth.View`, `Auth.Own`, `Auth.Manage` and `Auth.Publish`. `visibleCollections` in `hanmoto-server/src/Hanmoto/Collection/Handler.hs` does the same with `Auth.Contribute` for `Editable`. `Permission` is declared in `hanmoto-server/src/Hanmoto/Server/Authority.hs`, and `permissionName` in `hanmoto-server/src/Hanmoto/Server/En.hs` gives each one its En name. `Own`, which maps to `direct_erase`, is the precedent: a permission that exists so a listing can leave administrators out.
+Two functions turn the filter into a permission. `listPublications` in `hanmoto-server/src/Hanmoto/Server/Management.hs` uses `Auth.View`, `Auth.Own`, `Auth.Manage` and `Auth.Publish`. `visibleCollections` in `hanmoto-server/src/Hanmoto/Collection/Handler.hs` does the same with `Auth.Contribute` for `Editable`. `Permission` is declared in `hanmoto-server/src/Hanmoto/Server/Authority.hs`, and `permissionName` in `hanmoto-server/src/Hanmoto/Server/En.hs` gives each one its En name. The `owned` filter already excludes administrator inheritance by mapping `Own` to `direct_erase`.
 
-The tests' in-memory authorities match on every `Permission`: `granted` in `hanmoto-server/test/ManagementTest.hs` and its counterpart in `hanmoto-server/test/AssociationFixture.hs`. `hanmoto-server/test/EnAcceptance.hs` checks the adapter against a running En, and `ManagementTest.hs` runs it when `HANMOTO_TEST_EN_URL` is set.
+The in-process management test in `hanmoto-server/test/ManagementTest.hs` uses a temporary PostgreSQL database and a substitute for En that stores roles in memory. It also runs `exerciseCli` in `hanmoto-server/test/CliAcceptance.hs`. Setting `HANMOTO_TEST_EN_URL` replaces that whole run with an adapter test from `hanmoto-server/test/EnAcceptance.hs`. Run both modes separately.
 
-The CLI (`hanmoto-client/app/Main.hs`) parses `--relation` for `hanmoto list` and for listing collections through the same instances. Its help strings spell the values out.
+The CLI (`hanmoto-client/app/Main.hs`) uses the shared parser for `hanmoto list` and `hanmoto collection list`. Both commands collect pages into a JSON array.
 
-Relevant ADRs: [ADR 010](../adr/010-administer-publications-through-an-inherited-en-policy-relation.md) introduces administrator inheritance and keeps the `direct_*` permissions as the separate basis for ordinary roles. [ADR 011](../adr/011-page-listings-over-a-postgresql-catalog-intersected-with-en-lookup.md) defines listings as a catalog intersected with En lookup, filtered before paging. [ADR 022](../adr/022-share-roles-across-publications-through-an-en-collection-relation.md) puts collection roles inside the direct permissions. This plan follows all three.
+Three architecture decision records (ADRs) guide this change. [ADR 010](../adr/010-administer-publications-through-an-inherited-en-policy-relation.md) introduces administrator inheritance and keeps the `direct_*` permissions as the separate basis for ordinary roles. [ADR 011](../adr/011-page-listings-over-a-postgresql-catalog-intersected-with-en-lookup.md) defines listings as a catalog intersected with En lookup, filtered before paging. [ADR 022](../adr/022-share-roles-across-publications-through-an-en-collection-relation.md) puts collection roles inside the direct permissions. A cursor identifies where to resume in the sorted results. Applying the filter before taking a page keeps unrelated rows from affecting the page or its cursors.
 
-The consumer is `mori://shinzui/hanmoto-ui/plans/15-give-readers-a-library-of-every-publication-and-collection-they-can-access`. It needs this plan complete, and then a regenerated `mori://shinzui/hanmoto-ts-client`, which that plan covers.
+The downstream reader page is planned in `mori://shinzui/hanmoto-ui/plans/15-give-readers-a-library-of-every-publication-and-collection-they-can-access`. That plan owns the client refresh after the server contract lands.
 
 
 ## Plan of Work
 
-### Milestone 1. The filter
+### Milestone 1. Filter the three listings and publish the contract
 
-Add `Granted` as the last constructor of `PublicationRelationFilter`, with wire value `granted`, and extend the parse error text. Add `ViewGranted` to `Permission` in `Authority.hs`, saying in its comment that it is view access without administrator inheritance and exists for listings. Map it to `direct_view` in `permissionName`. Map `Granted` to it in `listPublications` and `visibleCollections`.
+Add `Granted` last in `PublicationRelationFilter`. Encode and parse `granted` and include it in the parse error. In `Authority.hs`, add `ViewGranted` to `Permission` and document it as a listing permission for both object types. In `En.hs`, add the branch shown under Interfaces and Dependencies to `permissionName`. Select `Auth.ViewGranted` for `Granted` in `listPublications` and `visibleCollections`. Keep all existing branches, including the default `AnyRelation`, unchanged.
 
-Archived rows keep their present rule: `listPublications` intersects the result with what the caller can manage. An administrator therefore sees an archived publication under `granted` when they hold any role on it, which matches what they can open.
+Only the initial lookup changes. Preserve proof checks and the separate `Auth.View` check in `visibleTitles` for a collection's title. Keep the archived publication intersection with `Auth.Manage`. An administrator with Viewer qualifies for an archived row because they can also manage it. An ordinary Viewer cannot see that archived row. Leave detail, view grants and audit attribution alone.
 
-Teach both in-memory authorities that `ViewGranted` accepts the same roles as `View` and is not among the permissions an administrator inherits, for publications and for collections. In `ManagementTest.hs`, cover these cases for publications and collections:
+In `ManagementTest.hs`, change publication `lookup` to filter the same keys with `effectiveRole`. Keep `holdsDirectly` and `holdsDirectlyOn` based on ordinary roles. In `granted`, give `ViewGranted` the five roles accepted by `View`. Keep it out of both administrator permission lists. In `hanmoto-server/test/AssociationFixture.hs`, add the same publication case in `decide` before its catch-all. That fixture has no collection support.
 
-- An administrator with no role gets rows from `any` and an empty page from `granted`.
-- After a Viewer role on one publication, `granted` returns exactly that publication. The same holds for a collection.
-- A role on a collection makes its member publications appear under `granted`.
-- A role held through a team counts. The fixture's `member` belongs to `team`.
-- For a person who is not an administrator, `granted` and `any` return the same rows in the same order.
-- `granted` combines with `q`, `collection` and paging in both directions.
+Exercise the HTTP routes using the existing clients and fresh objects created by `owner`. Scope assertions by unique titles or IDs so earlier data cannot affect the result. Seed the administrator as `Auth.PersonSubject "administrator"` in `roles` or `collectionRoles` as appropriate. The fixture's `resolveSubject` does not recognize that name. Remove each temporary grant before the next case.
 
-Then regenerate `docs/openapi.json`. Its only change is `"granted"` in three enums.
+- Start with two active publications in one collection. For the administrator, omitted relation and `any` include both publications and the collection. With `granted`, both pages are empty. Give the administrator Viewer on just one publication. Only that row appears, even with `q` and `collection` together, and the collection list stays empty. Replace that grant with Viewer on the collection and expect both rows and the collection. Revoke it and expect empty results again.
+- Use the fixture's `member`, who belongs to `team`, and `Auth.TeamMembers "team"` to check direct and team roles, including a team role on a collection. Compare ordered IDs from `granted` and `any` against known matches. For `status=archived`, check administrator access with and without Viewer and compare a non-administrator Viewer with a Manager.
+- For suggestions, reuse the existing `boa` query with `limit=1`. The administrator starts with no suggestions and `hasMore=false` under `granted`. Give Viewer on “Annual board pack” alone and expect that result with `hasMore=false`, even though “Board reviews” ranks higher under `any`. Grant both and expect “Board reviews” with `hasMore=true`. Remove both grants before the existing rename. This proves filtering happens before the limit.
+- Send `relation=bogus` as an authenticated caller to all three routes. Check the distinct errors under Validation and Acceptance.
 
-### Milestone 2. Real providers and documentation
+In `hanmoto-server/test/PaginationTest.hs`, have the fixture return a known subset of the 45 IDs for each `ViewGranted` lookup, for example every other ID. Add `testConformance` walks with a small page size for publications with a title query and collections with `sort=title`. Compare both directions to the independently filtered and sorted fixture rows, including ties. Leave the existing default walks intact.
 
-In `EnAcceptance.hs`, beside the existing `lookup` and `lookupCollections` assertions, check that `administrator` gets an empty set for `ViewGranted` where `View` returns objects, that a direct viewer, a collection viewer and a team member each get theirs, and that the set shrinks when the role is removed. In `tests/acceptance/standalone-management.py`, next to the `relation=owned` request, assert that the administrator's `relation=granted` page is empty and that the person's has the same three rows as the unfiltered listing.
+In `CliAcceptance.hs`, use `successAs` and `present` to run both list commands with `--relation granted`. Check that the member's own publication and collection appear. For the administrator, show the same objects appear by default and disappear with the flag. This catches a CLI that accepts the option but drops it.
 
-Document the value in `docs/user/build-a-management-interface.md` (the catalog paragraph and the collections walkthrough), `docs/user/publication-api.md` ("List collections and suggest names"), `docs/user/publish-and-revise.md`, `hanmoto-client/help/publish.md` and the two `--relation` help strings in `hanmoto-client/app/Main.hs`. In the interface guide, say when to use which: `granted` for a person's own reading list, `any` for everything they may open. Update each guide's `timestamp` and add an entry with `okf log add`.
+In `hanmoto-api/test/OpenApiTest.hs`, check the `relation` query enum for each GET operation. Regenerate `docs/openapi.json` and verify the only changes are three appended `"granted"` values. M1 passes when the local suites and contract checks below confirm these results.
 
-Add one sentence to ADR 010: listings can leave out administrator inheritance with `relation=granted`, which looks up `direct_view`.
+
+### Milestone 2. Verify real providers and document the filter
+
+In `EnAcceptance.hs`, extend `exerciseEn` after linking policies. The administrator's `View` lookup returns all 101 publications and `ViewGranted` returns none. Check that `reader` gets the 100 direct grants, then all 101 after the existing team grant. In `exerciseCollections`, while the shelf link exists, check both `lookupCollections` and publication `lookup` for `shelf-viewer` and `shelf-team-member`. Each gets the shelf and its page. Give the administrator Viewer on that shelf, verify exactly that shelf and page, then remove the role. Both granted sets must become empty while `View` still includes those objects. Preserve the existing unlink and bulk tests.
+
+In `tests/acceptance/standalone-management.py`, beside `administrator_owned` after policy reconciliation, compare ordered publication IDs from the real HTTP responses. The administrator sees all three by default and none with `granted`. The person gets the same three in both requests.
+
+Document `granted` for personal reading lists and `any` for all visible items in the catalog and collection walkthrough in `docs/user/build-a-management-interface.md`. Cover both collections and suggestions in `docs/user/publication-api.md`, and update `docs/user/publish-and-revise.md`, `hanmoto-client/help/publish.md` and both `--relation` help strings in `hanmoto-client/app/Main.hs`. Set a current UTC `timestamp` in all three guides, adding it where absent. Record the change once in `docs/user/log.md`. Add a sentence to ADR 010 explaining that `relation=granted` looks up `direct_view` to exclude administrator inheritance. Verify the provider results, help and docs with the M2 commands.
 
 
 ## Concrete Steps
 
-Run everything from the repository root inside `nix develop`. For M1:
+Work from the repository root inside `nix develop`. For M1, run the in-process suite with the En endpoint unset so it exercises the handlers and CLI.
 
 ```bash
 cabal build all
-env -u HANMOTO_TEST_EN_URL just management-test
-cabal test hanmoto-server:hanmoto-server-pagination hanmoto-server:hanmoto-server-association
-cabal test hanmoto-api:hanmoto-api-openapi
+env -u HANMOTO_TEST_EN_URL -u HANMOTO_SERVER just management-test
+cabal test hanmoto-server:hanmoto-server-pagination hanmoto-server:hanmoto-server-association hanmoto-api:hanmoto-api-openapi
 just openapi
 just openapi-check
-git diff --stat docs/openapi.json
+git diff -- docs/openapi.json
 ```
 
-Each suite reports `PASS` and `openapi-check` prints no difference.
+Each suite reports `PASS`. The management run names “management authorizes, publishes, and returns authority-filtered history”. The contract check shows no difference from the regenerated file. Inspect the Git diff for the three enum additions.
 
-For M2, start a disposable En with `config/publication.en` loaded, as [Operate standalone](../user/operate-standalone.md) describes, and run the adapter check against it. Then run `just share-test`, which calls `tests/acceptance/standalone-management.py --shares`, with `SHOMEI_SERVER`, `SHOMEI_ADMIN`, `EN_SERVER` and `EN_MIGRATE` set to the providers' binaries as that guide describes.
+For M2, use local provider binaries from `mori://shinzui/en` and `mori://shinzui/shomei`. If the four provider variables already point to built executables, skip this block. Otherwise use the registered checkouts in the same shell.
 
 ```bash
-HANMOTO_TEST_EN_URL=http://127.0.0.1:<en-port> HANMOTO_TEST_EN_KEY=<management key> just management-test
-just share-test
-just cli-help-test
-just docs-check
-nix fmt
+en_dir="$(mori path shinzui/en)"
+shomei_dir="$(mori path shinzui/shomei)"
+(cd "$en_dir" && cabal build exe:en-server exe:en-migrate)
+(cd "$shomei_dir" && cabal build exe:shomei-server exe:shomei-admin)
+export EN_SERVER="$(cd "$en_dir" && cabal list-bin exe:en-server)"
+export EN_MIGRATE="$(cd "$en_dir" && cabal list-bin exe:en-migrate)"
+export SHOMEI_SERVER="$(cd "$shomei_dir" && cabal list-bin exe:shomei-server)"
+export SHOMEI_ADMIN="$(cd "$shomei_dir" && cabal list-bin exe:shomei-admin)"
 ```
 
-If the provider binaries cannot be built, record that in Progress and leave M2 open.
+Use `tests/acceptance/standalone_stack.py` to start fresh services with `config/publication.en`, wait for readiness and remove the temporary database on exit. The adapter test writes relationships for fixed names and compares exact sets. Never point it at a shared En.
 
-Commit at each milestone with a Conventional Commits subject and these trailers:
+```bash
+cabal build exe:hanmoto-server exe:hanmoto-gateway exe:hanmoto-migrate
+HANMOTO_SERVER="$(cabal list-bin exe:hanmoto-server)" \
+HANMOTO_GATEWAY="$(cabal list-bin exe:hanmoto-gateway)" \
+HANMOTO_MIGRATE="$(cabal list-bin exe:hanmoto-migrate)" \
+PYTHONPATH=tests/acceptance python3 -B - <<'PY'
+from contextlib import ExitStack
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import os, subprocess
+from standalone_stack import origin, start_stack
+
+with TemporaryDirectory() as work, ExitStack() as stack:
+    services = start_stack(stack, Path(work))
+    env = dict(os.environ, HANMOTO_TEST_EN_URL=origin(services.en_port),
+               HANMOTO_TEST_EN_KEY=services.en_key)
+    env.pop("HANMOTO_TEST_EN_PREVIOUS_SCHEMA", None)
+    subprocess.run(["just", "management-test"], env=env, check=True)
+PY
+```
+
+Expect “standalone authority against En” and `PASS`. The next command creates a separate stack for the full HTTP journey. Run the log command once after editing the guides, using the UTC date of their timestamps.
+
+```bash
+just share-test
+okf log add docs/user --date "$(date -u +%F)" -m "Describe relation=granted for personal publication and collection lists and suggestions."
+just cli-help-test
+"$(cabal list-bin exe:hanmoto)" list --help
+"$(cabal list-bin exe:hanmoto)" collection list --help
+just docs-check
+nix fmt
+git diff --check
+```
+
+Expect “Standalone management, delegation, authorization, and signed reads passed.” Both help screens list `granted` and both documentation bundles validate. Review the formatting diff and rerun affected checks if formatting changes any tested inputs. If providers are unavailable, still run the independent checks, record the blocker in Progress and leave M2 open.
+
+Commit each milestone with a Conventional Commits subject and include both trailers.
 
 ```text
 ExecPlan: docs/plans/41-list-only-what-a-caller-s-own-roles-grant.md
@@ -149,35 +211,38 @@ Intention: intention_01mb6eksc0efa8am5hwnnt6jr5
 
 ## Validation and Acceptance
 
-The plan is complete when all of these hold:
+M1 requires passing local checks and the following observable behavior.
 
-1. An administrator with no roles gets an empty page from `GET /v1/publications?relation=granted` and from `GET /v1/collections?relation=granted`, while `relation=any` still returns everything.
-2. After being given Viewer on one publication, the same administrator gets exactly that publication. Given Viewer on a collection instead, they get the collection from one listing and its members from the other.
-3. A person who is not an administrator gets identical pages from `granted` and `any`, including rows that reach them through a team or a collection.
-4. `relation=bogus` still answers 400 `invalid_filter`.
-5. The adapter returns the same sets from a real En.
-6. `hanmoto list --relation granted` works, and `just openapi-check` and `just docs-check` pass.
+1. On `GET /v1/publications` and `GET /v1/collections`, omitted relation and `any` retain administrator visibility. With `granted`, an administrator sees only ordinary grants, including collection membership in the publication list. Removing the last grant removes the row. Archived publications still require management access.
+2. Non-administrators get the same ordered results for `granted` and `any`, including team and collection roles. Search, collection filtering and forward and backward paging produce the expected IDs without gaps or duplicates.
+3. `GET /v1/collections/suggestions?relation=granted` ranks and limits only granted collections. With no grants, `suggestions` is empty and `hasMore` is false.
+4. `relation=bogus` returns HTTP 400 on all three routes. Both paged lists return `invalid_filter` with `parameter=relation`. Suggestions return `bad_request`.
+5. Both CLI listings honor `--relation granted`. The three OpenAPI enums read `any, owned, managed, editable, granted` in order.
+
+M2 requires the real En and standalone comparisons in Milestone 2 to pass, including the administrator losing the granted rows after revocation. The guides, CLI help and ADR 010 must agree with the behavior above, and the help and documentation checks must pass.
 
 
 ## Idempotence and Recovery
 
-The change is additive and only reads. There is no migration and no schema change, so rolling back means deploying the previous server. All commands can be repeated, and the tests use disposable databases.
+There is no database migration or En schema change. Regenerate the contract with `just openapi` after correcting the source. Repeat the adapter block from the beginning for a fresh database. Check `docs/user/log.md` before repeating the log command to avoid a duplicate entry.
 
-Deploy the server before any client that sends the new value. An older server answers it with 400 `invalid_filter`.
+Deploy the server before clients send `granted`. If rolling back, first stop clients sending the value or roll them back. Older servers reject it with the route-specific 400 errors above. Never retry a personal reading list with `any`, which can silently broaden the results for administrators.
 
 
 ## Interfaces and Dependencies
 
-No new library is needed. In `hanmoto-api/src/Hanmoto/Api/Publication.hs`:
+No new library is needed. Extend the existing declaration in `hanmoto-api/src/Hanmoto/Api/Publication.hs` and keep its deriving clause.
 
 ```haskell
 data PublicationRelationFilter = AnyRelation | Owned | Managed | Editable | Granted
 ```
 
-In `hanmoto-server/src/Hanmoto/Server/Authority.hs`, `Permission` gains `ViewGranted`, and in `hanmoto-server/src/Hanmoto/Server/En.hs`:
+Map the new `Permission` constructor in the `permissionName` case expression in `hanmoto-server/src/Hanmoto/Server/En.hs`.
 
 ```haskell
-permissionName ViewGranted = "direct_view"
+ViewGranted -> "direct_view"
 ```
 
-`docs/openapi.json` is the contract for `mori://shinzui/hanmoto-ts-client` and `mori://shinzui/hanmoto-ui`. Updating them belongs to the console's plan, not this one.
+`docs/openapi.json` is the contract for `mori://shinzui/hanmoto-ts-client` and `mori://shinzui/hanmoto-ui`. The console plan covers both client updates.
+
+Revision note (2026-12-31). Corrected the instructions for administrator lookup and route-specific errors, made the paging, suggestion and CLI checks observable, and replaced the En placeholders with a disposable test run so both management modes can be verified independently.
