@@ -152,6 +152,17 @@ repository-publish-test:
     export HANMOTO_CLI="$(cabal list-bin exe:hanmoto)"
     python3 -B tests/acceptance/repository-publish.py
 
+# Enroll people and check their access on two deployments with real providers.
+membership-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cabal build exe:hanmoto-server exe:hanmoto-gateway exe:hanmoto-migrate exe:hanmoto
+    export HANMOTO_SERVER="$(cabal list-bin exe:hanmoto-server)"
+    export HANMOTO_GATEWAY="$(cabal list-bin exe:hanmoto-gateway)"
+    export HANMOTO_MIGRATE="$(cabal list-bin exe:hanmoto-migrate)"
+    export HANMOTO_CLI="$(cabal list-bin exe:hanmoto)"
+    python3 -B tests/acceptance/membership.py
+
 # Run the person and administrator Hurl journeys plus the Chromium CORS check.
 interface-test:
     #!/usr/bin/env bash
