@@ -104,9 +104,14 @@ audience, and agent scope using the `HANMOTO_SHOMEI_*` settings. Supply the En
 origin and write credential through `HANMOTO_EN_URL` and `HANMOTO_EN_KEY`.
 `hanmoto-server --help` shows the Settei schema and configuration diagnostics.
 
-Provision Shomei users as En `person` subjects with their verified `user_…` ID.
-Provision a service backing user as an En `agent` with ID `agent:user_…`. Set
-`member` and any required `creator` relationships on `publication_policy:hanmoto`.
+Bootstrap the first operator in En as a `person` with their verified Shomei
+`user_…` ID, with `member` and `enroller` on `publication_policy:hanmoto`. That
+operator enrolls other people with `hanmoto members add USER_ID` and verifies
+them with `hanmoto members check USER_ID`.
+[Manage deployment members](docs/user/operate-standalone.md#manage-deployment-members)
+
+Provision a service backing user in En as an `agent` with ID `agent:user_…` and
+the `member` relation. Grant `creator` to people and agents who start publications.
 Give each publishing agent one `responsible_person` relationship to an active
 member. Provisioned teams use `team:NAME` as the En object ID.
 

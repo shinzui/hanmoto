@@ -4,7 +4,7 @@ title: "Publication API and discussion sources"
 description: "Find the typed management contract and the status of revision-bound discussion operations."
 docId: DOC-3
 tags: ["api", "revisions", "discussion"]
-timestamp: 2026-12-25T20:26:14Z
+timestamp: 2026-12-31T01:41:00Z
 generated:
   by: codex-cli/gpt-6.2-sol
   at: "2026-11-25T18:25:08Z"
@@ -19,6 +19,15 @@ The management API accepts a Shomei bearer access token. Start at
 for the filtered Relay catalog, and `GET /v1/publications/{publication}`
 for publication details and action capabilities. Deployment administrators
 also use `GET /v1/admin/publications` and `GET /v1/admin/administrators`.
+
+Callers with `enroller` or `administrator` on the deployment enroll people
+with `PUT /v1/admin/members`. Its body is `{"subjects": ["user_…"]}` with 1 to
+100 IDs, and the response gives each distinct ID the outcome `enrolled`,
+`already_member` or `invalid`. The request takes no idempotency key and is
+safe to repeat. `GET /v1/admin/members/{member}` reports whether a person has
+`access` and whether it is `direct` or `viaTeam`. A request with no IDs or too
+many, or a check of a malformed ID, answers 400 `member`.
+[Manage deployment members](operate-standalone.md#manage-deployment-members)
 
 The per-publication routes offer uploads and publishing, revision history and
 view grants, lifecycle and ownership changes, role holders at `/roles/{role}`,

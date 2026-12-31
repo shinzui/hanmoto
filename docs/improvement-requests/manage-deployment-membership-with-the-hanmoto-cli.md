@@ -2,12 +2,15 @@
 type: Improvement Request
 title: Manage deployment membership with the Hanmoto CLI
 description: Let authorized operators enroll people and check their effective membership on any Hanmoto deployment through its configured server profile.
-timestamp: "2026-12-18T19:25:42Z"
+timestamp: "2026-12-31T01:41:00Z"
 generated:
   by: codex-cli/gpt-6
   at: "2026-12-18T19:25:42Z"
 requestId: IR-7
-status: proposed
+status: completed
+completedAt: "2026-12-31T01:41:00Z"
+resolution: "EP-34 added members add and members check, the member routes and the enroller grant. tests/acceptance/membership.py verified all four criteria on two standalone deployments with real Shomei and En: enrollment without an En key on one deployment only (AC-1), direct, team and absent access agreeing with sign-in (AC-2), a publication owner refused and an enrolled person still needing separate grants (AC-3), and per-person outcomes with one membership each after a retry (AC-4). The Labs rollout is separate."
+targetPlan: mori://shinzui/hanmoto/plans/34-manage-deployment-membership-with-the-hanmoto-cli
 origin: mori://shinzui/hanmoto/packages/hanmoto-client
 acceptanceCriteria:
   - id: AC-1

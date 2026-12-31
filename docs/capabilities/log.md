@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-12-31
+* **Add**: Catalog deployment membership enrollment and checks with live provider evidence for CAP-10.
+
 ## 2026-12-25
 
 * **Update**: Add title ordering and collection name suggestions to CAP-9.

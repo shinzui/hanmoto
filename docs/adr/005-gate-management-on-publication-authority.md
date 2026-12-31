@@ -57,3 +57,6 @@ mori://shinzui/meibo/docs/initial-spec.
 
 [ADR 010](010-administer-publications-through-an-inherited-en-policy-relation.md)
 adds inherited standalone administrator permissions through the En policy.
+
+[ADR 023](023-enroll-deployment-members-through-the-management-service.md)
+enrolls deployment members through this service under a separate permission.

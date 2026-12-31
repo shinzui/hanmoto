@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-12-31
+* **Update**: Completed IR-7 after all four criteria passed on two standalone deployments with real Shomei and En.
+
 ## 2026-12-25
 
 * **Add**: Propose IR-8 from `mori://shinzui/kawa/plans/36-consume-authorized-hanmoto-share-creation-and-revocation-activity`: publish share creation, share revocation and current-revision changes as activity envelopes on a topic Hanmoto owns, so Kawa binds the topic and holds no mapping of the `hanmoto.v1` facts.

@@ -4,7 +4,7 @@ title: "Operate standalone Hanmoto"
 description: "Configure and verify the standalone API, viewer, and content gateway with Shomei and En."
 docId: DOC-2
 tags: ["operations", "deployment", "configuration"]
-timestamp: 2026-12-25T16:16:30Z
+timestamp: 2026-12-31T01:41:00Z
 generated:
   by: codex-cli/gpt-6.2-sol
   at: "2026-11-25T18:25:08Z"
@@ -14,7 +14,7 @@ generated:
 
 ## Prepare identity and storage
 
-Use a Shomei build with session-kind introspection from `mori://shinzui/shomei/okf/improvement-requests/concepts/IR-1` and load the [publication schema](../../config/publication.en) in a private En instance. Give the API a confidential Shomei introspection credential and an En credential that can read and write relationships. Provision each person as a `person` with their Shomei `user_…` ID. Provision each agent as an `agent` with ID `agent:user_…`, using the verified backing user ID. Set `member` on `publication_policy:hanmoto` and grant `creator` to principals who may start new publications. Give a publishing agent one `responsible_person` relationship to an active person. To let a principal associate publications with a Mori project, grant `publisher` on the `project` object whose ID is the canonical namespace and name, such as `project:shinzui/kikan` for `mori://shinzui/kikan`. Grant Mori's service principal `indexer` on `publication_policy:hanmoto` so it can read the association feed; give it no other relation. Load the updated schema before deploying a build that checks `can_publish_into`, checks `can_index` or serves collections.
+Use a Shomei build with session-kind introspection from `mori://shinzui/shomei/okf/improvement-requests/concepts/IR-1` and load the [publication schema](../../config/publication.en) in a private En instance. Give the API a confidential Shomei introspection credential and an En credential that can read and write relationships. En knows each person as a `person` with their Shomei `user_…` ID. Bootstrap the first operator once in En: write `member` and either `enroller` or `administrator` on `publication_policy:hanmoto` for their ID. That operator then enrolls everyone else [with the CLI](#manage-deployment-members). Provision each agent in En as an `agent` with ID `agent:user_…`, using the verified backing user ID, and set `member` on `publication_policy:hanmoto` for it. Grant `creator` there to principals who may start new publications. Give a publishing agent one `responsible_person` relationship to an active person. To let a principal associate publications with a Mori project, grant `publisher` on the `project` object whose ID is the canonical namespace and name, such as `project:shinzui/kikan` for `mori://shinzui/kikan`. Grant Mori's service principal `indexer` on `publication_policy:hanmoto` so it can read the association feed; give it no other relation. Load the updated schema before deploying a build that checks `can_publish_into`, checks `can_index`, serves collections or enrolls members.
 
 Set `DATABASE_URL` and apply migrations before enabling management traffic.
 
@@ -203,8 +203,8 @@ When an agent in scope makes a request, Hanmoto resolves the agent through `GET 
 - the directory revision is no older than one Hanmoto has already accepted.
 
 The owner is then mapped to Hanmoto's own subjects:
-- **A person owner** becomes `person:<Shomei user ID>` through `GET /v1/principals/{id}/credential`. The person must already be a member of `publication_policy:hanmoto`, as any owner must.
-- **A team owner** becomes the members of `team:team:meibo-<team id>`. Hanmoto writes into its tenant the active, Shomei-linked people and agents of the team's flattened roster (`?expand=true`), and resyncs every mirrored team every 30 seconds. Link the team to the policy once with `publication_policy:hanmoto#team@team:team:meibo-<team id>`. That link also lets the team's members use Hanmoto.
+- **A person owner** becomes `person:<Shomei user ID>` through `GET /v1/principals/{id}/credential`. The person must already have access to this deployment, as any owner must. [Enroll them with the CLI](#manage-deployment-members) if they do not.
+- **A team owner** becomes the members of `team:team:meibo-<team id>`. Hanmoto writes into its tenant the active, Shomei-linked people and agents of the team's flattened roster (`?expand=true`), and resyncs every mirrored team every 30 seconds. Link the team to the policy once with `publication_policy:hanmoto#team@team:team:meibo-<team id>`. That link also lets the team's members use Hanmoto, once En has loaded a schema with `team_access`. See [Roll out the membership schema](#roll-out-the-membership-schema).
 
 The agent still needs `member` and `creator` on the policy. It needs no `responsible_person`. If Meibo refuses the read, or any condition fails, the agent has no owner and creating a publication answers 403 `owner_required`. An agent in scope never falls back to En. If Meibo cannot be reached, creating a publication answers 503, and the agent's other requests keep working. With a list, agents not in it keep the En path.
 
@@ -214,10 +214,78 @@ Integrations read facts from `GET /v1/events` without any broker. Grant their pr
 
 To also publish to Kafka, run `hanmoto-worker` beside the API. It relays facts into the integration outbox and publishes them; without it, nothing is written to the outbox. Set `DATABASE_URL` to the API's database and `HANMOTO_KAFKA_BROKERS` to a comma-separated list of Kafka-compatible brokers, such as a Nagare Redpanda broker. `HANMOTO_EVENTS_TOPIC_PREFIX` defaults to empty, which publishes to `hanmoto.publications.v1`. Use `--deployment-contract-json` for the full contract. While the worker is stopped, facts wait in the fact log and resume from the worker's checkpoint. Rows that fail 10 times are kept as `dead` for review with the Keiro operations console.
 
+## Manage deployment members
+
+Hanmoto serves people who are members of the deployment or who belong to a
+team linked to it. Enroll people with the CLI and your own sign-in. You need
+`enroller` or `administrator` on `publication_policy:hanmoto`. The server
+writes the membership through En, so the CLI needs no En key.
+
+Verify each person's Shomei ID first. Hanmoto checks only that an ID has the
+form `user_` followed by 26 characters. It does not ask Shomei whether the
+account exists, and enrolling a wrong ID gives access to whoever holds it.
+The ID is the `sub` claim of the person's own tokens. Shomei returns it from
+`GET /oauth/userinfo` for the access token presented, which also works for a
+person who cannot sign in to Hanmoto yet. The route needs Shomei's OpenID
+Connect provider to be enabled. Ask them to send you the `sub` from
+that response over a channel you trust. See the project-relative path
+`docs/user/oidc.md` in `mori://shinzui/shomei` (artifact URI pending).
+
+```bash
+curl --fail --silent --show-error -H "Authorization: Bearer $SHOMEI_TOKEN" \
+  "$SHOMEI_ISSUER/oauth/userinfo"
+```
+
+Enroll up to 100 people in one command, then check anyone.
+
+```bash
+hanmoto --server staging members add USER_ID USER_ID
+hanmoto --server staging members check USER_ID
+```
+
+| Outcome of `members add` | Meaning |
+| --- | --- |
+| `enrolled` | The person now has a direct membership. This includes a person who had access only through a team. |
+| `already_member` | The person already had a direct membership. |
+| `invalid` | The value is not a person's Shomei ID. Nothing was written for it, and the command exits with status 1. |
+
+`members check` reports `access`, the same decision sign-in makes, and its
+basis. `direct` is the person's own membership and `viaTeam` is a linked team.
+The command exits with status 0 even when `access` is `false`.
+
+Membership lets a person sign in and hold roles. It does not let them create
+publications, open one or enroll others. The API logs each enrollment to
+standard error with the caller and the new IDs.
+
+If `members add` fails or its response is lost, run it again. A person never
+gets a second membership. To undo a mistaken enrollment, submit the same
+relationship to En under `deletes`. The person keeps access while a linked
+team still includes them.
+
+```json
+{
+  "object": {"objectType": "publication_policy", "objectId": "hanmoto"},
+  "relation": "member",
+  "subject": {"kind": "id", "objectType": "person", "objectId": "<Shomei subject>"}
+}
+```
+
+Let another operator enroll people without making them an administrator by
+adding this relationship under `tuples` in an En relationship write. Only a
+person can hold it. Revoke it by submitting it under `deletes`.
+
+```json
+{
+  "object": {"objectType": "publication_policy", "objectId": "hanmoto"},
+  "relation": "enroller",
+  "subject": {"kind": "id", "objectType": "person", "objectId": "<Shomei subject>"}
+}
+```
+
 ## Deployment administrators
 
-Provision the administrator’s Shomei subject as a member of
-`publication_policy:hanmoto`. Grant administrative authority in the En
+[Enroll the administrator](#manage-deployment-members) as a member of the
+deployment. Grant administrative authority in the En
 tenant by adding this relationship under `tuples` in the relationship write.
 
 ```json
@@ -261,6 +329,40 @@ Before rolling back, stop writes, let pending changes and unlink jobs drain
 and keep a reader that understands the new journal results and activity.
 Retain the additive migrations.
 
+## Roll out the membership schema
+
+This schema adds the `enroller` relation and lets the members of a linked
+team sign in. Load it into En before deploying the Hanmoto server that
+enrolls members.
+
+1. Review the teams already linked to the policy. Loading the schema admits
+   every person and agent on them. Query En's `POST /v1/relationships/query`
+   with the filter below and remove any link that should not grant access.
+
+   ```json
+   {
+     "consistency": {"mode": "fullyConsistent"},
+     "filter": {"objectType": "publication_policy", "objectId": "hanmoto", "relation": "team"}
+   }
+   ```
+
+2. Set `EN_DATABASE_URL` for the deployment and run
+   `en-server check-schema config/publication.en`. Add `--tenant NAME` when
+   that En hosts several tenants. Expect exit status 0.
+3. Install the checked schema and reload En with `SIGHUP` or restart it.
+4. Deploy Hanmoto.
+5. Grant `enroller` to the operators who enroll people. Administrators can
+   already enroll. Verify with `members check` on your own ID.
+
+While En still has the previous schema, sign-in and publishing keep working
+and both member commands fail with 503 `authorization_unavailable`. Nothing
+is written. The same error on every attempt after the schema is loaded can
+mean that `EN_MAX_BATCH_SIZE` is too low. A full enrollment checks 300 pairs
+in one batch, so keep it at 300 or more. En's default is 1000.
+
+Before returning to the previous schema, delete the `enroller` relationships.
+Memberships written by enrollment stay valid.
+
 ## Set up personal CLI publishing
 
 Register a dedicated public OAuth client on the deployment's Shomei issuer using its documented administration procedure. Choose a fixed loopback callback with an explicit port and path. The registered URI must match the distributed profile exactly.
@@ -270,7 +372,7 @@ shomei-admin oauth-clients create --display-name "Hanmoto CLI" --type public \
   --redirect-uri http://127.0.0.1:18765/callback --scope openid
 ```
 
-Give users the management endpoint, Shomei issuer, returned public client ID and registered callback. Keep the viewer's confidential client credentials on the service. Provision team members on `publication_policy:hanmoto`, grant `creator` to publishers who need to start publications, and grant `Viewer` on each publication to its readers. Confirm that the configured viewer base is reachable in an ordinary browser. The viewer origin can differ from the management endpoint. [Shomei interactive sessions](mori://shinzui/shomei/okf/adrs/concepts/ADR-1) · [Engineer publishing guide](publish-and-revise.md)
+Give users the management endpoint, Shomei issuer, returned public client ID and registered callback. Keep the viewer's confidential client credentials on the service. [Enroll your team's people](#manage-deployment-members), grant `creator` to publishers who need to start publications, and grant `Viewer` on each publication to its readers. Confirm that the configured viewer base is reachable in an ordinary browser. The viewer origin can differ from the management endpoint. [Shomei interactive sessions](mori://shinzui/shomei/okf/adrs/concepts/ADR-1) · [Engineer publishing guide](publish-and-revise.md)
 
 Ask a publisher to send the pinned URL printed under `viewerUrl` to an authorized reader. Verify the authored content and its assets in that reader's browser. The browser upload form is at `/manage/new` under the viewer base.
 
@@ -280,6 +382,8 @@ Run each role's `--check-config` with its intended environment, then confirm the
 
 For a disposable filesystem test from the repository root, set `SHOMEI_SERVER`, `SHOMEI_ADMIN`, `EN_SERVER`, and `EN_MIGRATE` to the provider binary paths and run `just share-test`. Set `HANMOTO_PLAYWRIGHT_MODULE` to the local Playwright `index.mjs` to include the guest browser flow. The runner uses temporary databases and service credentials.
 
-With the same provider binaries set, run `just interface-test` to verify the person, administrator and collection Hurl journeys, the collection CLI and schema-order checks and the Chromium management upload and CORS checks. The recipe installs the pinned Playwright package and its Chromium shell.
+With the same provider binaries set, run `just membership-test` to enroll and check people on two deployments and probe an En on the previous schema. It takes under a minute.
+
+Run `just interface-test` with those binaries to verify the person, administrator and collection Hurl journeys, the collection CLI and schema-order checks and the Chromium management upload and CORS checks. The recipe installs the pinned Playwright package and its Chromium shell.
 
 The disposable run verifies the packaged flows with real Shomei and En. The GCS adapter and IAM signing request have fixture evidence. Live keyless upload and workload permissions remain deployment gates. [Standalone acceptance runner](../../tests/acceptance/standalone-management.py) · [Deployment plan](../plans/7-deploy-hanmoto-and-prove-the-publication-use-cases.md)

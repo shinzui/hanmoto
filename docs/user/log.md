@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-12-31
+* **Update**: Describe enrolling and checking deployment members with the CLI, the member routes, the enroller grant and the schema rollout order.
+
 ## 2026-12-25
 
 * **Update**: Describe how to connect a Mori registry for project associations on Nagare.

@@ -109,6 +109,8 @@ def exercise(stack, root):
     # AC-1. Enrollment admits both people here and changes nothing on the other deployment.
     for newcomer in (alice, bob):
         session(a, newcomer, 403)
+        # The runbook has people read their own ID here before anyone enrolls them.
+        assert request(a.shomei_port, "GET", "/oauth/userinfo", token=newcomer.token)["sub"] == newcomer.subject
     enrolled, _ = cli("a", operator, "members", "add", alice.subject, bob.subject)
     assert outcomes(enrolled) == [(alice.subject, "enrolled"), (bob.subject, "enrolled")]
     for newcomer in (alice, bob):
