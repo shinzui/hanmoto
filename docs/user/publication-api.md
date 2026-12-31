@@ -4,7 +4,7 @@ title: "Publication API and discussion sources"
 description: "Find the typed management contract and the status of revision-bound discussion operations."
 docId: DOC-3
 tags: ["api", "revisions", "discussion"]
-timestamp: 2026-12-31T01:41:00Z
+timestamp: 2026-12-31T17:44:00Z
 generated:
   by: codex-cli/gpt-6.2-sol
   at: "2026-11-25T18:25:08Z"
@@ -43,6 +43,13 @@ The generated OpenAPI document and the Haskell client derive from the
 same Servant contract. The guide covers browser authentication and
 uploads, pagination, idempotency, and handling errors.
 [Interface guide](build-a-management-interface.md) · [OpenAPI](../openapi.json) · [Haskell client](../../hanmoto-client/src/Hanmoto/Client.hs)
+
+Use `GET /v1/publications?relation=granted` to list publications visible
+through roles on the publication or its collection. These roles may be
+assigned to the caller or their teams. Access through a share link or
+deployment administration alone is excluded. The default `relation=any`
+includes administrator visibility. Archived rows always require management
+access.
 
 ## Revision thumbnails
 
@@ -123,8 +130,10 @@ transfer, erasure and the `owned` filter never pass through the collection.
 
 Both requests return only active collections the caller may view. The optional
 `relation` selects all visible collections (`any`, the default), those the
-caller owns (`owned`), can manage (`managed`) or can contribute to (`editable`).
-Administrators see every active collection with `any`. Both requests match
+caller owns (`owned`), can manage (`managed`), can contribute to (`editable`),
+or can view through a role held by the caller or their teams (`granted`).
+Administrators see every active collection with `any`. With `granted`,
+deployment administration alone gives no listings or suggestions. Both requests match
 `q` as a case-insensitive title substring. The characters `%`, `_` and `\`
 match literally. Encode a percent sign as `%25` in the URL.
 
@@ -142,6 +151,7 @@ up to `limit` names without cursors. A match at the start of a trimmed title
 comes first, then a match just after a space, then any other match. Within
 each group the server sorts by the full trimmed, lowercased title and then
 by collection ID. A missing or blank `q` uses the listing’s update order.
+The server applies `relation` before ranking and limiting suggestions.
 For example, `q=boa&limit=2` returns the two higher-ranked titles below.
 “Keyboard research” also matches, so the server sets `hasMore` to true.
 

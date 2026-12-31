@@ -3,6 +3,7 @@ type: Guide
 title: "Publish and revise HTML"
 description: "Publish a finished HTML bundle, share a pinned review link, and move the current revision safely."
 docId: DOC-4
+timestamp: 2026-12-31T17:44:00Z
 tags: ["publishing", "cli", "revisions"]
 generated:
   by: codex-cli/gpt-6.2-sol
@@ -78,7 +79,7 @@ git commit -m 'docs: track report publication'
 hanmoto --server production publish report.html
 ```
 
-To adopt an existing publication, find its ID with `hanmoto list`, which prints every publication you can see on the selected deployment as JSON, newest change first. Narrow it with `--query TEXT` (a title substring), `--status active|archived` and `--relation any|owned|managed|editable`.
+To adopt an existing publication, find its ID with `hanmoto list`, which prints every active publication you can see on the selected deployment as JSON, newest change first. Narrow it with `--query TEXT` (a title substring), `--status active|archived` and `--relation any|owned|managed|editable|granted`. Use `--relation granted` for publications visible through roles assigned to you or your teams on the publication or its collection. The default `any` includes publications visible through deployment administration.
 
 ```bash
 hanmoto --server staging list --query report | jq -r '.[] | "\(.publication)\t\(.title)"'

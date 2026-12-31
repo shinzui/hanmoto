@@ -1,6 +1,9 @@
 # Bundle Update Log
 
 ## 2026-12-31
+
+* **Update**: Describe relation=granted for personal publication and collection lists and suggestions.
+
 * **Update**: Describe enrolling and checking deployment members with the CLI, the member routes, the enroller grant and the schema rollout order.
 
 ## 2026-12-25

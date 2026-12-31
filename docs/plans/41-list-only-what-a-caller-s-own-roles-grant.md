@@ -54,7 +54,7 @@ Try it as an administrator with no ordinary roles. `GET /v1/publications` lists 
 ## Progress
 
 - [x] M1 (2026-12-31). All three routes distinguish ordinary roles from administrator access. `cabal build all`, the in-process management and CLI tests, the 20 pagination tests, the association and OpenAPI suites, and `just openapi-check` passed. The generated contract gained exactly three `granted` enum values.
-- [ ] M2. The real En adapter and standalone service confirm the result. Guides, CLI help and ADR 010 describe the filter and the documentation checks pass.
+- [x] M2 (2026-12-31). The disposable En adapter suite confirmed the publication and collection grants and revocation. `just share-test` passed the standalone HTTP journey. Both CLI list help screens showed `granted`, and `just cli-help-test`, `just docs-check`, `nix fmt` and `git diff --check` passed.
 
 
 ## Surprises & Discoveries
@@ -86,7 +86,15 @@ Try it as an administrator with no ordinary roles. `GET /v1/publications` lists 
 
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+The three listings now filter on ordinary person and team grants before
+ordering or paging. Publication results include access through collection
+roles and still require management authority for archived rows. The default
+catalog includes administrator visibility, and the new option is available
+through both CLI list commands and the generated OpenAPI contract. ADR 010
+records the use of En's existing `direct_view` permission for the filter.
+
+FRIC-33 in `docs/friction-log/` was accepted after the checks passed with
+the existing Nix-provided toolchain.
 
 
 ## Context and Orientation

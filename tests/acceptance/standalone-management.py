@@ -100,7 +100,15 @@ def exercise(stack, directory, shares):
     assert "create_publication" in person_session["capabilities"]
     administrator_owned = request(server_port, "GET", "/v1/publications?relation=owned", token=administrator_token)
     assert administrator_owned["edges"] == []
-    assert len(request(server_port, "GET", "/v1/publications", token=person_token)["edges"]) == 3
+
+    def publication_ids(token, query=""):
+        page = request(server_port, "GET", "/v1/publications" + query, token=token)
+        return [edge["node"]["publication"] for edge in page["edges"]]
+
+    administrator_visible = publication_ids(administrator_token)
+    assert sorted(administrator_visible) == sorted(route.rsplit("/", 1)[-1] for route in reports)
+    assert publication_ids(administrator_token, "?relation=granted") == []
+    assert publication_ids(person_token) == publication_ids(person_token, "?relation=granted") == administrator_visible
     assert len(request(server_port, "GET", "/v1/publications", token=machine)["edges"]) == 2
     request(server_port, "GET", reports[0], token=machine, expected=403)
     request(server_port, "GET", reports[1], token=wrong_scope, expected=401)

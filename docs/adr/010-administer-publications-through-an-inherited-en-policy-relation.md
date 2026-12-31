@@ -20,6 +20,8 @@ manage, erase and share permissions through the link. Publishing and share
 redemption continue to rely on their existing direct grants. The
 `direct_*` permissions preserve the original publication roles as a
 separate basis for authorization and audit decisions.
+Publication and collection listings and collection suggestions use
+`direct_view` for `relation=granted` to exclude administrator inheritance.
 
 Creation writes the policy link in the same En batch as ownership, then
 records the successful link in the projection transaction. On startup the

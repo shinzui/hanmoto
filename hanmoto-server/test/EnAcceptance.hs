@@ -131,6 +131,8 @@ exerciseEn url key = do
   authority.linkPolicies otherPublications >>= (@?= Right ())
   authority.linkPolicies otherPublications >>= (@?= Right ())
   authority.lookup (user administrator) Auth.View >>= (@?= Right (Set.fromList (publication : otherPublications)))
+  authority.lookup (user administrator) Auth.ViewGranted >>= (@?= Right Set.empty)
+  authority.lookup (user reader) Auth.ViewGranted >>= (@?= Right (Set.fromList otherPublications))
   authority.check (user owner) Auth.Erase resource >>= (@?= Right ())
   authority.check agent Auth.Publish resource >>= (@?= Right ())
   authority.check agent Auth.Erase resource >>= (@?= Left Auth.Denied)
@@ -139,6 +141,7 @@ exerciseEn url key = do
   authority.check (user reader) Auth.View resource >>= (@?= Right ())
   authority.check (user reader) Auth.ViewHistory resource >>= (@?= Left Auth.Denied)
   authority.lookup (user reader) Auth.View >>= (@?= Right (Set.fromList (publication : otherPublications)))
+  authority.lookup (user reader) Auth.ViewGranted >>= (@?= Right (Set.fromList (publication : otherPublications)))
   let fetch page =
         authority.readRoles publication Auth.Viewer page >>= \case
           Right (Right connection) -> pure connection
@@ -299,6 +302,22 @@ exerciseCollections authority manager post = do
     >>= (@?= Right [True, False, True, False])
   forM_ [("shelf-viewer", Auth.View), ("shelf-team-member", Auth.View), ("shelf-editor", Auth.Publish), ("shelf-manager", Auth.Manage)] $ \(name, permission) ->
     authority.lookup (person name) permission >>= assertEqual (show (name, permission)) (Right (Set.singleton page))
+  let checkGranted who shelves publications = do
+        authority.lookupCollections who Auth.ViewGranted >>= (@?= Right shelves)
+        authority.lookup who Auth.ViewGranted >>= (@?= Right publications)
+      onlyShelf = Set.singleton shelf
+      onlyPage = Set.singleton page
+      adminViewer = Auth.PersonSubject "administrator"
+  forM_ ["shelf-viewer", "shelf-team-member"] $ \name ->
+    checkGranted (person name) onlyShelf onlyPage
+  checkGranted admin Set.empty Set.empty
+  authority.changeCollectionRelations shelf "grant-admin-viewer" [Auth.PutRelation adminViewer Auth.Viewer] >>= (@?= Right ())
+  checkGranted admin onlyShelf onlyPage
+  authority.changeCollectionRelations shelf "revoke-admin-viewer" [Auth.RemoveRelation adminViewer Auth.Viewer] >>= (@?= Right ())
+  checkGranted admin Set.empty Set.empty
+  authority.lookupCollections admin Auth.View >>= (@?= Right onlyShelf)
+  authority.lookup admin Auth.View >>= \result ->
+    assertBool "administrator still sees the shelf page through policy" (fmap (Set.member page) result == Right True)
   authority.lookup (person "shelf-owner") Auth.Own >>= (@?= Right Set.empty)
   write [] [link]
   authority.check (person "shelf-viewer") Auth.View publication >>= (@?= Left Auth.Denied)

@@ -15,8 +15,11 @@ FIND OR ADOPT A PUBLICATION
 Use list on the same deployment to find a publication you can see,
 including publications created in the browser. Filter by a title
 substring with --query, by active or archived with --status, or by any,
-owned, managed or editable with --relation. Use the returned publication
-ID and review the displayed deployment and current revision before adopting it.
+owned, managed, editable or granted with --relation. Use granted to list
+publications you can view through your own or your teams' roles, including
+roles on a collection. The default any includes deployment administrator
+access. Use the returned publication ID and review the displayed deployment
+and current revision before adopting it.
 
   hanmoto --server staging list --query "Quarterly" --status active --relation editable
   hanmoto --server staging publish report.html --publication PUB

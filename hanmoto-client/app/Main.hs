@@ -684,7 +684,7 @@ parser =
     list =
       List
         <$> Options.optional (urlPieceOption "status" "STATUS" "active (the default) or archived")
-        <*> Options.optional (urlPieceOption "relation" "RELATION" "any, owned, managed or editable")
+        <*> Options.optional (urlPieceOption "relation" "RELATION" "any, owned, managed, editable or granted")
         <*> Options.optional (Options.strOption (Options.long "query" <> Options.metavar "TEXT" <> Options.help "Only titles containing TEXT"))
         <*> Options.optional collectionOption
     sub name action description = Options.command name (Options.info (action <**> Options.helper) (Options.progDesc description))
@@ -705,7 +705,7 @@ parser =
     collectionsParser =
       Options.hsubparser
         ( sub "create" (CreateCollection <$> Options.optional collectionOption <*> (C.CollectionDraft <$> title <*> descriptionOption) <*> key) "Create a collection"
-            <> sub "list" (ListCollections <$> Options.optional (urlPieceOption "relation" "RELATION" "any, owned, managed or editable") <*> Options.optional (textOption "query" "TEXT")) "List visible collections"
+            <> sub "list" (ListCollections <$> Options.optional (urlPieceOption "relation" "RELATION" "any, owned, managed, editable or granted") <*> Options.optional (textOption "query" "TEXT")) "List visible collections"
             <> sub "show" (ShowCollection <$> groupId) "Show collection details and capabilities"
             <> sub "rename" (RenameCollection <$> groupId <*> title <*> descriptionOption <*> key) "Rename a collection. An empty description clears it."
             <> sub "delete" (DeleteCollection <$> groupId <*> key) "Release publications without erasing them and delete the collection"

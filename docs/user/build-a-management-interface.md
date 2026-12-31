@@ -4,7 +4,7 @@ title: "Build a publication management interface"
 description: "Use the Hanmoto API to list, publish, share, and administer publications from a browser."
 docId: DOC-7
 tags: ["api", "browser", "administration"]
-timestamp: 2026-12-25T20:26:14Z
+timestamp: 2026-12-31T17:44:00Z
 generated:
   by: codex-cli/gpt-6.2-sol
   at: "2026-11-27T15:00:00Z"
@@ -59,10 +59,16 @@ backward, use `last=20` and pass the current page's `startCursor` as
 `before` while `hasPreviousPage` is true. Keep cursors opaque and restart
 from the first page when filters change.
 
-The general catalog accepts `status=active|archived`, `relation=any|owned|managed|editable`,
+The general catalog accepts `status=active|archived`, `relation=any|owned|managed|editable|granted`,
 `collection=col_…` and `q` for a title substring. The default status is `active`. Revision history,
 collections, role holders, share links, labels, activity and administrator lists use the
 same page envelope.
+
+Use `relation=granted` for a personal reading list. It includes publication
+roles assigned to the caller or their teams, including roles on the
+publication's collection. Use `relation=any` for all visible publications,
+including those the caller can see through deployment administration.
+Archived rows still require management access.
 
 A list's 400 response uses `application/json` with a `RelayPageError` body.
 The pagination codes are `invalid_integer`, `invalid_cursor`,
@@ -166,7 +172,10 @@ repeat, so submit the selected `collection` ID.
 
 1. For an A–Z list, page `GET /v1/collections?sort=title&first=20`. Omit
    `sort` for recent updates first. Both orders accept
-   `relation=any|owned|managed|editable` and a title substring `q`.
+   `relation=any|owned|managed|editable|granted` and a title substring `q`.
+   Use `relation=granted` to show collections shared with the caller or their
+   teams in a personal library. Use `relation=any` to include all visible
+   collections, including those visible through deployment administration.
    Restart from the first page when the order or filters change.
    Load `GET /v1/collections/{collection}` for the summary,
    `publicationCount` and capabilities. Use `view`, `contribute`, `manage` and
