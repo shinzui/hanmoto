@@ -80,10 +80,10 @@ publication.
 - [x] Milestone 3 (2026-12-30): `hanmoto members add`, `hanmoto members check` and
   `hanmoto help members` work. The CLI cases in the management suite, the help check and the assist
   check passed.
-- [ ] Milestone 4: `just membership-test` passed all four IR-7 criteria and the previous-schema probe
-  (2026-12-30), the documentation, ADR 023 and CAP-10 are written, IR-7 is reconciled, and
-  `repository-publish.py` passed. Remaining: the `just interface-test` rerun, which is waiting for
-  Nix to build `hurl-workbench` (FRIC-32 in `docs/friction-log/`).
+- [x] Milestone 4 (2026-12-30): `just membership-test` passed all four IR-7 criteria and the
+  previous-schema probe on real Shomei and En. The repository publishing and interface journeys
+  passed on the combined schema. The operator documentation, ADR 023 and CAP-10 are written, and
+  IR-7 is reconciled.
 
 
 ## Surprises & Discoveries
@@ -229,7 +229,25 @@ publication.
 
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+Completed 2026-12-30. An operator with `enroller` or `administrator` enrolls people and checks their
+access with `hanmoto members add` and `hanmoto members check`, and the CLI holds no En key. All four
+IR-7 criteria passed on two standalone deployments in `tests/acceptance/membership.py`, which runs in
+about 16 seconds. On an En with the previous schema, sign-in worked and both commands answered 503
+without writing anything.
+
+The interfaces were built as planned. The acceptance script also confirms that a person who is not
+enrolled can read their own ID from Shomei's `GET /oauth/userinfo`, because the runbook depends on it.
+
+Proving the `team->member` arrow against a real En first, and correcting the batch-check assumption in
+review, meant that no route or command had to be reworked. The durable rule from that review, that a
+route depending on a new permission must first pass a single check for it, is in
+[ADR 023](../adr/023-enroll-deployment-members-through-the-management-service.md).
+
+Friction: FRIC-32 in `docs/friction-log/` remains `logged`. The first run of the interface journey
+timed out while the dev shell's `hurl-workbench` wrapper compiled the tool. Building it beforehand
+fixed the run, but the recipe can still time out on a machine that has not built the tool.
+
+Not done here: the Labs rollout, which follows the order in the operator runbook.
 
 
 ## Context and Orientation
