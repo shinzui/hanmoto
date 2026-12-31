@@ -121,6 +121,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                 let subjects = principal.subject : [Auth.TeamMembers "team" | principal.subject == Auth.PersonSubject "member"]
                     accepted = case permission of
                       Auth.View -> [Auth.Owner, Auth.Manager, Auth.Editor, Auth.Commenter, Auth.Viewer]
+                      Auth.ViewGranted -> [Auth.Owner, Auth.Manager, Auth.Editor, Auth.Commenter, Auth.Viewer]
                       Auth.ViewHistory -> [Auth.Owner, Auth.Manager, Auth.Editor]
                       Auth.Publish -> [Auth.Owner, Auth.Manager, Auth.Editor]
                       Auth.Own -> [Auth.Owner]
@@ -207,7 +208,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                               pairs,
                     lookup = \principal permission -> do
                       publications <- Map.keys <$> readIORef roles
-                      allowed <- filterIO (hasRole principal permission) publications
+                      allowed <- filterIO (effectiveRole principal permission) publications
                       pure (Right (Set.fromList allowed)),
                     resolveSubject = \_ identifier -> pure $ case identifier of
                       "team" -> Right (Auth.TeamMembers identifier)
@@ -690,8 +691,10 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
             boardDetail member >>= assertProblem "collection_unavailable"
             listBoards member Nothing Nothing >>= (@?= [])
             listBoards administrator (Just Owned) Nothing >>= (@?= [])
-            invalid <- getApi "/v1/collections?relation=bogus" owner []
-            thumbnailProblem "invalid_filter" status400 invalid
+            forM_ ["/v1/publications", "/v1/collections"] $ \path -> do
+              invalid <- getApi (path <> "?relation=bogus") owner []
+              thumbnailProblem "invalid_filter" status400 invalid
+              (.parameter) <$> decode @RelayPageError (Http.responseBody invalid) @?= Just (Just "relation")
             invalidSort <- getApi "/v1/collections?sort=bogus" owner []
             thumbnailProblem "invalid_filter" status400 invalidSort
             (.parameter) <$> decode @RelayPageError (Http.responseBody invalidSort) @?= Just (Just "sort")
@@ -719,6 +722,18 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
             suggest owner (Just "\\") Nothing Nothing >>= (@?= noSuggestions)
             suggest member Nothing Nothing Nothing >>= (@?= noSuggestions)
             suggest administrator Nothing (Just Owned) Nothing >>= (@?= noSuggestions)
+            annualId <- requireRight (KindID.parseText @"col" annual.collection)
+            let adminViewer change target =
+                  authority.changeCollectionRelations target "suggestion-fixture" [change (Auth.PersonSubject "administrator") Auth.Viewer] >>= requireRight
+                grantedSuggestion = suggest administrator (Just "boa") (Just Granted) (Just 1)
+            grantedSuggestion >>= (@?= noSuggestions)
+            adminViewer Auth.PutRelation annualId
+            grantedSuggestion >>= (@?= C.CollectionSuggestions [annual] False)
+            adminViewer Auth.PutRelation board
+            grantedSuggestion >>= (@?= C.CollectionSuggestions [boardChoice] True)
+            adminViewer Auth.RemoveRelation annualId
+            adminViewer Auth.RemoveRelation board
+            grantedSuggestion >>= (@?= noSuggestions)
             let suggestionPath = "/v1/collections/suggestions"
             forM_ ["0", "21", "1.5", "bad"] $ \value ->
               getApi (suggestionPath <> "?limit=" <> value) owner [] >>= thumbnailProblem "page_limit" status400
@@ -1031,6 +1046,70 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
               let cliApi = publicationClient published.publication
               _ <- call (cliApi.setLabel "reviewed" author Nothing (Just "cli-label") (LabelRevision published.revision)) >>= success
               pure ()
+            readingShelf <- KindID.genKindID @"col"
+            readingFirst <- KindID.genKindID @"pub"
+            readingSecond <- KindID.genKindID @"pub"
+            let readingShelfId = KindID.toText readingShelf
+                readingFirstId = KindID.toText readingFirst
+                readingIds = [readingFirstId, KindID.toText readingSecond]
+                readingTitle = "Granted reading fixture"
+                listReading who status relation target = do
+                  result <- call (serviceClient.management.list who Nothing (forwardPage 100 Nothing) status relation (Just readingTitle) target) >>= pageSuccess
+                  pure (map (\edge -> edge.node.publication) result.edges)
+                listReadingShelf who relation = listBoards who relation (Just readingTitle)
+                activeReading who relation = listReading who Nothing relation (Just readingShelfId)
+                archivedReading who relation = listReading who (Just StatusArchived) relation (Just readingShelfId)
+                adminSubject = Auth.PersonSubject "administrator"
+                memberSubject = Auth.PersonSubject "member"
+                teamSubject = Auth.TeamMembers "team"
+                changePage change who role = authority.changeRelations readingFirst "reading-fixture" [change who role] >>= requireRight
+                changeShelf change who = authority.changeCollectionRelations readingShelf "reading-fixture" [change who Auth.Viewer] >>= requireRight
+                checkMember expectedPages expectedShelves = do
+                  ordinary <- activeReading member (Just AnyRelation)
+                  sort ordinary @?= sort expectedPages
+                  activeReading member (Just Granted) >>= (@?= ordinary)
+                  listReadingShelf member (Just AnyRelation) >>= (@?= expectedShelves)
+                  listReadingShelf member (Just Granted) >>= (@?= expectedShelves)
+            _ <- call ((collectionClient readingShelfId).create owner Nothing (Just "reading-shelf") (C.CollectionDraft readingTitle Nothing)) >>= success
+            forM_ readingIds $ \identifier -> do
+              _ <- call ((publicationClient identifier).create owner Nothing (Just "reading-page") (PublicationDraft readingTitle Nothing (Just readingShelfId))) >>= success
+              pure ()
+            forM_ [Nothing, Just AnyRelation] $ \relation -> do
+              sort <$> activeReading administrator relation >>= (@?= sort readingIds)
+              listReadingShelf administrator relation >>= (@?= [readingShelfId])
+            activeReading administrator (Just Granted) >>= (@?= [])
+            listReadingShelf administrator (Just Granted) >>= (@?= [])
+            changePage Auth.PutRelation adminSubject Auth.Viewer
+            activeReading administrator (Just Granted) >>= (@?= [readingFirstId])
+            listReadingShelf administrator (Just Granted) >>= (@?= [])
+            changePage Auth.RemoveRelation adminSubject Auth.Viewer
+            changeShelf Auth.PutRelation adminSubject
+            sort <$> activeReading administrator (Just Granted) >>= (@?= sort readingIds)
+            listReadingShelf administrator (Just Granted) >>= (@?= [readingShelfId])
+            changeShelf Auth.RemoveRelation adminSubject
+            activeReading administrator (Just Granted) >>= (@?= [])
+            listReadingShelf administrator (Just Granted) >>= (@?= [])
+
+            forM_ [memberSubject, teamSubject] $ \subject -> do
+              changePage Auth.PutRelation subject Auth.Viewer
+              checkMember [readingFirstId] []
+              changePage Auth.RemoveRelation subject Auth.Viewer
+            changeShelf Auth.PutRelation teamSubject
+            checkMember readingIds [readingShelfId]
+            changeShelf Auth.RemoveRelation teamSubject
+            checkMember [] []
+
+            _ <- call ((publicationClient readingFirstId).archive owner Nothing (Just "archive-reading")) >>= success
+            archivedReading administrator (Just AnyRelation) >>= (@?= [readingFirstId])
+            archivedReading administrator (Just Granted) >>= (@?= [])
+            changePage Auth.PutRelation adminSubject Auth.Viewer
+            archivedReading administrator (Just Granted) >>= (@?= [readingFirstId])
+            changePage Auth.RemoveRelation adminSubject Auth.Viewer
+            forM_ [(Auth.Viewer, []), (Auth.Manager, [readingFirstId])] $ \(role, expected) -> do
+              changePage Auth.PutRelation memberSubject role
+              archivedReading member (Just AnyRelation) >>= (@?= expected)
+              archivedReading member (Just Granted) >>= (@?= expected)
+              changePage Auth.RemoveRelation memberSubject role
 
 applyChanges :: [Auth.RelationChange] -> [(Auth.Subject, Auth.Relation)] -> [(Auth.Subject, Auth.Relation)]
 applyChanges changes roles = Set.toList (foldl update (Set.fromList roles) changes)

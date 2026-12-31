@@ -128,6 +128,9 @@ exerciseCli port readChanges grantManager = withSystemTempDirectory "hanmoto-cli
   refused memberToken ["collection", "create", "--collection", "bad", "--title", "X"] "cli_error" ""
   present memberToken [] True
   present memberToken ["--relation", "owned"] True
+  present memberToken ["--relation", "granted"] True
+  present administratorToken [] True
+  present administratorToken ["--relation", "granted"] False
   present tokenFile [] False
   refused tokenFile ["collection", "show", c] "collection_unavailable" ""
   initial <- showBoard
@@ -221,6 +224,11 @@ exerciseCli port readChanges grantManager = withSystemTempDirectory "hanmoto-cli
   owned <- listed <$> successAs memberToken ["list", "--relation", "owned"]
   assertBool "the person lists their own page" ((memberPage.publication, "Member notes") `elem` owned)
   assertBool "the person does not own the agent's page" (first.publication `notElem` map fst owned)
+  let memberPageListed who filters =
+        elem (memberPage.publication, "Member notes") . listed <$> successAs who ("list" : filters)
+  memberPageListed memberToken ["--relation", "granted"] >>= (@?= True)
+  memberPageListed administratorToken [] >>= (@?= True)
+  memberPageListed administratorToken ["--relation", "granted"] >>= (@?= False)
   (invalidStatus, invalidOut, _) <- run ["list", "--relation", "nonsense"]
   invalidStatus @?= ExitFailure 2
   invalidOut @?= ""

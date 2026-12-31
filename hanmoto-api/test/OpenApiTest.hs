@@ -51,6 +51,16 @@ main =
           sort (map fst params) @?= ["limit", "q", "relation"]
           limit <- maybe (assertFailure "missing suggestion limit") pure (lookup "limit" params)
           map (\key -> at key limit) ["minimum", "maximum", "default"] @?= map Number [1, 20, 10],
+        testCase "listing routes expose the granted relation" $
+          mapM_
+            ( \path -> do
+                let operation = at "get" (at path (at "paths" doc))
+                    relations = case at "parameters" operation of
+                      Array values -> [at "enum" (at "schema" p) | p <- foldr (:) [] values, at "in" p == "query", at "name" p == "relation"]
+                      _ -> []
+                relations @?= [toJSON (["any", "owned", "managed", "editable", "granted"] :: [Text.Text])]
+            )
+            ["/v1/publications", "/v1/collections", "/v1/collections/suggestions"],
         testCase "cross-publication share listings expose their filters and nullable publication title" $ do
           let get path = at "get" (at path (at "paths" doc))
               filters operation = case at "parameters" operation of

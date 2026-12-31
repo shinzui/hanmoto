@@ -75,6 +75,8 @@ main =
             title index | index `mod` 3 == 0 = "Needle% title" :: Text
             title _ = "NeedleX title"
             rows = zip3 ids (map stamp ([0 ..] :: [Int])) (map title [0 .. length ids - 1])
+            grantedPublications = Set.fromList [identifier | (index, identifier) <- zip [0 :: Int ..] ids, even index]
+            grantedCollections = Set.fromList [identifier | (index, identifier) <- zip [0 :: Int ..] collections, even index]
             catalogValues = [object ["id" .= KindID.toText identifier, "updated" .= updated, "title" .= name] | (identifier, updated, name) <- rows]
             publisher = Publisher (filesystemReader root) (filesystemWriter root) (Settings.connectionString connection) defaultManifestLimits 100_000
             principal = Auth.Principal (Auth.PersonSubject "fixture") Auth.Person Nothing
@@ -82,8 +84,12 @@ main =
               Auth.unavailableAuthority
                 { Auth.authenticate = \token -> pure (if token == "fixture" then Right principal else Left Auth.InvalidCredentials),
                   Auth.check = \_ _ _ -> pure (Right ()),
-                  Auth.lookupCollections = \_ _ -> pure (Right (Set.fromList collections)),
-                  Auth.lookup = \_ permission -> pure (Right (Set.fromList (if permission == Auth.ShareInternal then history : ids else ids)))
+                  Auth.lookupCollections = \_ permission -> pure (Right (if permission == Auth.ViewGranted then grantedCollections else Set.fromList collections)),
+                  Auth.lookup = \_ permission ->
+                    pure $ Right $ case permission of
+                      Auth.ViewGranted -> grantedPublications
+                      Auth.ShareInternal -> Set.fromList (history : ids)
+                      _ -> Set.fromList ids
                 }
             grants = ViewGrantConfig (pure signer) domain 600 (pure time)
             settings = Management authority publisher runStore "https://shell.test" Nothing (Just grants) Nothing (const (pure AssociationUnavailable)) [] unavailableMori Nothing
@@ -146,9 +152,12 @@ main =
           manager <- newManager defaultManagerSettings
           let client = mkClientEnv manager (BaseUrl Http "127.0.0.1" port "")
               token = Just "Bearer fixture"
-              collectionList ordering page = must (runClientM (serviceClient.collections.list token Nothing page Nothing Nothing ordering) client)
+              collectionList = collectionListWith Nothing
+              collectionListWith relation ordering page = must (runClientM (serviceClient.collections.list token Nothing page relation Nothing ordering) client)
+              collectionKey row = (Text.toLower row.title, row.collection)
               collectionActivity request = must (runClientM ((collectionClient (KindID.toText firstCollection)).activity token Nothing (clientPage request)) client) >>= pageSuccess
-              list page query = must (runClientM (serviceClient.management.list token Nothing page Nothing Nothing query Nothing) client) >>= pageSuccess
+              list = listWith Nothing
+              listWith relation page query = must (runClientM (serviceClient.management.list token Nothing page Nothing relation query Nothing) client) >>= pageSuccess
               historyClient include request =
                 must (runClientM ((publicationClient (KindID.toText history)).history token Nothing (clientPage request) include) client)
                   >>= pageSuccess
@@ -172,8 +181,14 @@ main =
                   "collections with mixed case and tied titles"
                   (defaultConformanceConfig 20)
                   id
-                  (\request -> fmap (\row -> (Text.toLower row.title, row.collection)) <$> (collectionList (Just C.SortTitle) (clientPage request) >>= pageSuccess))
+                  (\request -> fmap collectionKey <$> (collectionList (Just C.SortTitle) (clientPage request) >>= pageSuccess))
                   (pure (sort [(Text.toLower name, KindID.toText c) | (c, name) <- collectionRows])),
+                testConformance
+                  "granted collections walk only allowed titles"
+                  (defaultConformanceConfig 3)
+                  id
+                  (\request -> fmap collectionKey <$> (collectionListWith (Just Granted) (Just C.SortTitle) (clientPage request) >>= pageSuccess))
+                  (pure (sort [(Text.toLower name, KindID.toText c) | (index, (c, name)) <- zip [0 :: Int ..] collectionRows, even index])),
                 testCase "suggestions break title ties by ID and flag only additional matches" $ do
                   let boardIds = sort [KindID.toText c | (c, "Board") <- collectionRows]
                       suggest limit = must (runClientM (serviceClient.collections.suggestions token Nothing (Just "boa") Nothing limit) client)
@@ -193,6 +208,12 @@ main =
                   id
                   (\request -> fmap actual <$> list (clientPage request) Nothing)
                   (pure (sort (map order rows))),
+                testConformance
+                  "granted publications walk allowed title matches"
+                  (defaultConformanceConfig 3)
+                  id
+                  (\request -> fmap actual <$> listWith (Just Granted) (clientPage request) (Just "needle%"))
+                  (pure (sort [order row | (index, row@(_, _, name)) <- zip [0 :: Int ..] rows, even index, name == "Needle% title"])),
                 testCase "title fragment matches literal wildcard characters" $ do
                   response <- list (forwardPage 100 Nothing) (Just "needle%")
                   map (actual . (.node)) response.edges @?= sort (map order (filter (\(_, _, name) -> name == "Needle% title") rows)),

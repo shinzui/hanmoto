@@ -27,6 +27,11 @@ provenance:
       at: 2026-12-31T16:32:33Z
       mode: "update"
       note: "Align fixture and route contracts, cover grants and revocation, and give repeatable validation steps for both management modes."
+    - model: "gpt-6.2-sol"
+      harness: "codex-cli"
+      at: 2026-12-31T17:46:58Z
+      mode: "implement"
+      note: "Implemented and verified the granted listing filter and its contract."
 ---
 
 # List only what a caller's own roles grant
@@ -48,7 +53,7 @@ Try it as an administrator with no ordinary roles. `GET /v1/publications` lists 
 
 ## Progress
 
-- [ ] M1. All three routes distinguish ordinary roles from administrator access. The management, CLI listing, pagination, association and OpenAPI checks pass and the generated contract includes `granted`.
+- [x] M1 (2026-12-31). All three routes distinguish ordinary roles from administrator access. `cabal build all`, the in-process management and CLI tests, the 20 pagination tests, the association and OpenAPI suites, and `just openapi-check` passed. The generated contract gained exactly three `granted` enum values.
 - [ ] M2. The real En adapter and standalone service confirm the result. Guides, CLI help and ADR 010 describe the filter and the documentation checks pass.
 
 
@@ -57,6 +62,7 @@ Try it as an administrator with no ordinary roles. `GET /v1/publications` lists 
 - 2026-12-31. In `hanmoto-server/test/ManagementTest.hs`, publication `lookup` currently calls `hasRole`, bypassing administrator inheritance even for `View` and `Manage`. Collection lookup already uses `effectiveCollection`. Without fixing this difference, an empty administrator page could pass for the wrong reason.
 - 2026-12-31. In `hanmoto-server/src/Hanmoto/Collection/Handler.hs`, the paged list uses `parseFilter` and suggestions use `suggestionParam`. They return different errors for the same invalid relation.
 - 2026-12-31. The disposable stack reads `HANMOTO_SERVER` as a binary path. The CLI reads the same variable as a deployment name. Exporting the path across test runs caused `CliAcceptance.hs` to fail with “invariant selected-target failed”. Scope that path to the stack command.
+- 2026-12-31. A fresh `nix develop` spent several minutes fetching dependencies. The checks ran with the terminal's existing Nix-provided GHC 9.12.4, Cabal and PostgreSQL toolchain. See FRIC-33 in `docs/friction-log/`.
 
 
 ## Decision Log

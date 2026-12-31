@@ -990,6 +990,7 @@ listPublications environment caller page rawStatus rawRelation rawQuery rawColle
     Right (status, relation, query, collection) -> do
       let permission = case relation of
             AnyRelation -> Auth.View
+            Granted -> Auth.ViewGranted
             Owned -> Auth.Own
             Managed -> Auth.Manage
             Editable -> Auth.Publish

@@ -559,7 +559,7 @@ instance FromHttpApiData PublicationStatusFilter where
   parseUrlPiece "archived" = Right StatusArchived
   parseUrlPiece _ = Left "Expected active or archived"
 
-data PublicationRelationFilter = AnyRelation | Owned | Managed | Editable
+data PublicationRelationFilter = AnyRelation | Owned | Managed | Editable | Granted
   deriving stock (Eq, Show, Bounded, Enum)
 
 instance ToHttpApiData PublicationRelationFilter where
@@ -568,6 +568,7 @@ instance ToHttpApiData PublicationRelationFilter where
     Owned -> "owned"
     Managed -> "managed"
     Editable -> "editable"
+    Granted -> "granted"
 
 instance FromHttpApiData PublicationRelationFilter where
   parseUrlPiece = \case
@@ -575,7 +576,8 @@ instance FromHttpApiData PublicationRelationFilter where
     "owned" -> Right Owned
     "managed" -> Right Managed
     "editable" -> Right Editable
-    _ -> Left "Expected any, owned, managed or editable"
+    "granted" -> Right Granted
+    _ -> Left "Expected any, owned, managed, editable or granted"
 
 data RevisionView = RevisionView
   { revision :: !Text,

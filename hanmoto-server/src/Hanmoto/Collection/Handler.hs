@@ -75,6 +75,7 @@ visibleCollections env caller selected =
   where
     permission = case selected of
       AnyRelation -> Auth.View
+      Granted -> Auth.ViewGranted
       Owned -> Auth.Own
       Managed -> Auth.Manage
       Editable -> Auth.Contribute

@@ -1,6 +1,9 @@
 # Bundle Update Log
 
 ## 2026-12-31
+
+* **Addition**: FRIC-33 records detour environment friction with mori://shinzui/hanmoto: A fresh Hanmoto development shell delayed local validation
+
 * **Addition**: FRIC-32 records detour tooling friction with mori://shinzui/hanmoto: The interface test times out while Nix builds the workbench wrapper
 
 ## 2026-12-25

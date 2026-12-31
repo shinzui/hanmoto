@@ -509,6 +509,7 @@ permissionName = \case
   Create -> "can_create"
   Administer -> "can_administer"
   View -> "can_view"
+  ViewGranted -> "direct_view"
   ViewHistory -> "can_view_history"
   Publish -> "can_publish"
   Manage -> "can_manage"

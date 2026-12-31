@@ -4021,7 +4021,8 @@
                 "any",
                 "owned",
                 "managed",
-                "editable"
+                "editable",
+                "granted"
               ],
               "type": "string"
             }
@@ -4166,7 +4167,8 @@
                 "any",
                 "owned",
                 "managed",
-                "editable"
+                "editable",
+                "granted"
               ],
               "type": "string"
             }
@@ -5659,7 +5661,8 @@
                 "any",
                 "owned",
                 "managed",
-                "editable"
+                "editable",
+                "granted"
               ],
               "type": "string"
             }

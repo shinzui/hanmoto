@@ -89,6 +89,7 @@ fixtureAuthority roles publishers =
         held <- Map.findWithDefault [] publication <$> readIORef roles
         let accepted = case permission of
               Auth.View -> [Auth.Owner, Auth.Manager, Auth.Editor, Auth.Commenter, Auth.Viewer]
+              Auth.ViewGranted -> [Auth.Owner, Auth.Manager, Auth.Editor, Auth.Commenter, Auth.Viewer]
               Auth.ViewHistory -> [Auth.Owner, Auth.Manager, Auth.Editor]
               Auth.Publish -> [Auth.Owner, Auth.Manager, Auth.Editor]
               Auth.Manage -> [Auth.Owner, Auth.Manager]

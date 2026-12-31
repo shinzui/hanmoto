@@ -83,8 +83,9 @@ data Eligibility = ActiveOnly | AnyLifecycle
 -- the association feed and resolver; 'ReadEvents' applies to it and reads only
 -- the event feed. 'Enroll' applies to it and lets the caller enroll and check
 -- deployment members. 'Contribute' applies only to a collection. Collections
--- also support 'View', 'Manage', 'Erase' and 'Own'.
-data Permission = Create | Administer | View | ViewHistory | Publish | Manage | Own | Erase | ShareInternal | ShareExternal | PublishInto | Index | ReadEvents | Enroll | Contribute
+-- also support 'View', 'Manage', 'Erase' and 'Own'. 'ViewGranted' lists
+-- publications and collections visible through ordinary roles.
+data Permission = Create | Administer | View | ViewGranted | ViewHistory | Publish | Manage | Own | Erase | ShareInternal | ShareExternal | PublishInto | Index | ReadEvents | Enroll | Contribute
   deriving stock (Eq, Ord, Show)
 
 -- | A 'Project' carries the canonical Mori project identity, such as @mori://shinzui/kikan@.
