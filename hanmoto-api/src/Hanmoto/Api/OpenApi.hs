@@ -136,6 +136,8 @@ operationIds =
     ((Get, "/v1/admin/publications"), "listAdministrativePublications"),
     ((Get, "/v1/admin/shares"), "listAdministrativeShares"),
     ((Get, "/v1/admin/administrators"), "listAdministrators"),
+    ((Put, "/v1/admin/members"), "enrollMembers"),
+    ((Get, "/v1/admin/members/{member}"), "getMemberAccess"),
     ((Delete, "/v1/publications/{publication}"), "erasePublication"),
     ((Get, "/v1/publications/{publication}"), "getPublication"),
     ((Patch, "/v1/publications/{publication}"), "retitlePublication"),

@@ -24,6 +24,7 @@ module Hanmoto.Api.Result
     shareScope,
     title,
     owner,
+    member,
     pageLimit,
     uploadId,
     revisionId,
@@ -225,6 +226,7 @@ problemCatalog =
     shareScope,
     title,
     owner,
+    member,
     pageLimit,
     uploadId,
     revisionId,
@@ -283,7 +285,7 @@ problemCatalog =
   ]
     <> middlewareOnly
 
-operationKey, idempotencyKey, shareId, revisionNumber, selectorUnsupported, selectorMalformed, shareExpiry, shareNote, shareScope, title, owner, pageLimit, uploadId, revisionId, publicationId, entryPath, path, digest, fileSize, mediaType, manifest, uploadMissing, fileNotDeclared, entryText, metadata :: ProblemSpec
+operationKey, idempotencyKey, shareId, revisionNumber, selectorUnsupported, selectorMalformed, shareExpiry, shareNote, shareScope, title, owner, member, pageLimit, uploadId, revisionId, publicationId, entryPath, path, digest, fileSize, mediaType, manifest, uploadMissing, fileNotDeclared, entryText, metadata :: ProblemSpec
 operationKey = ProblemSpec "operation_key" 400 "Invalid request" False
 idempotencyKey = ProblemSpec "idempotency_key" 400 "Invalid request" False
 shareId = ProblemSpec "share_id" 400 "Invalid request" False
@@ -295,6 +297,7 @@ shareNote = ProblemSpec "share_note" 400 "Invalid request" False
 shareScope = ProblemSpec "share_scope" 400 "Invalid request" False
 title = ProblemSpec "title" 400 "Invalid request" False
 owner = ProblemSpec "owner" 400 "Invalid request" False
+member = ProblemSpec "member" 400 "Invalid request" False
 pageLimit = ProblemSpec "page_limit" 400 "Invalid request" False
 uploadId = ProblemSpec "upload_id" 400 "Invalid request" False
 revisionId = ProblemSpec "revision_id" 400 "Invalid request" False

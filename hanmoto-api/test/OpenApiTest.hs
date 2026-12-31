@@ -9,6 +9,7 @@ import Data.List (nub, sort)
 import Data.OpenApi (OpenApi, components, schemas, validateJSON)
 import Data.Text qualified as Text
 import Data.Time (UTCTime)
+import Hanmoto.Administration.Api qualified as Admin
 import Hanmoto.Api.OpenApi (openApi)
 import Hanmoto.Api.Publication qualified as Publication
 import Hanmoto.Api.Result qualified as Problems
@@ -109,6 +110,11 @@ main =
           validate "PublicationShareView" (Publication.PublicationShareView "pub_test" Nothing "share_test" Publication.Internal Nothing True Nothing "owner" time time Publication.ShareLinkRevoked (Just time))
           validate "LabelView" (Publication.LabelView "latest" "rev_test" 1)
           validate "SessionView" (SessionView "person" "person" Nothing ["create_publication"])
+          validate "EnrollmentRequest" (Admin.EnrollmentRequest ["user_test"])
+          let enrolled = Admin.EnrollmentResult (zipWith Admin.EnrollmentEntry ["user_a", "user_b", "nobody"] [minBound .. maxBound])
+          validate "EnrollmentResult" enrolled
+          toJSON (map (.outcome) enrolled.results) @?= toJSON ["enrolled", "already_member", "invalid" :: Text.Text]
+          validate "MemberAccessView" (Admin.MemberAccessView "user_test" True False True)
           validate "MutationResult" (Publication.MutationResult "pub_test" Nothing Nothing True False)
           validate "PublishResult" (Publication.PublishResult "pub_test" "rev_test" 1 "digest" "https://view.test" Nothing True Nothing 0 Nothing Nothing)
           -- The openapi3 validator checks a value inside a nullable anyOf against
@@ -261,6 +267,8 @@ servedPaths =
   [ "/health/live",
     "/health/ready",
     "/v1/admin/administrators",
+    "/v1/admin/members",
+    "/v1/admin/members/{member}",
     "/v1/admin/publications",
     "/v1/admin/shares",
     "/v1/associations",

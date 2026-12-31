@@ -83,13 +83,28 @@ bindEn manager endpoint authority =
                   "subject" .= concrete "share_link" (KindID.toText share),
                   "relation" .= ("guest" :: Text)
                 ]
-        if present then writeTuples [relation] [] else writeTuples [] [relation]
+        if present then writeTuples [relation] [] else writeTuples [] [relation],
+      readMemberAccess = \case
+        [] -> pure (Right [])
+        subjects -> runExceptT $ do
+          let bases = ["can_access", "direct_access", "team_access"]
+              pairs = [object ["subject" .= subjectWire subject, "permission" .= basis, "object" .= policyRef] | subject <- subjects, basis <- bases :: [Text]]
+          decisions <- post "/v1/batch-check" (fullyConsistent <> ["pairs" .= pairs]) (batchResponse (length pairs))
+          pure (memberAccesses decisions),
+      enrollMembers = \case
+        [] -> pure (Right ())
+        subjects ->
+          runExceptT $
+            writeTuples [object ["object" .= policyRef, "relation" .= ("member" :: Text), "subject" .= subjectWire subject] | subject <- subjects] []
     }
   where
     post :: ByteString -> [Pair] -> (Value -> Parser a) -> ExceptT AuthorityFailure IO a
     post route fields decode = enPost manager endpoint route fields decode
     writeTuples :: [Value] -> [Value] -> ExceptT AuthorityFailure IO ()
     writeTuples puts deletes = post "/v1/relationships" ["tuples" .= puts, "deletes" .= deletes] writeResponse
+
+    memberAccesses (access : direct : viaTeam : more) = MemberAccess {access, direct, viaTeam} : memberAccesses more
+    memberAccesses _ = []
 
     membership = \case
       JoinCollection _ -> True
@@ -445,8 +460,9 @@ resourceRef = \case
   ExistingCollection collection -> objectRef "collection" (KindID.toText collection)
   DeploymentPolicy -> policyRef
   Project project -> objectRef "project" (projectObjectId project)
-  where
-    policyRef = objectRef "publication_policy" "hanmoto"
+
+policyRef :: Value
+policyRef = objectRef "publication_policy" "hanmoto"
 
 batchPair :: Principal -> (Permission, Resource) -> Value
 batchPair principal (permission, resource) =
@@ -503,6 +519,7 @@ permissionName = \case
   PublishInto -> "can_publish_into"
   Index -> "can_index"
   ReadEvents -> "can_read_events"
+  Enroll -> "can_enroll"
 
 -- | En identifies a project by its canonical namespace and name, such as
 -- @shinzui/kikan@ for @mori://shinzui/kikan@. En accepts any nonempty ID.

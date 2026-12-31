@@ -11,6 +11,7 @@ module Hanmoto.Server.Authority
     Permission (..),
     Resource (..),
     ForwardedProof (..),
+    MemberAccess (..),
     Relation (..),
     RelationChange (..),
     Subject (..),
@@ -80,9 +81,10 @@ data Eligibility = ActiveOnly | AnyLifecycle
 -- | 'PublishInto' applies to a 'Project' and lets the caller associate a
 -- publication with it. 'Index' applies to the 'DeploymentPolicy' and reads only
 -- the association feed and resolver; 'ReadEvents' applies to it and reads only
--- the event feed. 'Contribute' applies only to a collection. Collections
+-- the event feed. 'Enroll' applies to it and lets the caller enroll and check
+-- deployment members. 'Contribute' applies only to a collection. Collections
 -- also support 'View', 'Manage', 'Erase' and 'Own'.
-data Permission = Create | Administer | View | ViewHistory | Publish | Manage | Own | Erase | ShareInternal | ShareExternal | PublishInto | Index | ReadEvents | Contribute
+data Permission = Create | Administer | View | ViewHistory | Publish | Manage | Own | Erase | ShareInternal | ShareExternal | PublishInto | Index | ReadEvents | Enroll | Contribute
   deriving stock (Eq, Ord, Show)
 
 -- | A 'Project' carries the canonical Mori project identity, such as @mori://shinzui/kikan@.
@@ -90,6 +92,14 @@ data Resource = NewPublication !PublicationId | ExistingPublication !Publication
   deriving stock (Eq, Show)
 
 data ForwardedProof = InScope | OutsideScope
+  deriving stock (Eq, Show)
+
+-- | How a subject holds deployment access. 'access' is the decision sign-in makes.
+data MemberAccess = MemberAccess
+  { access :: !Bool,
+    direct :: !Bool,
+    viaTeam :: !Bool
+  }
   deriving stock (Eq, Show)
 
 data Relation = Owner | Manager | Editor | Commenter | Viewer
@@ -123,7 +133,13 @@ data Authority = Authority
     readRoles :: !(PublicationId -> Relation -> PageRequest -> IO (Either AuthorityFailure (Either RelayPageError (Connection Subject)))),
     linkPolicies :: !([PublicationId] -> IO (Either AuthorityFailure ())),
     checkShare :: !(PublicationId -> ShareId -> IO (Either AuthorityFailure ())),
-    changeShare :: !(PublicationId -> ShareId -> Bool -> IO (Either AuthorityFailure ()))
+    changeShare :: !(PublicationId -> ShareId -> Bool -> IO (Either AuthorityFailure ())),
+    -- One result per subject, in order, all from one consistent snapshot. En reports a
+    -- permission its schema lacks as a denial here, so call this only after 'check' has
+    -- allowed 'Enroll', which fails on such a schema.
+    readMemberAccess :: !([Subject] -> IO (Either AuthorityFailure [MemberAccess])),
+    -- Ensure each subject has a direct membership. Repeating it changes nothing.
+    enrollMembers :: !([Subject] -> IO (Either AuthorityFailure ()))
   }
 
 data VerifiedCaller = VerifiedCaller
@@ -186,7 +202,9 @@ unavailableAuthority =
       readRoles = \_ _ _ -> unavailable,
       linkPolicies = const unavailable,
       checkShare = \_ _ -> unavailable,
-      changeShare = \_ _ _ -> unavailable
+      changeShare = \_ _ _ -> unavailable,
+      readMemberAccess = const unavailable,
+      enrollMembers = const unavailable
     }
   where
     unavailable :: IO (Either AuthorityFailure a)

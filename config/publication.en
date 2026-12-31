@@ -14,11 +14,15 @@ object publication_policy {
   relation team: team
   relation creator: person, agent, team#member
   relation administrator: person, team#administrator_member
+  relation enroller: person
   relation indexer: person, agent
   relation event_reader: person, agent
-  permission can_access = member | team
+  permission direct_access = member
+  permission team_access = team->member
+  permission can_access = direct_access | team | team_access
   permission can_create = creator
   permission can_administer = administrator
+  permission can_enroll = enroller | administrator
   permission can_index = indexer
   permission can_read_events = event_reader
 }

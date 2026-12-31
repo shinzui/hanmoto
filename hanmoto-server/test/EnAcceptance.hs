@@ -53,6 +53,9 @@ exerciseEn url key = do
           tuple (ref "project" "fixture/kikan") "publisher" (subject "agent" "operator"),
           tuple (ref "publication_policy" "hanmoto") "indexer" (subject "agent" "mori-indexer"),
           tuple (ref "publication_policy" "hanmoto") "event_reader" (subject "agent" "event-reader"),
+          tuple (ref "publication_policy" "hanmoto") "team" (subject "team" "readers"),
+          tuple (ref "publication_policy" "hanmoto") "member" (subject "person" "direct-member"),
+          tuple (ref "publication_policy" "hanmoto") "enroller" (subject "person" "enroller"),
           tuple (ref "project" "fixture/kikan") "publisher" (object ["kind" .= ("set" :: Text), "objectType" .= ("team" :: Text), "objectId" .= ("readers" :: Text), "relation" .= ("member" :: Text)])
         ]
           <> [tuple (ref "publication" (KindID.toText pub)) "viewer" (subject "person" "reader") | pub <- otherPublications]
@@ -150,6 +153,7 @@ exerciseEn url key = do
   authority.changeRelations publication "transfer" transfer >>= (@?= Right ())
   authority.check (user owner) Auth.Erase resource >>= (@?= Left Auth.Denied)
   authority.check (user reader) Auth.Erase resource >>= (@?= Right ())
+  exerciseMemberAccess authority manager post
   exerciseCollections authority manager post
 
 ref :: Text -> Text -> Value
@@ -163,6 +167,59 @@ tuple target relation principal = object ["object" .= target, "relation" .= rela
 
 person :: Text -> Auth.Principal
 person name = Auth.Principal (Auth.PersonSubject name) Auth.Person Nothing
+
+-- The team link seeded by 'exerciseEn' admits the people on that team. The arrow
+-- behind it is En's, so its result comes first.
+exerciseMemberAccess ::
+  Auth.Authority ->
+  Http.Manager ->
+  (Bytes.ByteString -> Value -> Http.Request) ->
+  IO ()
+exerciseMemberAccess authority manager post = do
+  fresh <- Auth.ExistingPublication <$> KindID.genKindID @"pub"
+  let policy = ref "publication_policy" "hanmoto"
+      consistent = "consistency" .= object ["mode" .= ("fullyConsistent" :: Text)]
+      direct = Auth.MemberAccess {access = True, direct = True, viaTeam = False}
+      team = Auth.MemberAccess {access = True, direct = False, viaTeam = True}
+      none = Auth.MemberAccess {access = False, direct = False, viaTeam = False}
+      newcomer = Auth.PersonSubject "newcomer"
+      refused who permission resource =
+        authority.check (person who) permission resource >>= assertEqual (show (who, permission)) (Left Auth.Denied)
+      raw path body = do
+        reply <- Http.httpLbs (post path body) manager
+        assertEqual (show (Http.responseBody reply)) status200 (Http.responseStatus reply)
+        either assertFailure pure (eitherDecode @Value (Http.responseBody reply))
+  authority.readMemberAccess (map Auth.PersonSubject ["direct-member", "reader", "owner"]) >>= (@?= Right [direct, team, none])
+  authority.readMemberAccess [] >>= (@?= Right [])
+  -- The request sign-in makes for a caller.
+  signIn <-
+    raw "/v1/check" $
+      object [consistent, "context" .= object ["values" .= object []], "object" .= policy, "subject" .= subject "person" "reader", "permission" .= ("can_access" :: Text)]
+  parseEither (withObject "check" (\value -> value .: "decision" >>= withObject "decision" (.: "result"))) signIn @?= Right ("allowed" :: Text)
+  forM_ ["enroller", "administrator", "team-administrator"] $ \who ->
+    authority.check (person who) Auth.Enroll Auth.DeploymentPolicy >>= assertEqual (show who) (Right ())
+  forM_ ["owner", "reader"] $ \who -> refused who Auth.Enroll Auth.DeploymentPolicy
+  refused "enroller" Auth.Administer Auth.DeploymentPolicy
+  refused "enroller" Auth.View fresh
+  authority.enrollMembers [] >>= (@?= Right ())
+  replicateM_ 2 $ authority.enrollMembers [newcomer] >>= (@?= Right ())
+  authority.readMemberAccess [newcomer] >>= (@?= Right [direct])
+  stored <-
+    raw "/v1/relationships/query" $
+      object
+        [ consistent,
+          "filter"
+            .= object
+              [ "objectType" .= ("publication_policy" :: Text),
+                "objectId" .= ("hanmoto" :: Text),
+                "relation" .= ("member" :: Text),
+                "subjectType" .= ("person" :: Text),
+                "subjectId" .= ("newcomer" :: Text)
+              ]
+        ]
+  fmap (length . (.edges)) (parseEither (Data.Aeson.parseJSON @(Connection Value)) stored) @?= Right 1
+  forM_ [Auth.Create, Auth.Administer] $ \permission -> refused "newcomer" permission Auth.DeploymentPolicy
+  refused "newcomer" Auth.View fresh
 
 exerciseCollections ::
   Auth.Authority ->

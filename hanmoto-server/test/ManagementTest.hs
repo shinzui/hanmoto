@@ -2,7 +2,7 @@ module Main (main) where
 
 import CliAcceptance (exerciseCli)
 import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar, threadDelay)
-import Control.Monad (forM_)
+import Control.Monad (forM_, replicateM)
 import Data.Aeson (Value, decode, encode, object, withObject, (.:), (.=))
 import Data.Aeson.Types (parseEither)
 import Data.ByteString qualified as Bytes
@@ -103,6 +103,8 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
           readsOfHolders <- newIORef (0 :: Int)
           failClear <- newIORef False
           failProvision <- newIORef True
+          directMembers <- newIORef Set.empty
+          teamMembers <- newIORef Set.empty
           outage <- newIORef False
           associationOutage <- newIORef False
           let publisher = Publisher (filesystemReader root) (filesystemWriter root) (Settings.connectionString connection) defaultManifestLimits 100_000
@@ -132,6 +134,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                       Auth.PublishInto -> []
                       Auth.Index -> []
                       Auth.ReadEvents -> []
+                      Auth.Enroll -> []
                  in any (\(subject, role) -> elem subject subjects && elem role accepted) assignments
               hasRole principal permission target = do
                 local <- Map.findWithDefault [] target <$> readIORef roles
@@ -154,6 +157,11 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                 Auth.LeaveCollection collection | Map.lookup target current == Just collection -> Map.delete target current
                 _ -> current
               isAdmin principal = principal.subject == Auth.PersonSubject "administrator"
+              onPolicy principal permission = permission == Auth.Create || (permission `elem` [Auth.Administer, Auth.Enroll] && isAdmin principal)
+              whenReachable :: IO a -> IO (Either Auth.AuthorityFailure a)
+              whenReachable action = do
+                down <- readIORef outage
+                if down then pure (Left Auth.AuthorityUnavailable) else Right <$> action
               effectiveRole principal permission target = do
                 direct <- hasRole principal permission target
                 pure (direct || (isAdmin principal && permission `elem` [Auth.View, Auth.ViewHistory, Auth.Manage, Auth.Erase, Auth.ShareInternal, Auth.ShareExternal]))
@@ -174,7 +182,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                         then pure (Left Auth.AuthorityUnavailable)
                         else case resource of
                           Auth.NewPublication _ -> pure (Right ())
-                          Auth.DeploymentPolicy -> pure (if permission == Auth.Create || (permission == Auth.Administer && isAdmin principal) then Right () else Left Auth.Denied)
+                          Auth.DeploymentPolicy -> pure (if onPolicy principal permission then Right () else Left Auth.Denied)
                           Auth.ExistingCollection target -> do
                             allowed <- effectiveCollection principal permission target
                             pure (if allowed then Right () else Left Auth.Denied)
@@ -191,7 +199,7 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                             <$> traverse
                               ( \(p, r) -> case r of
                                   Auth.NewPublication _ -> pure (p == Auth.Create)
-                                  Auth.DeploymentPolicy -> pure (p == Auth.Create || (p == Auth.Administer && isAdmin principal))
+                                  Auth.DeploymentPolicy -> pure (onPolicy principal p)
                                   Auth.ExistingCollection target -> effectiveCollection principal p target
                                   Auth.Project _ -> pure False
                                   Auth.ExistingPublication target -> effectiveRole principal p target
@@ -242,7 +250,14 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
                       if failedClear then pure (Left Auth.AuthorityUnavailable) else interruptedResult (),
                     linkPolicies = Auth.unavailableAuthority.linkPolicies,
                     checkShare = Auth.unavailableAuthority.checkShare,
-                    changeShare = Auth.unavailableAuthority.changeShare
+                    changeShare = Auth.unavailableAuthority.changeShare,
+                    readMemberAccess = \subjects -> whenReachable $ do
+                      direct <- readIORef directMembers
+                      team <- readIORef teamMembers
+                      pure [Auth.MemberAccess (isDirect || viaTeam) isDirect viaTeam | subject <- subjects, let isDirect = Set.member subject direct, let viaTeam = Set.member subject team],
+                    enrollMembers = \subjects ->
+                      whenReachable $
+                        atomicModifyIORef' directMembers (\current -> (Set.union (Set.fromList subjects) current, ()))
                   }
               reference = "mori://fixture/project/publications/report"
               association identifier = do
@@ -455,6 +470,45 @@ exerciseManagement = withHanmotoSuite $ \fixture ->
               _ -> assertFailure "Expected deployment listing denial"
             allAdmin <- call (serviceClient.administration.administrators administrator Nothing noPageArgs) >>= pageSuccess
             map (.node) allAdmin.edges @?= [Admin.AdministratorView "administrator" "person"]
+            [newMember, directMember, teamMember, unknownPerson] <- replicateM 4 (KindID.toText <$> KindID.genKindID @"user")
+            let enrollAs who ids = call (serviceClient.administration.enroll who Nothing (Admin.EnrollmentRequest ids))
+                accessAs who identifier = call (serviceClient.administration.memberAccess identifier who Nothing)
+                accessOf identifier = accessAs administrator identifier >>= success
+                outcomes = map (\entry -> (entry.subject, entry.outcome)) . (.results)
+                deniedEnrollment :: Outcome a -> IO ()
+                deniedEnrollment = \case
+                  Forbidden problem -> do
+                    problem.code @?= "permission_denied"
+                    assertBool "the refusal names the grant" ("enroller" `Text.isInfixOf` problem.detail)
+                  _ -> assertFailure "Expected enrollment to be refused"
+            writeIORef directMembers (Set.singleton (Auth.PersonSubject directMember))
+            writeIORef teamMembers (Set.singleton (Auth.PersonSubject teamMember))
+            forM_ [owner, member] $ \who -> do
+              enrollAs who [newMember] >>= deniedEnrollment
+              accessAs who directMember >>= deniedEnrollment
+              -- A refused caller learns nothing about the form of an ID.
+              enrollAs who [] >>= deniedEnrollment
+              accessAs who "not-a-user" >>= deniedEnrollment
+            readIORef directMembers >>= (@?= Set.singleton (Auth.PersonSubject directMember))
+            accessOf directMember >>= (@?= Admin.MemberAccessView directMember True True False)
+            accessOf teamMember >>= (@?= Admin.MemberAccessView teamMember True False True)
+            accessOf unknownPerson >>= (@?= Admin.MemberAccessView unknownPerson False False False)
+            accessAs administrator "not-a-user" >>= assertProblem "member"
+            mixed <- enrollAs administrator [newMember, directMember, teamMember, "not-a-user", newMember] >>= success
+            outcomes mixed @?= [(newMember, Admin.Enrolled), (directMember, Admin.AlreadyMember), (teamMember, Admin.Enrolled), ("not-a-user", Admin.InvalidSubject)]
+            repeated <- enrollAs administrator [newMember, directMember, teamMember] >>= success
+            outcomes repeated @?= map (,Admin.AlreadyMember) [newMember, directMember, teamMember]
+            readIORef directMembers >>= (@?= Set.fromList (map Auth.PersonSubject [newMember, directMember, teamMember]))
+            accessOf teamMember >>= (@?= Admin.MemberAccessView teamMember True True True)
+            others <- enrollAs administrator ["agent:" <> newMember, "team:reviewers"] >>= success
+            map (.outcome) others.results @?= [Admin.InvalidSubject, Admin.InvalidSubject]
+            enrollAs administrator [] >>= assertProblem "member"
+            enrollAs administrator (replicate 101 newMember) >>= assertProblem "member"
+            writeIORef outage True
+            enrollAs administrator [unknownPerson] >>= assertProblem "authorization_unavailable"
+            accessAs administrator directMember >>= assertProblem "authorization_unavailable"
+            writeIORef outage False
+            accessOf unknownPerson >>= (@?= Admin.MemberAccessView unknownPerson False False False)
             detailsForAdmin <- call (api.detail administrator Nothing) >>= success
             assertBool "policy admin can manage but cannot publish" ("manage" `elem` detailsForAdmin.capabilities && "publish" `notElem` detailsForAdmin.capabilities)
             _ <- call (api.viewGrant first.revision administrator Nothing) >>= success
